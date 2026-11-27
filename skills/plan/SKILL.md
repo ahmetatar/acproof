@@ -27,7 +27,7 @@ Needs the workflow installed (`.feature-workflow/config.env`); otherwise use the
    The foundation, when there is one, comes first: project skeleton, data store and migrations, test runners, gate
    commands, starting and stopping the app with a health check; no user-visible behaviour. Every other feature depends
    on a feature above it, so all build on the foundation; its Provides need not be listed in Uses. Its ACs cannot be
-   e2e, since the project's verify skill (how to drive the app) is written after it is done (`setup` skill).
+   e2e, since the project's verify file (how to drive the app) is written after it is done (`setup` skill).
    Then data model and accounts, then user-visible slices. The last feature covers the intent's end-to-end
    flows, so its ACs verify the parts working together.
 5. Per feature: `## feature-NN-slug: Title` in build order, numbers after any existing feature folders.
@@ -44,7 +44,7 @@ Needs the workflow installed (`.feature-workflow/config.env`); otherwise use the
 `python3 "${CLAUDE_SKILL_DIR}/../../scripts/featwrk" plan status` prints each feature's state from base: `done`, `implement`,
 `wait: <ids>`, `spec in review`, `write spec`, `wait spec: <ids>`. Take `implement` with the `implement` skill and
 `write spec` with the `spec` skill. Several features in these states can be worked on in parallel.
-Once the foundation is `done`, write the project's verify skill (`setup` skill, "Project verify skill") before any spec with an e2e AC is approved.
+Once the foundation is `done`, write the project's verify file (`setup` skill, "Project verify file") before any spec with an e2e AC is approved.
 
 ## Changing the plan
 

@@ -23,8 +23,8 @@ Needs the workflow installed in the repo (`.feature-workflow/config.env`); other
 3. Write one scenario per AC in `acceptance/scenarios.md`: executable steps, measurable expected result, a test file path.
    A scenario checks behaviour that stays true when later features land, never a state a later feature changes
    (`tests/e2e/` is empty, a route does not exist yet): that test would block the later feature.
-   An `e2e` scenario needs the project's `.claude/skills/verify` (how to start, drive and stop the app). It is a workflow
-   file: if it is missing, the `setup` skill's "Project verify skill" step adds it through a `workflow/*` PR first;
+   An `e2e` scenario needs the project's `.feature-workflow/verify.md` (how to start, drive and stop the app). It is a workflow
+   file: if it is missing, the `setup` skill's "Project verify file" step adds it through a `workflow/*` PR first;
    in a new project that is after the foundation feature is done.
 4. Write the tasks in `tasks.md`. Split into vertical slices only where parts can be verified on their own (e.g. separate layers, a migration, dependent steps); a small feature is one task. Every task has Depends on, Area, Covers AC, Verify. Every AC is covered by at least one task. Add a matching `## T-NN` entry with `Status: todo` to `progress.md`.
 5. Run `python3 .feature-workflow/bin/featwrk lint spec <id>` and fix every problem.

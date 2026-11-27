@@ -21,6 +21,7 @@ Needs `git` and `python3` (3.9 or newer, standard library only) on developer mac
 ```
 .feature-workflow/
   config.env      # base branch, prefixes, paths, test patterns (yours to edit)
+  verify.md       # how to start, drive and stop the app for e2e scenarios (setup skill, after the foundation)
   bin/featwrk     # the engine (guard, lints), vendored so CI runs the base branch's copy
   VERSION         # plugin version bin/featwrk came from
   templates/feature/   # optional: overrides the plugin's feature templates
@@ -36,8 +37,8 @@ docs/features/<id>/   # one folder per feature, created by the spec skill
 .claude-plugin/       plugin.json, marketplace.json
 hooks/hooks.json      PreToolUse hook on Edit/Write/MultiEdit/NotebookEdit/Bash
 agents/acceptance-auditor.md  read-only auditor the verify skill starts (Read, Grep, Glob)
-skills/setup          install or upgrade the workflow in a repo, write the project verify skill;
-                      templates/ (config.env, CI files, verify/SKILL.md)
+skills/setup          install or upgrade the workflow in a repo, write the project verify file;
+                      templates/ (config.env, CI files, verify.md)
 skills/plan           intent → PLAN.md on spec/plan; templates/ (INTENT.md, PLAN.md)
 skills/spec           write a spec on spec/<id>; templates/ (the feature folder)
 skills/implement      build it task by task on feature/<id>
@@ -107,10 +108,10 @@ Exceptions only through `allow_test_changes:` in the spec, read from base, so a 
    `featwrk plan status` shows what is next; features without a dependency on each other can be specced and built in parallel.
    A project without code starts with the Stack's Foundation feature (skeleton, data store, test runners, gates; no e2e ACs):
    it is first in the plan and every other feature builds on it. When it is done, the `setup` skill writes the project's
-   `.claude/skills/verify` through a `workflow/*` PR; only then can a spec with an e2e AC be ready.
+   `.feature-workflow/verify.md` through a `workflow/*` PR; only then can a spec with an e2e AC be ready.
 1. `spec` skill: `featwrk spec new <slug>` creates `spec/feature-NN-<slug>` and the folder. Fill it, lint it; the human sets `status: ready`. PR → base.
 2. `implement` skill on `feature/<id>`: one task at a time, `verified` with evidence.
-3. `verify` skill: every AC scenario runs against the final commit (e2e through the project's `.claude/skills/verify`),
+3. `verify` skill: every AC scenario runs against the final commit (e2e through the project's `.feature-workflow/verify.md`),
    the `acceptance-auditor` agent checks tests and evidence against the scenarios, and `evidence/report.md` records it for that commit.
    PR → base; the human reviews the report and approves here.
 4. Spec needs to change: a new `spec/<id>` PR, then rebase the feature branch and verify again. When merged: a spec PR sets `status: done`.
@@ -127,7 +128,7 @@ A run over the whole plan is finished when `featwrk plan status` shows every fea
 
 Stops are the exception, not the plan. The agent decides how (naming, structure, fixtures), never what (behaviour,
 data, scope), so the spec settles every "what" up front. "Stop and ask" lists only risky "how" cases, and lint rejects an `e2e` scenario when the project has no
-`.claude/skills/verify`. What remains: the spec turns out wrong or misses a "what", a "Stop and ask" item comes up, or a check keeps
+`.feature-workflow/verify.md`. What remains: the spec turns out wrong or misses a "what", a "Stop and ask" item comes up, or a check keeps
 failing after `FW_MAX_ATTEMPTS` attempts (counted per task in `progress.md`). Raise the limit for unattended runs
 through a `workflow/*` PR (config.env is a workflow file); do not remove it.
 A "what" answer to a Handover goes into the spec through a spec PR. Only "how" answers are kept under `Resolved` in

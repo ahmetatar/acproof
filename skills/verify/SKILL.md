@@ -15,8 +15,8 @@ The PR guard checks this. Settings are in `.feature-workflow/config.env`.
    Commit all work. Note the commit: `git rev-parse HEAD`.
 2. Read the spec and `acceptance/scenarios.md` from the base branch: `git show <remote>/<base>:<features-dir>/<id>/...`.
 3. Run the spec's gates, then every AC's Test file. For e2e scenarios also drive the running app through the scenario's
-   Steps; take only how to start, drive and stop the app from the project's verify skill (`.claude/skills/verify`).
-   No project verify skill for an e2e scenario: stop and ask how to run the app. Do not invent it.
+   Steps; take only how to start, drive and stop the app from the project's `.feature-workflow/verify.md`.
+   No such file for an e2e scenario: stop and ask how to run the app. Do not invent it.
    Collect at least this evidence, plus what the scenario's Evidence asks for:
 
    | Platform | Evidence |

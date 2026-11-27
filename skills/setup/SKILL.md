@@ -1,6 +1,6 @@
 ---
 name: setup
-description: 'Install or upgrade the spec-first feature workflow in the current repo (config, vendored PR guard, CI check), and write the project''s verify skill (how to start, drive and stop the app for e2e scenarios). Use when the user asks to set up, install or upgrade the feature workflow, or when an e2e spec needs the project verify skill. Triggers: "set up feature workflow", "install the workflow", "upgrade feature workflow", "add the PR guard", "project verify skill", "foundation is done".'
+description: 'Install or upgrade the spec-first feature workflow in the current repo (config, vendored PR guard, CI check), and write the project''s verify file (how to start, drive and stop the app for e2e scenarios). Use when the user asks to set up, install or upgrade the feature workflow, or when an e2e spec needs the project verify file. Triggers: "set up feature workflow", "install the workflow", "upgrade feature workflow", "add the PR guard", "project verify file", "foundation is done".'
 ---
 
 # Feature workflow setup
@@ -17,18 +17,18 @@ description: 'Install or upgrade the spec-first feature workflow in the current 
    - Azure: build validation with `pipelines/feature-workflow.yml` (required, expires when the base branch updates) and automatically included reviewers for those paths.
 6. Commit and open the PR `workflow/install-feature-workflow` → base.
 
-## Project verify skill
+## Project verify file
 
-An e2e scenario needs `.claude/skills/verify/SKILL.md`: how to start, drive and stop the app. Write it once the app can
+An e2e scenario needs `.feature-workflow/verify.md`: how to start, drive and stop the app. Write it once the app can
 start: in a new project after the plan's foundation feature is done, otherwise any time.
 
-1. `git switch -c workflow/verify-skill <base>`.
-2. Copy `${CLAUDE_SKILL_DIR}/templates/verify/SKILL.md` to `.claude/skills/verify/SKILL.md` and fill every field from the
+1. `git switch -c workflow/verify-file <base>`.
+2. Copy `${CLAUDE_SKILL_DIR}/templates/verify.md` to `.feature-workflow/verify.md` and fill every field from the
    repo: package scripts, compose files, README, the foundation spec. Never invent a command.
 3. Run Prepare, Start, Ready when, Stop and Clean up once and fix the file until they work. A step you cannot make work: ask the human.
 4. Add the test runners' config files the foundation created (e.g. `vitest.config.ts`, `playwright.config.ts`) to
    `FW_WORKFLOW_PATHS` in `config.env`, so a feature PR cannot silently exclude tests.
-5. Commit and open the PR `workflow/verify-skill` → base.
+5. Commit and open the PR `workflow/verify-file` → base.
 
 ## Rules
 

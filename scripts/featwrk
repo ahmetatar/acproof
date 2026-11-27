@@ -30,6 +30,7 @@ warnings.simplefilter("ignore", FutureWarning)  # "[" inside translated bracket 
 
 FW_DIR = os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
 FW_HOME = os.path.dirname(FW_DIR)  # the plugin root, or .feature-workflow/ in a project
+VERIFY_PATH = ".feature-workflow/verify.md"  # the project's how to start, drive and stop the app (setup skill)
 SP = " \t\n\r\f\v"  # POSIX [[:space:]]
 PLACEHOLDERS = ("", "—", "-", "...")
 
@@ -711,7 +712,7 @@ def cmd_lint_spec(args):
     - always: frontmatter id matches the folder, status is draft|ready|done; with a PLAN.md, a feature that
       is not done is listed in it; a ready spec needs a ready plan and a ready or done spec for each plan dependency
     - ready/done: owner and approved_at set; every AC has a scenario with a test file; an e2e AC (scenario Type
-      or the AC row's Verification column, not its text) needs the project's .claude/skills/verify/SKILL.md;
+      or the AC row's Verification column, not its text) needs the project's .feature-workflow/verify.md;
       every task has Verify and Covers AC; Depends on names only earlier tasks; every AC is covered by a task
       and every covered AC exists; progress.md lists every task."""
     cd_toplevel()
@@ -783,9 +784,9 @@ def cmd_lint_spec(args):
                 if row_rx.search(l):
                     how.append(re.sub(r".*\|", "", re.sub(r"[ \t\n\r\f\v|]*$", "", l, count=1), count=1))
             if (any(re.search(r"(^|[\W_])e2e([\W_]|$)", h, re.I) for h in how)
-                    and read(ref, ".claude/skills/verify/SKILL.md") is None):
-                err("%s is an e2e scenario but the project has no .claude/skills/verify/SKILL.md "
-                    "(how to start, drive and stop the app)" % ac)
+                    and read(ref, VERIFY_PATH) is None):
+                err("%s is an e2e scenario but the project has no %s "
+                    "(how to start, drive and stop the app; setup skill)" % (ac, VERIFY_PATH))
 
         tasks = read(ref, d + "/tasks.md")
         if tasks is None:

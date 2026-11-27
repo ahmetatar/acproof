@@ -1,9 +1,5 @@
----
-name: verify
-description: 'How to start, drive and stop this app for e2e acceptance scenarios. Read by the feature-workflow verify skill. Triggers: "start the app", "run the app for e2e", "drive the app".'
----
-
-<!-- WORKFLOW FILE: changes only through a workflow/* PR. Every command here was run in this repo and worked. -->
+<!-- WORKFLOW FILE: changes only through a workflow/* PR. Every command here was run in this repo and worked.
+     How to start, drive and stop this app for e2e acceptance scenarios. Read by the feature-workflow verify skill. -->
 
 # Run this app
 
