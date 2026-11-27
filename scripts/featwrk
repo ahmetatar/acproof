@@ -643,6 +643,12 @@ BASH_WRITES = re.compile(
     r"([^\w-]|$)|sed[ \t\r\f\v].*-i|git[ \t\r\f\v]+(rm|mv|checkout|restore|apply|am|reset|stash|cherry-pick|revert|update-index)")
 
 
+# Calls that look like writes but only print a version or create a branch; dropped before BASH_WRITES runs.
+READ_ONLY_CALLS = re.compile(
+    r"(^|[\s;&|(])(?:(?:node|python[0-9.]*|ruby|perl)[ \t]+(?:--version|-v|-V)"
+    r"|git[ \t]+checkout(?:[ \t]+-q)?[ \t]+-[bB][ \t]+[\w./-]+(?:[ \t]+[\w./-]+)?(?:[ \t]+-q)?)(?=$|[\s;&|)])")
+
+
 _FW_PATH = r"(?:\.feature-workflow/bin|/scripts)/featwrk"
 FEATWRK_CALL = re.compile(
     r"""(^|[\s;&|(])(?:python[0-9.]*[ \t]+)?(?:"[^"\n]*%s"|'[^'\n]*%s'|[^\s"';&|<>()]*%s)(?=$|[\s;&|)])"""
@@ -671,7 +677,7 @@ def hook_bash(cmd, cwd):
     hit = next((t for t in tokens if t and lower(t) in lc), None)
     if hit is None:
         sys.exit(0)
-    stripped = [re.sub(r"[0-9]*>>?[ \t\r\f\v]*/dev/null", "", re.sub(r"[0-9]*>&[0-9]+", "", l))
+    stripped = [READ_ONLY_CALLS.sub(" ", re.sub(r"[0-9]*>>?[ \t\r\f\v]*/dev/null", "", re.sub(r"[0-9]*>&[0-9]+", "", l)))
                 for l in cmd.split("\n")]
     if any(BASH_WRITES.search(l) for l in stripped):
         block("this command references '%s' (a locked or workflow file) and can write to it. "
@@ -1260,12 +1266,23 @@ def cmd_plan_status(args):
     return 0
 
 
+def plugin_templates(skill):
+    """The plugin's templates for a skill. The copy vendored into a project has none: plan start, spec new and
+    install run from the plugin (${CLAUDE_PLUGIN_ROOT}/scripts/featwrk), which the skills call."""
+    d = os.path.join(FW_HOME, "skills", skill, "templates")
+    if not os.path.isdir(d):
+        die("no templates at %s: run this command with the plugin's copy, "
+            "python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/featwrk\" (the skills call it)" % d)
+    return d
+
+
 def cmd_plan_start(args):
     """Creates the spec/plan branch from BASE and, on first use, INTENT.md and PLAN.md from the templates.
     intent-file: copied verbatim into a new INTENT.md (in English; translate first)."""
     src = os.path.abspath(args[0]) if args and args[0] else ""
     cd_toplevel()
     need_config()
+    tpl = plugin_templates("plan")
     if src and not (os.path.isfile(src) and os.path.getsize(src) > 0):
         die("intent file not found or empty: %s" % args[0])
     if not git_fetch(C.REMOTE):
@@ -1279,7 +1296,6 @@ def cmd_plan_start(args):
             die("branch %s already exists; switch to it or delete it" % branch)
         git_run("switch", "-c", branch, C.BASE)
 
-    tpl = os.path.join(FW_HOME, "skills", "plan", "templates")
     os.makedirs(C.FEATURES_DIR, exist_ok=True)
     if not os.path.exists(C.INTENT_PATH):
         if src:
@@ -1354,11 +1370,11 @@ def cmd_spec_new(args):
         die("base ref %s not found" % C.BASE)
     if os.path.exists(d) or git_ok("cat-file", "-e", "%s:%s" % (C.BASE, d)):
         die("already exists: %s" % d)
-    git_run("switch", "-c", C.SPEC_PREFIX + fid, C.BASE)
     # A project may override the templates in .feature-workflow/templates/feature/.
     tpl = ".feature-workflow/templates/feature"
     if not os.path.isdir(tpl):
-        tpl = os.path.join(FW_HOME, "skills", "spec", "templates")
+        tpl = plugin_templates("spec")
+    git_run("switch", "-c", C.SPEC_PREFIX + fid, C.BASE)
     os.makedirs(C.FEATURES_DIR, exist_ok=True)
     shutil.copytree(tpl, d, symlinks=True)
     for dirpath, _, files in os.walk(d):
@@ -1406,7 +1422,7 @@ def cmd_install(args):
         die("CI must be github, azure or none, got: '%s'" % ci)
     root = cd_toplevel()
     dest = ".feature-workflow"
-    templates = os.path.join(FW_HOME, "skills", "setup", "templates")
+    templates = plugin_templates("setup")
     cfg = os.path.join(dest, "config.env")
     load_config(cfg if os.path.isfile(cfg) else os.path.join(templates, "config.env"))
     branch = current_branch()
@@ -1414,7 +1430,8 @@ def cmd_install(args):
         die("run this on a workflow branch, e.g.: git switch -c %sinstall-feature-workflow" % C.WORKFLOW_PREFIX)
 
     os.makedirs(os.path.join(dest, "bin"), exist_ok=True)
-    if not os.path.isfile(cfg):
+    fresh = not os.path.isfile(cfg)
+    if fresh:
         shutil.copyfile(os.path.join(templates, "config.env"), cfg)
     shutil.copy(os.path.join(FW_DIR, "featwrk"), os.path.join(dest, "bin", "featwrk"))
     version = plugin_version()
@@ -1434,8 +1451,12 @@ def cmd_install(args):
     for p in words(C.WORKFLOW_PATHS):
         out("  /%s   <workflow owners>" % p)
     out()
-    out("Next: review %s/config.env, commit, open a PR %s → %s, then set the branch protection (see README)."
-        % (dest, branch, C.BASE_BRANCH))
+    if fresh:
+        out("Next: set %s/config.env (FW_BASE_BRANCH is the template's %s), commit, open a PR %s → <base>,"
+            " then set the branch protection (see README)." % (dest, C.BASE_BRANCH, branch))
+    else:
+        out("Next: review %s/config.env, commit, open a PR %s → %s, then set the branch protection (see README)."
+            % (dest, branch, C.BASE_BRANCH))
     return 0
 
 

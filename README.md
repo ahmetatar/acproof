@@ -43,15 +43,13 @@ skills/spec           write a spec on spec/<id>; templates/ (the feature folder)
 skills/implement      build it task by task on feature/<id>
 skills/verify         verify the finished feature end to end; templates/report.md
 scripts/featwrk       the engine: one Python file (3.9+, standard library) behind the hook, CI and the skills
-tests/run.sh          behaviour tests (throwaway git repos), ending with a twitter-like app scenario
-                      (tests/fixtures/twitter: intent, the draft and the merged plan, the first three feature specs)
-                      run through the whole workflow; every new workflow feature adds its steps to that scenario
 ```
 
 ## featwrk
 
 Every check and helper is one command of `featwrk`; the skills, the hook and CI call it. In a project, run the vendored copy:
 `python3 .feature-workflow/bin/featwrk <command>` (`--help` lists them).
+`plan start`, `spec new` and `install` copy the plugin's templates, so they run from the plugin's copy (the skills call it).
 
 | Command | Does |
 |---------|------|
@@ -174,4 +172,3 @@ also a rebase or an amend, means verifying again ("a passing check on an out-of-
   careful forgery. The test output in it is what the auditor and the reviewer read.
 - `featwrk mutate` restores files in place; a build tool that caches by timestamp can keep a mutant compiled. The
   restored run catches that; clean the build when it fails.
-- `tests/run.sh` does not execute the CI YAML files.

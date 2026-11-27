@@ -21,6 +21,8 @@ Needs the workflow installed in the repo (`.feature-workflow/config.env`); other
    behaviour, data and scope question it would otherwise guess. "Stop and ask" lists only risky "how" cases, as
    conditions ("a migration is needed"); it may be empty.
 3. Write one scenario per AC in `acceptance/scenarios.md`: executable steps, measurable expected result, a test file path.
+   A scenario checks behaviour that stays true when later features land, never a state a later feature changes
+   (`tests/e2e/` is empty, a route does not exist yet): that test would block the later feature.
    An `e2e` scenario needs the project's `.claude/skills/verify` (how to start, drive and stop the app). It is a workflow
    file: if it is missing, the `setup` skill's "Project verify skill" step adds it through a `workflow/*` PR first;
    in a new project that is after the foundation feature is done.
