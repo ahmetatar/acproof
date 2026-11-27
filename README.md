@@ -43,8 +43,8 @@ skills/implement      build it task by task on feature/<id>
 skills/verify         verify the finished feature end to end; templates/report.md
 scripts/              runtime shared by the hook and CI: lib, hook, guard-pr, lint-spec, lint-plan
 tests/run.sh          behaviour tests (throwaway git repos), ending with a twitter-like app scenario
-                      (tests/fixtures/twitter: intent, plan, the first three feature specs) run through the whole workflow;
-                      every new workflow feature adds its steps to that scenario
+                      (tests/fixtures/twitter: intent, the draft and the merged plan, the first three feature specs)
+                      run through the whole workflow; every new workflow feature adds its steps to that scenario
 ```
 
 ## Intent and plan
@@ -54,7 +54,8 @@ tests/run.sh          behaviour tests (throwaway git repos), ending with a twitt
 | `INTENT.md` | ✓ | what the app is and must do, in the human's words, in English (an intent in another language is translated faithfully); never summarised or improved by the agent |
 | `PLAN.md` | ✓ | frontmatter `status: draft \| ready`; `Intent coverage` (each intent capability, quoted → feature or `out of scope: <reason>`); `Open questions` (empty when ready); `Stack` (runtime, data, tests, Gates, Foundation; filled when ready); one `## feature-NN-slug: Title` per feature in build order with Depends on, Scope, Provides, Uses |
 
-One intent per repo. The plan holds no feature status: `plan-status.sh` computes it from base. A feature is done when its
+One intent and one plan file per repo. The draft and the ready plan are the same PLAN.md on `spec/plan`; its history
+is git, so there are no draft or revision copies next to it (the guard rejects them). The plan holds no feature status: `plan-status.sh` computes it from base. A feature is done when its
 report is merged to base or its spec says `status: done`. Contracts between features (Provides / Uses) are written in
 full in the providing feature's spec. Without a PLAN.md the workflow runs per feature as before.
 
@@ -72,7 +73,8 @@ full in the providing feature's spec. Without a PLAN.md the workflow runs per fe
 
 | Branch | May change | Checked |
 |--------|------------|---------|
-| `spec/<id>` | only the features directory | changed features lint; a changed INTENT.md / PLAN.md lints (`spec/plan`); feature number not reused |
+| `spec/plan` | only INTENT.md and PLAN.md | the plan lints |
+| `spec/<id>` | only feature folders (`feature-NN-slug/`) in the features directory | changed features lint; feature number not reused |
 | `feature/<id>` | code, tests, its own `progress.md` and `evidence/` | spec `ready` on base; with a plan: in the plan and every plan dependency done on base; no other feature's folder; Handover empty; test guard; `verified` needs evidence and verified dependencies; every task `verified`; fresh passing report |
 | `workflow/<name>` | only workflow files (`FW_WORKFLOW_PATHS`) | — |
 | ungated (`FW_UNGATED_PREFIXES`, default `hotfix/`) | code and tests | test guard |

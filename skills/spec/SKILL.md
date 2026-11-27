@@ -32,5 +32,5 @@ Needs the workflow installed in the repo (`.feature-workflow/config.env`); other
 ## Rules
 
 - The spec, scenarios, tasks and progress are written in English, whatever language the human uses.
-- A spec branch changes only files under the features directory. No code.
+- A spec branch changes only feature folders under the features directory. No code; INTENT.md and PLAN.md change only on `spec/plan`.
 - `allow_test_changes` is set only when the human explicitly approves deleting or weakening named tests.

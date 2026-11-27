@@ -55,4 +55,6 @@ from a Handover that is bigger than one feature. A contract change also needs sp
 
 - INTENT.md and PLAN.md are written in English, whatever language the human uses.
 - `spec/plan` changes only INTENT.md and PLAN.md. Feature specs are written on their own `spec/<id>` branch.
+- PLAN.md is the only plan file. The draft becomes the ready plan in place; never add copies or revisions
+  (`PLAN.draft.md`, `PLAN-v2.md`). Earlier versions are in git: `git log -p <features-dir>/PLAN.md`. Outside `spec/plan`, read the plan from base.
 - Do not keep feature status in PLAN.md. It comes from each feature's spec and report.

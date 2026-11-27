@@ -5,8 +5,8 @@
 # Rules by source branch:
 #   any        : locked files (feature-spec.md, tasks.md, acceptance/, INTENT.md, PLAN.md) change only in spec PRs;
 #                workflow files change only in workflow PRs; branch name must follow the workflow.
-#   spec/*     : only FEATURES_DIR may change; changed features and a changed INTENT.md/PLAN.md must lint;
-#                no feature number reuse.
+#   spec/plan  : only INTENT.md and PLAN.md may change, and they must lint.
+#   spec/<id>  : only feature folders in FEATURES_DIR may change; changed features must lint; no feature number reuse.
 #   workflow/* : only workflow files may change.
 #   feature/*  : only its own folder in FEATURES_DIR; spec must be 'ready' on BASE; with a PLAN.md on BASE,
 #                the feature is in it and its plan dependencies are done on BASE; Handover empty;
@@ -62,7 +62,8 @@ esac
 
 # --- spec PR -----------------------------------------------------------------
 if [ "$kind" = spec ]; then
-  list_fail "a spec PR may only change $FW_FEATURES_DIR/:" "$(each_changed fw_in_features not)"
+  spec_ok() { fw_spec_may_change "$SOURCE_BRANCH" "$1"; }
+  list_fail "$(fw_spec_scope_msg "$SOURCE_BRANCH"):" "$(each_changed spec_ok not)"
 
   if printf '%s\n' "$changed" | grep -qixE "$(fw_re_escape "$FW_PLAN_PATH")|$(fw_re_escape "$FW_INTENT_PATH")"; then
     bash "$FW_DIR/lint-plan.sh" "$HEAD_REF" || fail "PLAN.md does not lint (see above)"

@@ -52,7 +52,7 @@ check_edit() {
   fi
   case "$kind" in
     spec)
-      fw_in_features "$rel" || block "a spec branch may only change $FW_FEATURES_DIR/. Code belongs on $FW_FEATURE_PREFIX<id>." ;;
+      fw_spec_may_change "$branch" "$rel" || block "$(fw_spec_scope_msg "$branch")." ;;
     workflow)
       fw_is_workflow "$rel" || block "a workflow branch may only change workflow files ($FW_WORKFLOW_PATHS)." ;;
     feature)

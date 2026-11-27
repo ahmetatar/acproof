@@ -509,6 +509,18 @@ check_out "G42 feature PR changing PLAN.md fails"                     1 "locked 
 feature feature/feature-01-order-search
 echo x >> "$INTENT"; commit
 check_out "G42b feature PR changing INTENT.md fails"                  1 "locked files change only" guard feature/feature-01-order-search
+feature spec/plan
+cp "$PLAN" docs/features/PLAN.draft.md; commit
+check_out "G42c spec/plan PR adding a plan copy next to PLAN.md fails" 1 "may change only docs/features/INTENT.md and docs/features/PLAN.md" guard spec/plan
+feature spec/plan
+mkdir -p docs/features/feature-01-order-search/notes && echo x > docs/features/feature-01-order-search/notes/n.md; commit
+check_out "G42d spec/plan PR changing a feature folder fails"         1 "may change only docs/features/INTENT.md" guard spec/plan
+feature spec/feature-01-order-search
+edit_plan 's/CSV export of the search result/CSV and XLSX export of the search result/'; commit
+check_out "G42e spec/<id> PR changing PLAN.md fails"                  1 "change on spec/plan" guard spec/feature-01-order-search
+feature spec/feature-01-order-search
+echo x > docs/features/PLAN-v2.md; commit
+check_out "G42f spec/<id> PR adding a file outside feature folders fails" 1 "may change only feature folders" guard spec/feature-01-order-search
 feature feature/feature-01-order-search
 echo 'export const b = 2;' > src/b.js; commit code; verify_all
 check     "G43 planned feature without dependencies passes"           0 guard feature/feature-01-order-search
@@ -550,6 +562,11 @@ feature feature/$F2
 check "H55 code edit after the dependency is merged allowed"          0 hook Edit file_path "$R/src/a.js"
 feature spec/plan
 check "H56 PLAN.md edit allowed on spec/plan"                         0 hook Edit file_path "$R/$PLAN"
+check_out "H57 plan copy blocked on spec/plan"                        2 "one plan file" hook Write file_path "$R/docs/features/PLAN.draft.md"
+check "H57b feature folder edit blocked on spec/plan"                 2 hook Edit file_path "$R/$SPEC"
+feature spec/feature-01-order-search
+check_out "H58 PLAN.md edit blocked on spec/<id>"                     2 "change on spec/plan" hook Edit file_path "$R/$PLAN"
+check "H58b own spec edit allowed on spec/<id>"                       0 hook Edit file_path "$R/$SPEC"
 
 # new-feature.sh and plan-status.sh with a plan
 setup_plan
@@ -582,8 +599,8 @@ check_out "SP06 template plan does not lint"                          1 "lint: P
 check_out "SP07 second intent file rejected"                          1 "already exists" bash "$PKG/skills/plan/scripts/start-plan.sh" "$T/intent.md"
 
 # ============================== scenario: twitter-like app ==============================
-# One intent for an app with no code yet, the plan the plan skill wrote from it (PLAN.md: draft,
-# PLAN-ready.md: the human's answers in, stack chosen) and the specs the spec skill wrote for the first
+# One intent for an app with no code yet, the plan the plan skill wrote from it (PLAN.draft.md: the agent's
+# draft; PLAN.md: the same file after the human's answers, stack chosen, as merged) and the specs the spec skill wrote for the first
 # three features (tests/fixtures/twitter), run through the whole workflow: foundation first, then the
 # project verify skill, then the features with e2e ACs. Every new workflow feature adds its steps here.
 TW="$PKG/tests/fixtures/twitter"
@@ -604,6 +621,14 @@ ready_spec() {
 spec_pr() {
   bash "$PKG/skills/spec/scripts/new-feature.sh" "$1" >/dev/null 2>&1 && cp -R "$TW/$2/." "docs/features/$2/" && commit "spec $2"
 }
+# plan_skeleton <file>: the plan without what the human's answers may change (frontmatter, Open questions,
+# Stack, Scope values). The draft and the ready fixture must be equal here, so they cannot drift apart.
+plan_skeleton() {
+  awk 'NR == 1 && /^---$/ { fm = 1; next } fm { if (/^---$/) fm = 0; next }
+       /^## / { skip = ($0 == "## Open questions" || $0 == "## Stack"); print; next }
+       skip { next } /^- \*\*Scope:\*\*/ { print "- **Scope:**"; next } { print }' "$1"
+}
+same_skeleton() { cmp -s <(plan_skeleton "$1") <(plan_skeleton "$2"); }
 merge_branch() { git checkout -q develop && git merge -q --ff-only "$1" && git push -q origin develop 2>/dev/null; }
 
 setup
@@ -612,23 +637,24 @@ git checkout -q develop && git rm -rq docs/features/feature-01-order-search .cla
 R=$PWD
 check     "TW01 start-plan with the intent file"                     0 bash "$PKG/skills/plan/scripts/start-plan.sh" "$TW/intent.md"
 check     "TW02 intent copied verbatim"                               0 sh -c "sed '1,/^# Intent\$/d' '$INTENT' | sed 1d | cmp -s - '$TW/intent.md'"
-cp "$TW/PLAN.md" "$PLAN"
+cp "$TW/PLAN.draft.md" "$PLAN"
 check_out "TW03 the agent's draft plan lints (stack still open)"      0 "draft, 11 features" lint_plan
 edit_plan 's/^status: draft .*/status: ready/; s/^owner: .*/owner: product-owner/; s/^approved_at: .*/approved_at: 2026-11-26/'
 check_out "TW04 ready with open questions fails"                      1 "a ready plan has open questions" lint_plan
 check_out "TW04b ... and with the stack not chosen"                   1 "'## Stack' field 'Runtime' is empty or a placeholder" lint_plan
-cp "$TW/PLAN-ready.md" "$PLAN"
+cp "$TW/PLAN.md" "$PLAN"
 check_out "TW05 questions answered, stack chosen: ready plan lints"   0 "ready, 11 features" lint_plan
 edit_plan 's/^- \*\*Foundation:\*\* .*/- **Foundation:** feature-02-accounts/'
 check_out "TW05b foundation that is not the first feature fails"      1 "must be the first feature" lint_plan
-cp "$TW/PLAN-ready.md" "$PLAN"
+cp "$TW/PLAN.md" "$PLAN"
 edit_plan '/^## feature-02-accounts/,/^## feature-03/ s/^- \*\*Depends on:\*\* .*/- **Depends on:** —/'
 check_out "TW05c feature that does not build on the foundation fails" 1 "feature-02-accounts has no dependency" lint_plan
-cp "$TW/PLAN-ready.md" "$PLAN"
+cp "$TW/PLAN.md" "$PLAN"
 edit_plan 's/^- \*\*Foundation:\*\* .*/- **Foundation:** —/'
 check_out "TW05d without a foundation, the foundation feature has no intent row" 1 "feature-01-foundation is not backed" lint_plan
-cp "$TW/PLAN-ready.md" "$PLAN"
+cp "$TW/PLAN.md" "$PLAN"
 commit plan
+check     "TW05e ready plan differs from the draft only where answers go" 0 same_skeleton "$TW/PLAN.draft.md" "$TW/PLAN.md"
 check     "TW06 spec/plan PR passes the guard"                        0 guard spec/plan
 merge_branch spec/plan
 check     "TW07 foundation: write spec"                               0 state_is feature-01-foundation "write spec"
@@ -694,7 +720,7 @@ check "I02 re-install succeeds"                        0 bash "$PKG/skills/setup
 check "I03 re-install keeps the project config"        0 grep -qx 'FW_UNGATED_PREFIXES=hotfix/ chore/' .feature-workflow/config.env
 check "I04 azure CI file written"                      0 test -f pipelines/feature-workflow.yml
 check "I05 vendored guard matches the plugin"          0 cmp -s .feature-workflow/bin/guard-pr.sh "$PKG/scripts/guard-pr.sh"
-check "I06 VERSION recorded"                           0 grep -qx '1.3.0' .feature-workflow/VERSION
+check "I06 VERSION recorded"                           0 grep -qx '1.4.0' .feature-workflow/VERSION
 check "I07 plan lint vendored"                         0 cmp -s .feature-workflow/bin/lint-plan.sh "$PKG/scripts/lint-plan.sh"
 rm -rf "$T/plain" && git init -q "$T/plain" && cd "$T/plain" && mkdir -p docs/features/x
 check "H45 repo without the workflow: hook allows everything" 0 hook Edit file_path "$T/plain/docs/features/x/feature-spec.md"

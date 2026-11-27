@@ -7,7 +7,7 @@
       "name": "feature-workflow",
       "description": "Spec-first feature workflow with a locked spec, a local hook and a CI PR guard.",
       "source": "./",
-      "version": "1.3.0"
+      "version": "1.4.0"
     }
   ]
 }

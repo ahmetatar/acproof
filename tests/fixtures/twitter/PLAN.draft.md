@@ -1,7 +1,7 @@
 ---
-status: ready                  # draft | ready   (feature specs are written only against a ready plan)
-owner: product-owner
-approved_at: 2026-11-26
+status: draft                  # draft | ready   (feature specs are written only against a ready plan)
+owner: <human who approves the plan>
+approved_at: <YYYY-MM-DD>
 ---
 
 <!-- LOCKED FILE: derived from INTENT.md. Changes only through a spec/plan PR.
@@ -28,16 +28,26 @@ Every capability the intent asks for, quoted, and the feature that delivers it. 
 
 ## Open questions
 "What" questions the intent does not answer. A ready plan has none.
-- —
+- Stack: there is no code yet. Which language and runtime, web / API framework, database and test runners? (e.g. TypeScript + Node.js, Fastify, React, PostgreSQL, Vitest, Playwright)
+- Accounts: is e-mail verification required before posting? Is there password reset?
+- Accounts: can a username be changed later? Allowed characters and length?
+- Profiles: are there private (locked) accounts, or is every profile and post public?
+- Media: allowed image formats and maximum file size, for avatars and post images?
+- Posts: can a post be edited, or only deleted? What happens to its replies, likes and reposts when it is deleted?
+- Timeline: does the home timeline include my own posts, reposts by people I follow, and replies?
+- Interactions: is a repost with my own comment (quote) needed, or only a plain repost? Can a like or repost be undone?
+- Notifications: are reposts also notified? In-app only, or also e-mail / push? Is there a read/unread state?
+- Search: search by what for users (username, display name)? Posts by full text or words? Result order (newest or relevance)?
+- Safety: blocking, muting and reporting are not in the intent. Out of scope for this release?
 
 ## Stack
 How the app is built. Read from the repo when the code exists; chosen by the human when it does not.
 Feature specs take their gates from here.
-- **Runtime:** TypeScript on Node.js 22, npm
-- **Web / API:** Fastify (API), React with Vite (web app)
-- **Data:** PostgreSQL 16 (Docker Compose for local and test runs); uploaded files on the server's filesystem
-- **Tests:** Vitest (unit, integration), Playwright (e2e)
-- **Gates:** `npm test`; `npm run lint && npm run build`
+- **Runtime:** <the human's choice: see Open questions>
+- **Web / API:** <the human's choice: see Open questions>
+- **Data:** <the human's choice: see Open questions>
+- **Tests:** <the human's choice: see Open questions>
+- **Gates:** <follow from the stack>
 - **Foundation:** feature-01-foundation
 
 <!-- One entry per feature, in build order. A feature is one PR that can be merged and verified on its own.
@@ -53,25 +63,25 @@ Feature specs take their gates from here.
 
 ## feature-02-accounts: Sign up and sign in with e-mail and password
 - **Depends on:** feature-01-foundation
-- **Scope:** sign up, sign in, sign out with e-mail + password; session handling. No e-mail verification; password reset is not in this release
+- **Scope:** sign up, sign in, sign out with e-mail + password; session handling
 - **Provides:** `User` (id, email), authenticated session / current-user API
 - **Uses:** —
 
 ## feature-03-media-upload: Image upload and storage
 - **Depends on:** feature-02-accounts
-- **Scope:** an authenticated user uploads an image and gets a reference to it; serving stored images. JPEG, PNG or WebP, at most 5 MB, for avatars and post images
+- **Scope:** an authenticated user uploads an image and gets a reference to it; serving stored images
 - **Provides:** `Media` (id, url, owner) and upload API
 - **Uses:** feature-02-accounts: current user
 
 ## feature-04-profiles: User profiles
 - **Depends on:** feature-02-accounts, feature-03-media-upload
-- **Scope:** username, display name, bio, avatar; view any profile, edit my own. The username (3–15 characters: a–z, 0–9, _; unique, case-insensitive) is picked once after sign up and cannot be changed. Every profile is public
+- **Scope:** username, display name, bio, avatar; view any profile, edit my own
 - **Provides:** `Profile` (user id, username, display name, bio, avatar), profile API, profile page
 - **Uses:** feature-02-accounts: `User`, current user; feature-03-media-upload: `Media`
 
 ## feature-05-posts: Create and delete posts
 - **Depends on:** feature-02-accounts, feature-03-media-upload, feature-04-profiles
-- **Scope:** post up to 280 characters with up to 4 images; delete my own post; a profile shows its posts. Posts cannot be edited and are public. Deleting a post removes its likes and reposts; its replies stay
+- **Scope:** post up to 280 characters with up to 4 images; delete my own post; a profile shows its posts
 - **Provides:** `Post` (id, author, text, media, created_at), `post.created` / `post.deleted` events, post API
 - **Uses:** feature-02-accounts: current user; feature-03-media-upload: `Media`; feature-04-profiles: `Profile`
 
@@ -83,25 +93,25 @@ Feature specs take their gates from here.
 
 ## feature-07-home-timeline: Home timeline
 - **Depends on:** feature-05-posts, feature-06-follows
-- **Scope:** home page lists posts of followed users, newest first, paginated. It includes my own posts and the replies and reposts of people I follow
+- **Scope:** home page lists posts of followed users, newest first, paginated
 - **Provides:** timeline API and home page
 - **Uses:** feature-05-posts: `Post`; feature-06-follows: `Follow`
 
 ## feature-08-interactions: Like, reply and repost
 - **Depends on:** feature-05-posts
-- **Scope:** like a post, reply to a post (a reply is a post), repost; counts on each post. Plain repost only, no quote. A like and a repost can be undone
+- **Scope:** like a post, reply to a post (a reply is a post), repost; counts on each post
 - **Provides:** `Like`, `Repost`, reply link on `Post`; `post.liked`, `post.replied`, `post.reposted` events
 - **Uses:** feature-05-posts: `Post`, post API
 
 ## feature-09-notifications: Notifications
 - **Depends on:** feature-06-follows, feature-08-interactions
-- **Scope:** notify a user when someone follows them, likes or replies to their post; notification list. In-app only, not for reposts; unread count, opening the list marks all read
+- **Scope:** notify a user when someone follows them, likes or replies to their post; notification list
 - **Provides:** notification API and page
 - **Uses:** feature-06-follows: `user.followed`; feature-08-interactions: `post.liked`, `post.replied`
 
 ## feature-10-search: Search users, posts and hashtags
 - **Depends on:** feature-04-profiles, feature-05-posts
-- **Scope:** search users and posts; #hashtags in posts are links that list the posts with that hashtag. Users by username or display name, posts by the words in their text, newest first
+- **Scope:** search users and posts; #hashtags in posts are links that list the posts with that hashtag
 - **Provides:** search API and page, hashtag page
 - **Uses:** feature-04-profiles: `Profile`; feature-05-posts: `Post`, `post.created` / `post.deleted`
 

@@ -68,6 +68,24 @@ fw_in_features() { printf '%s\n' "$1" | grep -qiE "^$FW_FD_RE/"; }
 
 fw_lower() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
 
+# What a spec branch may change. spec/plan: only INTENT.md and PLAN.md (one plan file; its history
+# is git, so no drafts or revisions next to it). spec/<id>: only feature folders (feature-NN-slug/).
+fw_is_plan_file() {
+  case "$(fw_lower "$1")" in "$(fw_lower "$FW_PLAN_PATH")"|"$(fw_lower "$FW_INTENT_PATH")") return 0 ;; esac
+  return 1
+}
+fw_spec_may_change() { # fw_spec_may_change <branch> <path>
+  if [ "$1" = "${FW_SPEC_PREFIX}plan" ]; then fw_is_plan_file "$2"; return; fi
+  printf '%s\n' "$2" | grep -qiE "^$FW_FD_RE/feature-[0-9]+-[^/]+/"
+}
+fw_spec_scope_msg() { # fw_spec_scope_msg <branch>
+  if [ "$1" = "${FW_SPEC_PREFIX}plan" ]; then
+    echo "a ${FW_SPEC_PREFIX}plan branch may change only $FW_INTENT_PATH and $FW_PLAN_PATH (one plan file; its history is git)"
+  else
+    echo "a ${FW_SPEC_PREFIX}<id> branch may change only feature folders ($FW_FEATURES_DIR/feature-NN-slug/); $FW_INTENT_PATH and $FW_PLAN_PATH change on ${FW_SPEC_PREFIX}plan, code on $FW_FEATURE_PREFIX<id>"
+  fi
+}
+
 # Resolve a path the way the filesystem will: absolute, every existing component's symlink
 # followed, and ".." applied to the physical directory (so "link/.." goes where the kernel goes).
 fw_resolve() {
