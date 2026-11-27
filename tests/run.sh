@@ -54,7 +54,23 @@ write_report() {
       printf '\n## %s\n- **Result:** pass\n- **Test:** `tests/a.test.js`: passed\n- **Evidence:** step trace, screenshot e2e/%s.png\n- **Auditor:** pass — the test follows the steps\n' "$ac" "$ac"
     done
   } > "$REPORT"
+  write_mutations "$sha"
 }
+# The verify skill's featwrk mutate results for commit <sha>: one caught mutant per AC in src/a.js.
+MUTS=docs/features/feature-01-order-search/evidence/mutations.json
+write_mutations() {
+  local ac
+  { printf '{"version": 1, "commit": "%s", "dirty": false,\n' "$1"
+    printf ' "baseline": [{"test": "npm test", "exit": 0}], "restored": [{"test": "npm test", "exit": 0}],\n "mutants": [\n'
+    for ac in AC-01 AC-02 AC-03 AC-04; do
+      printf '  {"name": "%s off by one", "ac": "%s", "file": "src/a.js", "test": "npm test", "find": "a = 1", "replace": "a = 2", "status": "caught", "exit": 1}%s\n' \
+        "$ac" "$ac" "$([ $ac = AC-04 ] || echo ,)"
+    done
+    printf ' ]}\n'
+  } > "$MUTS"
+}
+# set_mutants <jq filter>: change the mutation results
+set_mutants() { jq "$1" "$MUTS" > m.tmp && mv m.tmp "$MUTS"; }
 # set_field <AC> <field> <value>: change one field of one AC section in the report.
 set_field() {
   awk -v a="## $1" -v f="- **$2:**" -v v="$3" '
@@ -376,9 +392,98 @@ git reset -q --hard "$ok"
 set_field AC-03 Auditor "Pass — ok"; commit
 check "V13 auditor verdict Pass (any case) passes"              0 guard $F
 git reset -q --hard "$ok"
+rm "$MUTS"; commit
+check_out "V15 report without mutation results fails"          1 "no mutation results" guard $F
+git reset -q --hard "$ok"
+set_mutants ".commit = \"$(git rev-parse HEAD~3)\""; commit
+check_out "V16 mutation results for another commit fail"       1 "mutation results are for commit" guard $F
+git reset -q --hard "$ok"
+set_mutants '.dirty = true'; commit
+check_out "V17 mutation results with uncommitted changes fail" 1 "uncommitted changes" guard $F
+git reset -q --hard "$ok"
+set_mutants '.mutants[1].status = "survived"'; commit
+check_out "V18 survived mutant fails"                          1 "mutant 'AC-02 off by one' (AC-02) is 'survived'" guard $F
+git reset -q --hard "$ok"
+set_mutants '.mutants |= map(select(.ac != "AC-03"))'; commit
+check_out "V19 AC without a mutant fails"                      1 "AC-03 has no caught mutant" guard $F
+git reset -q --hard "$ok"
+set_mutants '.mutants[0].find = "b = 9"'; commit
+check_out "V20 mutant whose code is not at the verified commit fails" 1 "not exactly once in src/a.js" guard $F
+git reset -q --hard "$ok"
+set_mutants '.mutants[0].file = "tests/a.test.js" | .mutants[0].find = "toBe(1)"'; commit
+check_out "V21 mutant planted in a test file fails"            1 "it is a test file" guard $F
+git reset -q --hard "$ok"
+set_mutants '.restored[0].exit = 1'; commit
+check_out "V22 restored code failing its tests fails"          1 "the restored test runs did not all pass" guard $F
+git reset -q --hard "$ok"
+echo '{"commit": "x"}' > "$MUTS"; commit
+check_out "V23 hand-written mutation file fails"               1 "not featwrk mutate output" guard $F
+git reset -q --hard "$ok"
 git checkout -q develop && echo 'develop' > src/d.js && commit d && git push -q origin develop 2>/dev/null
 git checkout -q $F && git rebase -q develop >/dev/null 2>&1
 check_out "V14 rebase after verification fails"                1 "is not in this branch's history" guard $F
+
+# ============================== mutate ==============================
+# featwrk mutate in a repo without the workflow (other projects use it too), then in a workflow repo.
+rm -rf "$T/m" && git init -q "$T/m" && cd "$T/m"
+printf 'function ok(n) {\n  return n > 0;\n}\n' > calc.js
+# The "test" reads the code: it passes only while ok() still says "n > 0".
+printf '#!/bin/sh\ngrep -q "return n > 0;" calc.js || { echo "FAIL positive numbers"; exit 1; }\n' > t.sh
+commit init
+orig=$(cat calc.js)
+# mblock <name> <test> <find> <replace> [extra field line]
+mblock() { printf '## %s\nfile: calc.js\ntest: %s\n%b<<<\n%s\n===\n%s\n>>>\n\n' "$1" "$2" "${5:+$5\n}" "$3" "$4"; }
+mblock boundary "sh t.sh" "  return n > 0;" "  return n >= 0;" "ac: AC-01" > m.md
+check_out "M01 caught mutant: exit 0"                          0 "1 of 1 mutants caught" fw mutate m.md
+check     "M02 code restored byte for byte"                     0 test "$(cat calc.js)" = "$orig"
+check     "M03 results: caught, for HEAD, clean"                0 jq -e --arg c "$(git rev-parse HEAD)" \
+  '.commit == $c and .dirty == false and .mutants[0].status == "caught" and .mutants[0].ac == "AC-01" and .baseline[0].exit == 0 and .restored[0].exit == 0' m.json
+mblock "not tested" "true" "function ok(n)" "function ok(m)" > m.md
+check_out "M04 survived mutant: exit 1"                        1 "survived" fw mutate m.md
+check     "M04b survived recorded"                              0 jq -e '.mutants[0].status == "survived"' m.json
+mblock missing "sh t.sh" "return n < 0;" "return 1;" > m.md
+check_out "M05 find text not in the file: exit 2, no run"      2 "occurs 0 times" fw mutate m.md
+printf 'a\na\n' > two.txt && commit two
+printf '## twice\nfile: two.txt\ntest: true\n<<<\na\n===\nb\n>>>\n' > m.md
+check_out "M06 ambiguous find text: exit 2"                    2 "occurs 2 times" fw mutate m.md
+mblock boundary "exit 1" "  return n > 0;" "  return n >= 0;" > m.md
+check_out "M07 failing baseline: exit 2"                       2 "must pass before any mutant" fw mutate m.md
+check     "M07b nothing changed"                                0 test "$(cat calc.js)" = "$orig"
+mblock boundary "sh t.sh" "  return n > 0;" "  return n >= 0;" "expect: zero is not positive" > m.md
+check_out "M08 test failed without the expected output"        1 "other-failure" fw mutate m.md
+mblock boundary "sh t.sh" "  return n > 0;" "  return n >= 0;" "expect: FAIL positive numbers" > m.md
+check     "M08b expected output present: caught"                0 fw mutate m.md
+mblock slow 'grep -q ">= 0" calc.js && sleep 5; exit 0' "  return n > 0;" "  return n >= 0;" > m.md
+check_out "M09 hanging test is killed: timeout"                1 "timeout" fw mutate m.md --timeout 1
+check     "M09b restored after the timeout"                     0 test "$(cat calc.js)" = "$orig"
+mblock killed 'grep -q ">= 0" calc.js && kill -TERM $PPID; sleep 1; exit 0' "  return n > 0;" "  return n >= 0;" > m.md
+check_out "M10 SIGTERM mid-run: restored, exit 130"            130 "every file restored" fw mutate m.md
+check     "M10b restored after SIGTERM"                         0 test "$(cat calc.js)" = "$orig"
+echo '// wip' >> calc.js; wip=$(cat calc.js)
+mblock boundary "sh t.sh" "  return n > 0;" "  return n >= 0;" > m.md
+check     "M11 uncommitted code: still runs"                    0 fw mutate m.md
+check     "M11b ... recorded as dirty"                          0 jq -e '.dirty == true' m.json
+check     "M11c ... and the uncommitted code restored"          0 test "$(cat calc.js)" = "$wip"
+git checkout -q -- calc.js
+printf '## a\nfile: calc.js\ntest: true\n' > m.md
+check_out "M12 block without <<< === >>>: exit 2"              2 "block is missing" fw mutate m.md
+check_out "M13 help documents the manifest format"             0 "exactly once" fw mutate --help
+# In a workflow repo: the manifest and results live in evidence/ untracked; locked, workflow and test files are refused.
+setup
+feature $F
+E=docs/features/feature-01-order-search/evidence && mkdir -p $E
+printf '## spec\nfile: %s\ntest: true\n<<<\nstatus: ready\n===\nstatus: draft\n>>>\n' "$SPEC" > $E/mutations.md
+check_out "M14 spec file refused"                              2 "spec or feature file" fw mutate $E/mutations.md
+printf '## t\nfile: tests/a.test.js\ntest: true\n<<<\ntoBe(1)\n===\ntoBe(3)\n>>>\n' > $E/mutations.md
+check_out "M15 test file refused"                              2 "it is a test file" fw mutate $E/mutations.md
+printf '## c\nfile: .feature-workflow/config.env\ntest: true\n<<<\nFW_MAX_ATTEMPTS=3\n===\nFW_MAX_ATTEMPTS=9\n>>>\n' > $E/mutations.md
+check_out "M16 workflow file refused"                          2 "workflow file" fw mutate $E/mutations.md
+printf '## a\nac: AC-01\nfile: src/a.js\ntest: grep -q "a = 1" src/a.js\n<<<\na = 1\n===\na = 2\n>>>\n' > $E/mutations.md
+check     "M17 code file: caught"                               0 fw mutate $E/mutations.md
+check     "M17b manifest and results next to it do not count as uncommitted" 0 jq -e '.dirty == false' $E/mutations.json
+check     "H53 featwrk run through Bash on a feature branch allowed" 0 hook Bash command "python3 .feature-workflow/bin/featwrk mutate $E/mutations.md"
+check     "H54 the plugin's featwrk under ~/.claude allowed"   0 hook Bash command "python3 \"$HOME/.claude/plugins/cache/x/skills/verify/../../scripts/featwrk\" plan status"
+check     "H55 a write chained after featwrk still blocked"    2 hook Bash command "python3 .feature-workflow/bin/featwrk plan status; echo x > .feature-workflow/config.env"
 
 # ============================== lint + new-feature ==============================
 setup
@@ -679,7 +784,29 @@ check     "TW10d foundation: implement"                               0 state_is
 # Accounts has e2e ACs: not ready until the project verify skill exists.
 check     "TW11 accounts spec branch"                                 0 spec_pr accounts feature-02-accounts
 check_out "TW11b accounts spec (e2e) fails without the project verify skill" 1 "e2e scenario but the project has no .claude/skills/verify" fwbin lint spec feature-02-accounts
-merge_report feature-01-foundation
+# The foundation built and verified: featwrk mutate proves each AC's test can fail, the guard checks its results.
+feature feature/feature-01-foundation
+FD=docs/features/feature-01-foundation
+mkdir -p src/server $FD/evidence
+printf 'health: 200 ok\ndb down: 503 unreachable\nmigrate: once\nmissing DATABASE_URL: exit 1\ngates: exit 0\n' > src/server/app.js
+awk '/^- \*\*Status:\*\*/ { sub(/todo$/, "verified") } /^- \*\*Evidence:\*\*/ { sub(/—$/, "npm test: passed") } { print }' \
+  $FD/progress.md > p.tmp && mv p.tmp $FD/progress.md
+commit "foundation"
+vc=$(git rev-parse HEAD)
+: > $FD/evidence/mutations.md
+n=0; while IFS= read -r l; do n=$((n + 1))
+  printf '## AC-0%d %s\nac: AC-0%d\nfile: src/server/app.js\ntest: grep -qx "%s" src/server/app.js\n<<<\n%s\n===\n%s (broken)\n>>>\n\n' \
+    $n "$l" $n "$l" "$l" "$l" >> $FD/evidence/mutations.md
+done < src/server/app.js
+check     "TW11d featwrk mutate is allowed through the hook"         0 hook Bash command "python3 \"$PKG/scripts/featwrk\" mutate $FD/evidence/mutations.md"
+check_out "TW11e every foundation AC has a caught mutant"            0 "5 of 5 mutants caught" fw mutate $FD/evidence/mutations.md
+{ printf -- '---\nfeature: feature-01-foundation\ncommit: %s\nverified_at: 2026-11-27\n---\n' "$vc"
+  for ac in AC-01 AC-02 AC-03 AC-04 AC-05; do
+    printf '\n## %s\n- **Result:** pass\n- **Evidence:** npm test: passed\n- **Mutation:** %s → caught (evidence/mutations.json)\n- **Auditor:** pass — the test follows the steps\n' $ac $ac
+  done; } > $FD/evidence/report.md
+commit "verify foundation"
+check     "TW11f foundation PR with its report and mutation results passes the guard" 0 guard feature/feature-01-foundation
+merge_branch feature/feature-01-foundation
 check     "TW11c foundation done"                                     0 state_is feature-01-foundation done
 # The setup skill's "Project verify skill" step: a workflow PR once the app can start.
 git checkout -q develop && git checkout -qb workflow/verify-skill

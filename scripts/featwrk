@@ -11,6 +11,7 @@ usage: featwrk <command> [args]
   plan status                  each planned feature's state and next step, from base
   spec new <slug> [number]     create spec/<id> and the feature folder
   install <github|azure|none>  install or upgrade the workflow in this repo (on a workflow/* branch)
+  mutate <manifest>            plant each listed bug, run its test, restore; works in any git repo (mutate --help)
   version                      print the plugin version
 
 One file, Python 3.9+ standard library only, git on PATH. The plugin runs scripts/featwrk; a project
@@ -642,6 +643,12 @@ BASH_WRITES = re.compile(
     r"([^\w-]|$)|sed[ \t\r\f\v].*-i|git[ \t\r\f\v]+(rm|mv|checkout|restore|apply|am|reset|stash|cherry-pick|revert|update-index)")
 
 
+_FW_PATH = r"(?:\.feature-workflow/bin|/scripts)/featwrk"
+FEATWRK_CALL = re.compile(
+    r"""(^|[\s;&|(])(?:python[0-9.]*[ \t]+)?(?:"[^"\n]*%s"|'[^'\n]*%s'|[^\s"';&|<>()]*%s)(?=$|[\s;&|)])"""
+    % (_FW_PATH, _FW_PATH, _FW_PATH))
+
+
 def hook_bash(cmd, cwd):
     """Block commands that both name a protected file and can write."""
     root = toplevel(cwd)
@@ -655,6 +662,8 @@ def hook_bash(cmd, cwd):
         sys.exit(0)
     if branch_kind(current_branch()) in ("spec", "workflow"):
         sys.exit(0)
+    # featwrk itself is allowed: it enforces the rules. Only the rest of the command is checked.
+    cmd = FEATWRK_CALL.sub(r"\1featwrk", cmd)
     tokens = ["feature-spec.md", "tasks.md", "acceptance/", "PLAN.md", "INTENT.md"]
     for p in words(C.WORKFLOW_PATHS):
         tokens += [p, os.path.basename(p.rstrip("/")) or p]
@@ -1150,6 +1159,17 @@ def cmd_guard(args):
                 o = gitq("diff", "--no-renames", "--name-only", vc, head, show_err=True)[1]
                 list_fail("code changed after the verified commit %s; verify again:" % vc,
                           joined(p for p in lines(o.rstrip("\n")) if not after.search(p)))
+            mp = "%s/%s/evidence/mutations.json" % (C.FEATURES_DIR, fid)
+            mtext = read(head, mp)
+            if mtext is None:
+                fail("no mutation results %s (the verify skill runs featwrk mutate)" % mp)
+            elif is_sha(vc):
+                try:
+                    mdata = json.loads(mtext)
+                except ValueError:
+                    mdata = None
+                for msg in mutation_problems(mdata, vc, spec_acs(base_spec)):
+                    fail(msg)
             rf = section_fields(report, "AC")
             for ac in spec_acs(base_spec):
                 r, e, g = first(rf, ac, "Result"), first(rf, ac, "Evidence"), first(rf, ac, "Auditor")
@@ -1421,6 +1441,355 @@ def cmd_install(args):
 
 # --- main ------------------------------------------------------------------------------
 
+# --- mutate ----------------------------------------------------------------------------
+
+MUTATE_HELP = """usage: featwrk mutate <manifest> [--out FILE] [--timeout SECONDS]
+
+Plants each mutation of the manifest in turn, runs its test command, restores the file and
+records what happened. Works in any git repo; the feature workflow does not have to be installed.
+
+Manifest: one block per mutation.
+
+    ## AC-01 a 280-character post is still accepted
+    ac: AC-01
+    file: src/posts/validate.js
+    test: npx vitest run tests/posts/validate.test.js
+    expect: accepts 280 characters
+    <<<
+      if (text.length > 280) return false;
+    ===
+      if (text.length >= 280) return false;
+    >>>
+
+The text between <<< and === is replaced by the text between === and >>>, verbatim; it must occur
+exactly once in the file. file and test are required. ac links the mutation to an acceptance
+criterion (the feature workflow needs one per AC). expect, when given, must appear in the test's
+output, so a mutant that breaks the build is not counted as caught. Lines starting with a single #
+outside a block are comments.
+
+How it stays deterministic:
+- Every block is checked before any test runs; a missing or ambiguous find text is an error.
+- Every test command must pass on the unchanged code first, and again after the last mutant (a
+  stale build that kept a mutant fails here).
+- Each mutant starts from the original file and is restored after its run, also on Ctrl-C and
+  SIGTERM. Backups live in a temp directory outside the repo, printed if a restore ever fails.
+
+Statuses: caught (the test failed and showed expect), survived (the test passed), other-failure
+(the test failed without expect in its output), timeout (killed after --timeout, default 900 s).
+Results: --out, default the manifest's path with .json instead of .md: commit, dirty (uncommitted
+changes outside the manifest and results), the baseline and restored runs, and per mutant its
+status, exit code and the tail of the test output.
+
+Exit status: 0 when every mutant was caught, 1 when any was not or the restored code fails its
+tests, 2 when the run could not start."""
+
+MUTATE_OUTPUT_TAIL = 4000
+
+
+class Mutant(object):
+    def __init__(self, name, line):
+        self.name, self.line = name, line
+        self.fields = {}
+        self.find = self.replace = None
+
+
+def parse_manifest(text):
+    muts, cur, mode, buf = [], None, None, []
+    for n, raw in enumerate(text.split("\n"), 1):
+        line = raw[:-1] if raw.endswith("\r") else raw
+        if mode == "find":
+            if line == "===":
+                cur.find, buf, mode = "\n".join(buf), [], "replace"
+            else:
+                buf.append(line)
+            continue
+        if mode == "replace":
+            if line == ">>>":
+                cur.replace, buf, mode = "\n".join(buf), [], None
+            else:
+                buf.append(line)
+            continue
+        s = line.strip()
+        if s == "":
+            continue
+        if line.startswith("## "):
+            cur = Mutant(line[3:].strip(), n)
+            muts.append(cur)
+        elif s.startswith("#") and not s.startswith("##"):
+            continue
+        elif cur is None:
+            die("manifest line %d: expected '## <name>' to start a mutation" % n, 2)
+        elif line == "<<<":
+            if cur.find is not None:
+                die("manifest line %d: '%s' has a second <<< block" % (n, cur.name), 2)
+            mode = "find"
+        elif re.match(r"^(file|test|ac|expect):", s):
+            key, _, val = s.partition(":")
+            if key in cur.fields:
+                die("manifest line %d: '%s' has a second %s:" % (n, cur.name, key), 2)
+            cur.fields[key] = val.strip()
+        else:
+            die("manifest line %d: not a field, a block or a comment: %s" % (n, line), 2)
+    if mode:
+        die("manifest: the block of '%s' is not closed (=== and >>>)" % cur.name, 2)
+    if not muts:
+        die("manifest: no mutations", 2)
+    for m in muts:
+        where = "manifest line %d ('%s')" % (m.line, m.name)
+        if not m.name:
+            die("%s: the mutation has no name" % where, 2)
+        for key in ("file", "test"):
+            if not m.fields.get(key):
+                die("%s: %s: is missing" % (where, key), 2)
+        if m.find is None:
+            die("%s: the <<< === >>> block is missing" % where, 2)
+        if m.find.strip() == "":
+            die("%s: the find text is empty" % where, 2)
+        if m.find == m.replace:
+            die("%s: the replacement is the same as the find text" % where, 2)
+    return muts
+
+
+def mutate_refusal(rel):
+    """Why a file may not be mutated in a workflow repo, or None."""
+    if is_locked(rel) or in_features(rel):
+        return "it is a spec or feature file"
+    if is_workflow(rel):
+        return "it is a workflow file"
+    if any_line(ere(C.TEST_PATH_REGEX), rel):
+        return "it is a test file (mutate the code the test covers)"
+    return None
+
+
+class Interrupted(Exception):
+    pass
+
+
+def _interrupt(signum, frame):
+    raise Interrupted("signal %d" % signum)
+
+
+def run_test(cmd, timeout):
+    """(exit code or None on timeout, output, seconds). The test runs in its own process group."""
+    import signal
+    import time
+    t0 = time.time()
+    p = subprocess.Popen(cmd, shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        o, _ = p.communicate(timeout=timeout)
+        return p.returncode, dec(o), time.time() - t0
+    except BaseException as e:
+        try:
+            os.killpg(p.pid, signal.SIGKILL)
+        except OSError:
+            pass
+        o, _ = p.communicate()
+        if isinstance(e, subprocess.TimeoutExpired):
+            return None, dec(o), time.time() - t0
+        raise
+
+
+def cmd_mutate(args):
+    import signal
+    import tempfile
+    if not args or args[0] in ("-h", "--help"):
+        out(MUTATE_HELP)
+        return 0 if args else 2
+    manifest, out_path, timeout = None, None, 900
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("--out", "--timeout"):
+            if i + 1 >= len(args):
+                die("featwrk mutate: %s needs a value" % a, 2)
+            if a == "--out":
+                out_path = args[i + 1]
+            else:
+                try:
+                    timeout = float(args[i + 1])
+                except ValueError:
+                    die("featwrk mutate: --timeout takes seconds, not '%s'" % args[i + 1], 2)
+            i += 2
+            continue
+        if a.startswith("-") or manifest:
+            die("featwrk mutate: unexpected argument '%s'. Run featwrk mutate --help." % a, 2)
+        manifest = a
+        i += 1
+    if not manifest:
+        die("featwrk mutate: no manifest given", 2)
+    manifest = os.path.realpath(manifest)
+    if out_path is None:
+        out_path = manifest[:-3] + ".json" if manifest.endswith(".md") else manifest + ".json"
+    out_path = os.path.realpath(out_path)
+    try:
+        with open(manifest, "rb") as f:
+            muts = parse_manifest(dec(f.read()))
+    except (IOError, OSError) as e:
+        die("featwrk mutate: cannot read the manifest: %s" % e, 2)
+
+    root = toplevel()
+    if root is None:
+        die("featwrk mutate: not inside a git repo", 2)
+    root = os.path.realpath(root)
+    os.chdir(root)
+    workflow = load_config()
+
+    # Check every block before any test runs.
+    originals = {}
+    for m in muts:
+        absp = os.path.realpath(os.path.join(root, m.fields["file"]))
+        if not absp.startswith(root + os.sep) or not os.path.isfile(absp):
+            die("'%s': %s is not a file in this repo" % (m.name, m.fields["file"]), 2)
+        rel = absp[len(root) + 1:]
+        if workflow:
+            why = mutate_refusal(rel)
+            if why:
+                die("'%s': %s may not be mutated: %s" % (m.name, rel, why), 2)
+        m.rel = rel
+        if rel not in originals:
+            with open(absp, "rb") as f:
+                originals[rel] = f.read()
+        text = dec(originals[rel])
+        count = text.count(m.find)
+        if count != 1:
+            die("'%s': the find text occurs %d times in %s (it must occur exactly once)" % (m.name, count, rel), 2)
+        m.mutated = text.replace(m.find, m.replace).encode("utf-8", "surrogateescape")
+
+    own = set()
+    for p in (manifest, out_path):
+        if p.startswith(root + os.sep):
+            own.add(p[len(root) + 1:])
+    rc, st = gitq("status", "--porcelain", "-z", "--untracked-files=all")
+    changed = [e[3:] for e in st.split("\0") if len(e) > 3] if rc == 0 else []
+    dirty = any(p not in own for p in changed)
+    commit = git_line("rev-parse", "-q", "--verify", "HEAD^{commit}") or ""
+
+    backup = tempfile.mkdtemp(prefix="featwrk-mutate-")
+    for k, (rel, data) in enumerate(sorted(originals.items())):
+        with open(os.path.join(backup, "%d-%s" % (k, os.path.basename(rel))), "wb") as f:
+            f.write(data)
+
+    def restore(rel):
+        with open(os.path.join(root, rel), "wb") as f:
+            f.write(originals[rel])
+
+    tests = []
+    for m in muts:
+        if m.fields["test"] not in tests:
+            tests.append(m.fields["test"])
+
+    def suite(label):
+        runs = []
+        for t in tests:
+            code, o, secs = run_test(t, timeout)
+            runs.append({"test": t, "exit": code, "seconds": round(secs, 1),
+                         "output": o[-MUTATE_OUTPUT_TAIL:] if code != 0 else ""})
+            if code != 0:
+                errp("%s: `%s` %s on the unchanged code" % (label, t, "timed out" if code is None else
+                                                            "exited %d" % code))
+                errp(o[-1500:])
+        return runs
+
+    old = {}
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        old[sig] = signal.signal(sig, _interrupt)
+    results, restored_ok = [], True
+    try:
+        baseline = suite("baseline")
+        if any(r["exit"] != 0 for r in baseline):
+            die("featwrk mutate: the tests must pass before any mutant is planted", 2)
+        for m in muts:
+            try:
+                with open(os.path.join(root, m.rel), "wb") as f:
+                    f.write(m.mutated)
+                code, o, secs = run_test(m.fields["test"], timeout)
+            finally:
+                restore(m.rel)
+            expect = m.fields.get("expect", "")
+            if code is None:
+                status = "timeout"
+            elif code == 0:
+                status = "survived"
+            elif expect and expect not in o:
+                status = "other-failure"
+            else:
+                status = "caught"
+            results.append({"name": m.name, "ac": m.fields.get("ac", ""), "file": m.rel,
+                            "test": m.fields["test"], "expect": expect, "find": m.find,
+                            "replace": m.replace, "status": status, "exit": code,
+                            "seconds": round(secs, 1), "output": o[-MUTATE_OUTPUT_TAIL:]})
+            out("%-13s %-7s %s (%.1fs)" % (status, m.fields.get("ac", "") or "-", m.name, secs))
+        restored = suite("restored")
+    except Interrupted:
+        for rel in originals:
+            restore(rel)
+        errp("featwrk mutate: interrupted; every file restored")
+        return 130
+    finally:
+        for sig, h in old.items():
+            signal.signal(sig, h)
+        for rel, data in originals.items():
+            with open(os.path.join(root, rel), "rb") as f:
+                if f.read() != data:
+                    restored_ok = False
+                    errp("featwrk mutate: %s is not restored; the original is in %s" % (rel, backup))
+        if restored_ok:
+            shutil.rmtree(backup, ignore_errors=True)
+
+    data = {"version": 1, "commit": commit, "dirty": dirty, "baseline": baseline,
+            "restored": restored, "mutants": results}
+    with open(out_path, "w", encoding="utf-8", errors="surrogateescape") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+        f.write("\n")
+    caught = sum(1 for r in results if r["status"] == "caught")
+    out("%d of %d mutants caught; results in %s" % (caught, len(results), os.path.relpath(out_path, root)))
+    if dirty:
+        out("note: uncommitted changes, so the results are not for commit %s" % (commit[:12] or "(none)"))
+    bad = any(r["exit"] != 0 for r in restored)
+    if bad:
+        errp("featwrk mutate: the restored code fails its tests (a stale build?); clean the build and run again")
+    return 0 if caught == len(results) and not bad and restored_ok else 1
+
+
+def mutation_problems(data, commit, acs):
+    """Why a feature's mutation results (evidence/mutations.json) do not back its report."""
+    if not isinstance(data, dict) or data.get("version") != 1 or not isinstance(data.get("mutants"), list):
+        return ["mutations.json is not featwrk mutate output (version 1)"]
+    p = []
+    if data.get("commit") != commit:
+        p.append("mutation results are for commit '%s', the report for '%s'; run featwrk mutate on the verified commit"
+                 % (data.get("commit"), commit))
+    if data.get("dirty") is not False:
+        p.append("mutation results were recorded with uncommitted changes; commit, then run featwrk mutate")
+    for key in ("baseline", "restored"):
+        runs = data.get(key)
+        if not isinstance(runs, list) or not runs or any(not isinstance(r, dict) or r.get("exit") != 0 for r in runs):
+            p.append("mutation results: the %s test runs did not all pass" % key)
+    texts = {}
+    for m in data["mutants"]:
+        if not isinstance(m, dict):
+            p.append("mutation results: a mutant entry is not an object")
+            continue
+        name, f, find = m.get("name"), m.get("file"), m.get("find")
+        if m.get("status") != "caught":
+            p.append("mutant '%s' (%s) is '%s'; a weak test is fixed as a task" % (name, m.get("ac") or "-", m.get("status")))
+        if not isinstance(f, str) or not isinstance(find, str) or not find or find == m.get("replace"):
+            p.append("mutant '%s' has no file, find text or real change" % name)
+            continue
+        why = mutate_refusal(f)
+        if why:
+            p.append("mutant '%s' mutates %s: %s" % (name, f, why))
+        if f not in texts:
+            texts[f] = read(commit, f) if is_sha(commit) else None
+        if texts[f] is None or texts[f].count(find) != 1:
+            p.append("mutant '%s': its find text is not exactly once in %s at the verified commit" % (name, f))
+    for ac in acs:
+        if not any(isinstance(m, dict) and m.get("ac") == ac and m.get("status") == "caught" for m in data["mutants"]):
+            p.append("%s has no caught mutant in the mutation results" % ac)
+    return p
+
+
 COMMANDS = {
     ("hook",): cmd_hook,
     ("guard",): cmd_guard,
@@ -1430,6 +1799,7 @@ COMMANDS = {
     ("plan", "status"): cmd_plan_status,
     ("spec", "new"): cmd_spec_new,
     ("install",): cmd_install,
+    ("mutate",): cmd_mutate,
     ("version",): lambda args: out(plugin_version()),
 }
 

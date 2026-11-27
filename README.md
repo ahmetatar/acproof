@@ -61,6 +61,9 @@ Every check and helper is one command of `featwrk`; the skills, the hook and CI 
 | `plan start [intent-file]` / `plan status` | create `spec/plan` / each planned feature's state from base |
 | `spec new <slug> [number]` | create `spec/<id>` and the feature folder |
 | `install <github\|azure\|none>` | install or upgrade the workflow in a repo (plugin copy, on a `workflow/*` branch) |
+| `mutate <manifest>` | plant each listed bug, run its test, restore the file, write the results as JSON (`--help`: manifest format). Works in any git repo, also without the workflow |
+
+The hook lets the agent run `featwrk` itself through Bash on any branch; the rest of such a command is still checked.
 
 ## Intent and plan
 
@@ -83,6 +86,7 @@ full in the providing feature's spec. Without a PLAN.md the workflow runs per fe
 | `tasks.md` | ✓ | tasks, dependencies, Verify commands |
 | `progress.md` | | task status (`todo \| in-progress \| blocked \| verified`), evidence, `Handover` (filled when the agent stops for the human) and `Resolved` (the human's answers) |
 | `evidence/report.md` | | feature verification for one commit: per AC result, evidence, auditor verdict (verify skill) |
+| `evidence/mutations.md`, `mutations.json` | | the mutants per AC and what `featwrk mutate` recorded for them (verify skill) |
 
 ## Branches
 
@@ -146,7 +150,9 @@ Anything that drives the agent without a human in the loop should use these as i
 
 The guard accepts a feature PR only when every task in the base `tasks.md` is `verified`, and `evidence/report.md` has
 a `commit` (a full SHA, not a ref name) in the PR's history and, for every AC in the base spec, `Result: pass`, an `Evidence` and an `Auditor` verdict
-starting with `pass`. After that commit only `progress.md` and `evidence/` may change. Any other change,
+starting with `pass`. `evidence/mutations.json` must be `featwrk mutate` output for the same commit, recorded
+without uncommitted changes, with passing baseline and restored runs, every mutant `caught`, at least one per AC, and
+each mutant's find text exactly once in a non-test code file at that commit. After that commit only `progress.md` and `evidence/` may change. Any other change,
 also a rebase or an amend, means verifying again ("a passing check on an out-of-date commit means nothing").
 
 ## Known limits
@@ -163,5 +169,9 @@ also a rebase or an amend, means verifying again ("a passing check on an out-of-
 - Without `python3` the hook blocks every edit in a repo that uses the workflow and does nothing elsewhere.
 - The agent writes the report itself. The guard checks that it is complete, passing and fresh, not that it is true:
   the auditor and the human reviewing the evidence are the check on that. CI does not re-run the tests.
-- The auditor cannot run anything; it judges from the test files and the evidence it is given.
+- The auditor cannot run anything; it judges from the test files, the evidence and the mutation output it is given.
+- `mutations.json` is checked for consistency with the verified commit, not re-run: CI cannot tell it apart from a
+  careful forgery. The test output in it is what the auditor and the reviewer read.
+- `featwrk mutate` restores files in place; a build tool that caches by timestamp can keep a mutant compiled. The
+  restored run catches that; clean the build when it fails.
 - `tests/run.sh` does not execute the CI YAML files.

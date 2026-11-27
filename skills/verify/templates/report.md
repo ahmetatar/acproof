@@ -5,7 +5,8 @@ verified_at: <YYYY-MM-DD>
 ---
 
 <!-- Written by the verify skill for one commit. The PR guard requires, for every AC in the spec:
-     Result: pass, Evidence, and an Auditor verdict starting with "pass".
+     Result: pass, Evidence, and an Auditor verdict starting with "pass"; and evidence/mutations.json
+     (featwrk mutate) for the same commit with a caught mutant per AC.
      After that commit only progress.md and evidence/ may change; any code change
      (also a rebase) means verifying again. -->
 
@@ -19,7 +20,7 @@ verified_at: <YYYY-MM-DD>
 - **Result:** <pass | fail | not-verified — reason>
 - **Test:** `<test file>` — `<command>`: <result>
 - **Evidence:** <step trace, screenshot path, response body; for a failure, what happened>
-- **Mutation:** <planted bug> → <test failed: yes/no>
+- **Mutation:** <mutant name> → <status from evidence/mutations.json>
 - **Auditor:** <pass | fail | insufficient-evidence> — <reason>
 
 ## Limits

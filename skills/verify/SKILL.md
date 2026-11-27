@@ -27,12 +27,16 @@ The PR guard checks this. Settings are in `.feature-workflow/config.env`.
    | CLI | command, stdout, stderr, exit code |
 
    Stop every process you started and revert tracked files the run changed (fixtures, snapshots).
-4. Prove each AC test can fail: plant one bug in the code it covers (flip a condition, shift a boundary, drop a call),
-   run that test, confirm it fails for the expected reason, restore. `git status` must be clean afterwards.
-5. Start the `feature-workflow:acceptance-auditor` agent with the feature id, the scenarios, the test files, the evidence and the
-   mutation results. Copy its verdict per AC into the report's Auditor line unchanged.
+4. Prove each AC test can fail. Write `<features-dir>/<id>/evidence/mutations.md` with at least one mutant per AC:
+   a bug in the code the AC covers (flip a condition, shift a boundary, force a return value, drop a call), its `ac:`,
+   a `test:` command that runs that AC's Test file, and an `expect:` text the failing test prints (its name or assertion).
+   Format: `featwrk mutate --help`. Run `python3 "${CLAUDE_SKILL_DIR}/../../scripts/featwrk" mutate <that file>`: it plants each
+   bug, runs its test, restores the code and writes `evidence/mutations.json` for the commit. Never plant a bug by hand.
+   A mutant that is not `caught` is a weak test, fixed like a failing AC.
+5. Start the `feature-workflow:acceptance-auditor` agent with the feature id, the scenarios, the test files, the evidence and
+   `evidence/mutations.json`. Copy its verdict per AC into the report's Auditor line unchanged.
 6. Write `<features-dir>/<id>/evidence/report.md` from `${CLAUDE_SKILL_DIR}/templates/report.md`: the commit from step 1,
-   one `## AC-NN` section per AC, and the Limits. Commit only the report (and `progress.md`). Then open the PR.
+   one `## AC-NN` section per AC, and the Limits. Commit only `evidence/` (and `progress.md`). Then open the PR.
 
 ## Rules
 
