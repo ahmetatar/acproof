@@ -1946,10 +1946,13 @@ def mutation_table(data):
             "",
             "| Mutant | AC | Bug | File | Test | Failing test | Status |",
             "|---|---|---|---|---|---|---|"]
-    for m in ms:
+    for i, m in enumerate(ms, 1):
         failing = code(m.get("expect")) if m.get("status") == "caught" and m.get("expect") else "—"
+        name, bug = m.get("name") or "", m.get("bug")
+        if bug is None:  # results from a manifest whose "## <name>" heading held the bug ("## AC-01 <bug>")
+            name, bug = "M-%02d" % i, name[len(m.get("ac") or "") + 1:] if m.get("ac") and name.startswith(m["ac"] + " ") else name
         rows.append("| %s | %s | %s | %s | %s | %s | %s |" % (
-            cell(m.get("name")), cell(m.get("ac")), cell(m.get("bug") or m.get("name")), code(m.get("file")),
+            cell(name), cell(m.get("ac")), cell(bug), code(m.get("file")),
             code(m.get("test")), failing, cell(m.get("status"))))
     return "\n".join(rows) + "\n"
 
