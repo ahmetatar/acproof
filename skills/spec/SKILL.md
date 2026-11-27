@@ -10,7 +10,7 @@ Needs the workflow installed in the repo (`.feature-workflow/config.env`); other
 
 ## Steps
 
-1. New feature: `bash "${CLAUDE_SKILL_DIR}/scripts/new-feature.sh" <slug>`. It creates `spec/<id>` and the folder from `${CLAUDE_SKILL_DIR}/templates/` (or the project's `.feature-workflow/templates/feature/`).
+1. New feature: `python3 "${CLAUDE_SKILL_DIR}/../../scripts/featwrk" spec new <slug>`. It creates `spec/<id>` and the folder from `${CLAUDE_SKILL_DIR}/templates/` (or the project's `.feature-workflow/templates/feature/`).
    With a `PLAN.md` on base the slug must be a planned feature and the plan's number is used; a feature that is not in the plan goes through the `plan` skill first.
    Changing an existing spec: `git switch -c spec/<id> <remote>/<base>`.
 2. With a plan, read the feature's plan entry and, for every feature in its Uses, that feature's spec from base. The spec stays
@@ -25,7 +25,7 @@ Needs the workflow installed in the repo (`.feature-workflow/config.env`); other
    file: if it is missing, the `setup` skill's "Project verify skill" step adds it through a `workflow/*` PR first;
    in a new project that is after the foundation feature is done.
 4. Write the tasks in `tasks.md`. Split into vertical slices only where parts can be verified on their own (e.g. separate layers, a migration, dependent steps); a small feature is one task. Every task has Depends on, Area, Covers AC, Verify. Every AC is covered by at least one task. Add a matching `## T-NN` entry with `Status: todo` to `progress.md`.
-5. Run `bash .feature-workflow/bin/lint-spec.sh <id>` and fix every problem.
+5. Run `python3 .feature-workflow/bin/featwrk lint spec <id>` and fix every problem.
 6. Only the human sets `status: ready`, `owner` and `approved_at`. Then open the PR `spec/<id>` → base.
    Your part ends when lint is clean: hand the spec to the human for approval and end your turn. Do not start implementation.
 

@@ -10,7 +10,7 @@ Settings (remote, base branch, features directory) are in `.feature-workflow/con
 
 ## Steps
 
-1. Be on `feature/<id>`. With a `PLAN.md` on base, every feature in its Depends on must be done on base (the hook and guard enforce it); `plan-status.sh` of the `plan` skill shows which are. Read the spec from the base branch, not the working copy:
+1. Be on `feature/<id>`. With a `PLAN.md` on base, every feature in its Depends on must be done on base (the hook and guard enforce it); `featwrk plan status` (`plan` skill) shows which are. Read the spec from the base branch, not the working copy:
    `git show <remote>/<base>:<features-dir>/<id>/feature-spec.md` (same for `tasks.md`, `acceptance/scenarios.md`).
    If `## Handover` in `progress.md` is filled, resolve it first:
    - A "what" answer (behaviour, data, scope) goes into the spec through a `spec/<id>` PR. Stay stopped until it is merged, then rebase.

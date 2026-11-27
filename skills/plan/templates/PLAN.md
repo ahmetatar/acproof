@@ -5,7 +5,7 @@ approved_at: <YYYY-MM-DD>
 ---
 
 <!-- LOCKED FILE: derived from INTENT.md. Changes only through a spec/plan PR.
-     Feature status is not kept here: it comes from each feature's spec and report (plan-status.sh). -->
+     Feature status is not kept here: it comes from each feature's spec and report (featwrk plan status). -->
 
 # Plan
 

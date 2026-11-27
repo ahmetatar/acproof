@@ -12,7 +12,7 @@ Needs the workflow installed (`.feature-workflow/config.env`); otherwise use the
 
 ## Steps
 
-1. `bash "${CLAUDE_SKILL_DIR}/scripts/start-plan.sh" [intent-file]`. It creates `spec/plan` from base and, the first time,
+1. `python3 "${CLAUDE_SKILL_DIR}/../../scripts/featwrk" plan start [intent-file]`. It creates `spec/plan` from base and, the first time,
    INTENT.md and PLAN.md from `${CLAUDE_SKILL_DIR}/templates/`. An intent file is copied verbatim. An intent given as a
    prompt: write the user's words into INTENT.md unchanged. INTENT.md is in English: an intent in another language is
    translated first (into a scratch file you pass to the script, or straight into INTENT.md), sentence by sentence,
@@ -35,13 +35,13 @@ Needs the workflow installed (`.feature-workflow/config.env`); otherwise use the
    - Scope: what it delivers, one or two lines.
    - Provides / Uses: contracts between features (API, data model, events). Every feature in Uses is also in Depends on.
      The contract's details are written in the providing feature's spec; the using feature's spec refers to it.
-6. Run `bash .feature-workflow/bin/lint-plan.sh` and fix every problem. Ask the human the open questions; each answer goes
+6. Run `python3 .feature-workflow/bin/featwrk lint plan` and fix every problem. Ask the human the open questions; each answer goes
    into the plan (a coverage row, a scope line, or a new feature) and the question is removed.
 7. Only the human sets `status: ready`, `owner` and `approved_at`. Then open the PR `spec/plan` → base and end your turn.
 
 ## What next
 
-`bash "${CLAUDE_SKILL_DIR}/scripts/plan-status.sh"` prints each feature's state from base: `done`, `implement`,
+`python3 "${CLAUDE_SKILL_DIR}/../../scripts/featwrk" plan status` prints each feature's state from base: `done`, `implement`,
 `wait: <ids>`, `spec in review`, `write spec`, `wait spec: <ids>`. Take `implement` with the `implement` skill and
 `write spec` with the `spec` skill. Several features in these states can be worked on in parallel.
 Once the foundation is `done`, write the project's verify skill (`setup` skill, "Project verify skill") before any spec with an e2e AC is approved.

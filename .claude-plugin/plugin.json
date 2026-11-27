@@ -1,5 +1,5 @@
 {
   "name": "feature-workflow",
-  "version": "1.4.0",
+  "version": "2.0.0",
   "description": "Spec-first feature workflow: specs and acceptance criteria are approved and locked before code; a hook and a CI PR guard keep the agent from changing them or weakening tests."
 }

@@ -1,0 +1,1472 @@
+#!/usr/bin/env python3
+"""featwrk: the feature workflow engine.
+
+usage: featwrk <command> [args]
+
+  hook                         Claude Code PreToolUse hook: hook JSON on stdin, exit 2 blocks
+  guard                        PR guard for CI (env: BASE, HEAD_REF, SOURCE_BRANCH)
+  lint spec <id> [ref]         check a feature folder (no ref: the working tree)
+  lint plan [ref]              check INTENT.md and PLAN.md (no ref: the working tree)
+  plan start [intent-file]     create spec/plan with INTENT.md and PLAN.md
+  plan status                  each planned feature's state and next step, from base
+  spec new <slug> [number]     create spec/<id> and the feature folder
+  install <github|azure|none>  install or upgrade the workflow in this repo (on a workflow/* branch)
+  version                      print the plugin version
+
+One file, Python 3.9+ standard library only, git on PATH. The plugin runs scripts/featwrk; a project
+runs the copy vendored into .feature-workflow/bin/, which CI takes from the base branch.
+Settings: .feature-workflow/config.env (environment variables win over the file).
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import warnings
+
+warnings.simplefilter("ignore", FutureWarning)  # "[" inside translated bracket expressions
+
+FW_DIR = os.path.realpath(os.path.dirname(os.path.abspath(__file__)))
+FW_HOME = os.path.dirname(FW_DIR)  # the plugin root, or .feature-workflow/ in a project
+SP = " \t\n\r\f\v"  # POSIX [[:space:]]
+PLACEHOLDERS = ("", "—", "-", "...")
+
+
+class Die(Exception):
+    def __init__(self, msg, code=1):
+        Exception.__init__(self, msg)
+        self.msg, self.code = msg, code
+
+
+def die(msg, code=1):
+    raise Die(msg, code)
+
+
+def out(s=""):
+    print(s, flush=True)
+
+
+def errp(s):
+    print(s, file=sys.stderr, flush=True)
+
+
+# --- text helpers ------------------------------------------------------------------
+
+def dec(b):
+    return b.decode("utf-8", "surrogateescape")
+
+
+def lines(text):
+    """Lines as a line-oriented tool sees them: a final newline ends the last line, it does not add one."""
+    text = text or ""
+    ls = text.split("\n")
+    if len(ls) > 1 and ls[-1] == "":
+        ls.pop()
+    return ls
+
+
+def joined(values):
+    """Several values printed one per line and captured, as "$(...)" does: trailing newlines dropped."""
+    return "\n".join(values).rstrip("\n")
+
+
+def words(s):
+    """Shell word splitting on space, tab and newline."""
+    return [w for w in re.split(r"[ \t\n]+", s or "") if w]
+
+
+def any_line(rx, text):
+    return any(rx.search(l) for l in (text or "").split("\n"))
+
+
+def awk_fields(line):
+    s = line.strip(" \t\n")
+    return re.split(r"[ \t\n]+", s) if s else []
+
+
+def lower(s):
+    return s.lower()
+
+
+def is_placeholder(v):
+    """Empty, "—", "-", "...", or a value that starts with a <...> template token (backticks ignored).
+    "p95 < 200ms" or "Map<K,V>" is real."""
+    v = (v or "").replace("`", "")
+    v = "\n".join(l.lstrip(SP) for l in v.split("\n")).rstrip("\n")
+    return v in PLACEHOLDERS or (v.startswith("<") and ">" in v[1:])
+
+
+def is_sha(v):
+    """A full commit id (SHA-1 or SHA-256), not a ref name like HEAD that always resolves to the tip."""
+    return any(re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", l) for l in v.split("\n"))
+
+
+_POSIX_CLASSES = {
+    "alpha": "a-zA-Z", "digit": "0-9", "alnum": "a-zA-Z0-9", "upper": "A-Z", "lower": "a-z",
+    "space": " \\t\\n\\r\\f\\v", "blank": " \\t", "xdigit": "0-9A-Fa-f", "cntrl": "\\x00-\\x1f\\x7f",
+    "print": "\\x20-\\x7e", "graph": "\\x21-\\x7e", "punct": "!-/:-@\\[-`{-~", "word": "\\w",
+}
+
+
+def _bracket(p, i, glob):
+    """Translate the bracket expression starting at p[i] == "[". Returns (python class, next index) or None."""
+    j, n, neg, items = i + 1, len(p), False, []
+    if j < n and (p[j] == "^" or (glob and p[j] == "!")):
+        neg, j = True, j + 1
+    first = True
+    while j < n:
+        c = p[j]
+        if c == "]" and not first:
+            return "[" + ("^" if neg else "") + "".join(items) + "]", j + 1
+        if c == "[" and j + 1 < n and p[j + 1] in ":=.":
+            end = p.find(p[j + 1] + "]", j + 2)
+            if end >= 0:
+                name = p[j + 2:end]
+                if p[j + 1] == ":":
+                    if name not in _POSIX_CLASSES:
+                        raise re.error("unknown character class [:%s:]" % name)
+                    items.append(_POSIX_CLASSES[name])
+                else:
+                    items.append(re.escape(name))
+                j, first = end + 2, False
+                continue
+        if glob and c == "\\" and j + 1 < n:
+            items.append(re.escape(p[j + 1]))
+            j, first = j + 2, False
+            continue
+        items.append("\\" + c if c in "\\[]^&~|" else c)
+        j, first = j + 1, False
+    return None
+
+
+def ere(pattern, flags=0):
+    """Compile a POSIX extended regex (grep -E, as in config.env) as a Python regex."""
+    out_, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "\\" and i + 1 < n:
+            d = pattern[i + 1]
+            out_.append(r"\b" if d in "<>" else "\\" + d)
+            i += 2
+        elif c == "[":
+            b = _bracket(pattern, i, glob=False)
+            if b is None:
+                raise re.error("unterminated [")
+            out_.append(b[0])
+            i = b[1]
+        else:
+            out_.append(c)
+            i += 1
+    return re.compile("".join(out_), flags)
+
+
+def glob_match(pattern, s):
+    """A shell case pattern (*, ?, [...]): * also matches /."""
+    out_, i, n = [], 0, len(pattern)
+    while i < n:
+        c = pattern[i]
+        if c == "*":
+            out_.append(".*")
+            i += 1
+        elif c == "?":
+            out_.append(".")
+            i += 1
+        elif c == "\\" and i + 1 < n:
+            out_.append(re.escape(pattern[i + 1]))
+            i += 2
+        elif c == "[":
+            try:
+                b = _bracket(pattern, i, glob=True)
+            except re.error:
+                b = None
+            if b is None:
+                out_.append(re.escape(c))
+                i += 1
+            else:
+                out_.append(b[0])
+                i = b[1]
+        else:
+            out_.append(re.escape(c))
+            i += 1
+    return re.fullmatch("".join(out_), s, re.S) is not None
+
+
+# --- git -----------------------------------------------------------------------------
+
+def git(*args, show_err=False, env=None):
+    """(exit code, stdout). stderr is discarded unless show_err."""
+    try:
+        p = subprocess.run(["git"] + list(args), stdout=subprocess.PIPE,
+                           stderr=None if show_err else subprocess.DEVNULL, env=env)
+    except OSError:
+        return 127, ""
+    return p.returncode, dec(p.stdout)
+
+
+def git_ok(*args):
+    return git(*args)[0] == 0
+
+
+def git_line(*args):
+    return git(*args)[1].rstrip("\n")
+
+
+def gitq(*args, show_err=False):
+    """git with raw paths (quotePath off). Git still quotes paths with control characters, quotes or backslashes."""
+    return git("-c", "core.quotePath=false", *args, show_err=show_err)
+
+
+def git_fetch(*refspec):
+    env = dict(os.environ, GIT_TERMINAL_PROMPT="0")
+    try:
+        return subprocess.run(["git", "fetch", "-q"] + list(refspec), stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, env=env).returncode == 0
+    except OSError:
+        return False
+
+
+def git_run(*args):
+    """git with its output going to the terminal; exits like `set -e` when it fails."""
+    sys.stdout.flush()
+    try:
+        rc = subprocess.run(["git"] + list(args)).returncode
+    except OSError:
+        rc = 127
+    if rc:
+        raise Die("", rc)
+
+
+def toplevel(at=None):
+    args = (["-C", at] if at else []) + ["rev-parse", "--show-toplevel"]
+    rc, o = git(*args)
+    return o.rstrip("\n") if rc == 0 else None
+
+
+def cd_toplevel():
+    root = toplevel()
+    if root is None:
+        die("not inside a git repository")
+    try:
+        os.chdir(root)
+    except OSError:
+        die("not inside a git repository")
+    return root
+
+
+def read(ref, path):
+    """A file from a ref, or from the working tree when ref is empty. None when it does not exist."""
+    if not ref:
+        try:
+            with open(path, "rb") as f:
+                return dec(f.read())
+        except OSError:
+            return None
+    rc, o = git("show", "%s:%s" % (ref, path))
+    return o if rc == 0 else None
+
+
+def current_branch():
+    """Current branch, also during a rebase (where HEAD is detached)."""
+    b = git_line("branch", "--show-current")
+    if not b:
+        gd = git_line("rev-parse", "--git-dir")
+        for f in (gd + "/rebase-merge/head-name", gd + "/rebase-apply/head-name"):
+            if os.path.isfile(f):
+                with open(f, "rb") as fh:
+                    content = dec(fh.read())
+                b = joined(re.sub(r"^refs/heads/", "", l) for l in lines(content))
+                break
+    return b
+
+
+# --- configuration -------------------------------------------------------------------
+
+class Config(object):
+    pass
+
+
+C = Config()
+DEFAULTS = (
+    ("FW_REMOTE", "origin"), ("FW_BASE_BRANCH", "develop"), ("FW_FEATURES_DIR", "docs/features"),
+    ("FW_FEATURE_PREFIX", "feature/"), ("FW_SPEC_PREFIX", "spec/"), ("FW_WORKFLOW_PREFIX", "workflow/"),
+    ("FW_UNGATED_PREFIXES", ""), ("FW_WORKFLOW_PATHS", ".feature-workflow/"),
+    ("FW_TEST_PATH_REGEX", r"(^|/)(test|tests|__tests__)/|[._-](test|spec)\.[A-Za-z0-9]+$"),
+    ("FW_TEST_DISABLE_REGEX", r"\.(skip|only)\("),
+    ("FW_TEST_ASSERT_REGEX", r"expect\(|[Aa]ssert"),
+)
+
+
+def load_config(file=None):
+    """Loads the project's config into C. False when the project has not installed the workflow.
+    Lookup: $FW_CONFIG, then config.env next to this script's directory (the copy vendored into
+    .feature-workflow/bin/, which CI runs from the base branch), then <repo>/.feature-workflow/config.env."""
+    file = file or os.environ.get("FW_CONFIG", "")
+    if not file:
+        if os.path.isfile(os.path.join(FW_HOME, "config.env")):
+            file = os.path.join(FW_HOME, "config.env")
+        else:
+            root = toplevel()
+            if root is None:
+                return False
+            file = os.path.join(root, ".feature-workflow", "config.env")
+    if not os.path.isfile(file):
+        return False
+    with open(file, "rb") as f:
+        text = dec(f.read())
+    vals = {}
+    for line in lines(text):
+        if line == "" or line.startswith("#"):
+            continue
+        key, val = line.split("=", 1) if "=" in line else (line, line)
+        if not key or re.search(r"[^A-Z0-9_]", key):
+            continue
+        for q in ('"', "'"):
+            if len(val) >= 2 and val[0] == q and val[-1] == q:
+                val = val[1:-1]
+                break
+        vals.setdefault(key, val)
+
+    def get(key, default=""):
+        v = os.environ[key] if key in os.environ else vals.get(key, "")
+        return v or default
+
+    C.get = get
+    for key, default in DEFAULTS:
+        setattr(C, key[3:], get(key, default))
+    C.FEATURES_DIR = C.FEATURES_DIR[:-1] if C.FEATURES_DIR.endswith("/") else C.FEATURES_DIR
+    C.BASE = get("BASE", C.REMOTE + "/" + C.BASE_BRANCH)
+    C.FD_RE = re.escape(C.FEATURES_DIR)
+    # The project's one intent and the plan derived from it. Both locked like a spec.
+    C.INTENT_PATH = C.FEATURES_DIR + "/INTENT.md"
+    C.PLAN_PATH = C.FEATURES_DIR + "/PLAN.md"
+    # Locked files: written and approved in the spec phase (per feature) or the plan phase.
+    C.LOCKED_RX = re.compile(r"^%s/[^/]+/(feature-spec\.md|tasks\.md|acceptance/)|^%s/(INTENT|PLAN)\.md$"
+                             % (C.FD_RE, C.FD_RE), re.I)
+    parts = []
+    for p in words(C.WORKFLOW_PATHS):
+        parts.append("^" + re.escape(p) + ("" if p.endswith("/") else "$"))
+    C.WORKFLOW_RX = re.compile("|".join(parts) or "^$", re.I)
+    return True
+
+
+def need_config():
+    if not load_config():
+        die("feature workflow is not installed in this repo (no .feature-workflow/config.env). "
+            "Run the feature-workflow setup skill.")
+
+
+# --- paths and branches --------------------------------------------------------------
+
+def is_locked(path):
+    return any_line(C.LOCKED_RX, path)
+
+
+def is_workflow(path):
+    return any_line(C.WORKFLOW_RX, path)
+
+
+def in_features(path):
+    return any_line(re.compile("^%s/" % C.FD_RE, re.I), path)
+
+
+def is_plan_file(path):
+    return lower(path) in (lower(C.PLAN_PATH), lower(C.INTENT_PATH))
+
+
+def spec_may_change(branch, path):
+    """What a spec branch may change. spec/plan: only INTENT.md and PLAN.md (one plan file; its history
+    is git, so no drafts or revisions next to it). spec/<id>: only feature folders (feature-NN-slug/)."""
+    if branch == C.SPEC_PREFIX + "plan":
+        return is_plan_file(path)
+    return any_line(re.compile("^%s/feature-[0-9]+-[^/]+/" % C.FD_RE, re.I), path)
+
+
+def spec_scope_msg(branch):
+    if branch == C.SPEC_PREFIX + "plan":
+        return ("a %splan branch may change only %s and %s (one plan file; its history is git)"
+                % (C.SPEC_PREFIX, C.INTENT_PATH, C.PLAN_PATH))
+    return ("a %s<id> branch may change only feature folders (%s/feature-NN-slug/); %s and %s change on %splan, code on %s<id>"
+            % (C.SPEC_PREFIX, C.FEATURES_DIR, C.INTENT_PATH, C.PLAN_PATH, C.SPEC_PREFIX, C.FEATURE_PREFIX))
+
+
+def branch_kind(b):
+    """feature | spec | workflow | ungated | base | unknown"""
+    if b.startswith("refs/heads/"):
+        b = b[len("refs/heads/"):]
+
+    def has(p):
+        return b.startswith(p) and len(b) > len(p)
+    if has(C.FEATURE_PREFIX):
+        return "feature"
+    if has(C.SPEC_PREFIX):
+        return "spec"
+    if has(C.WORKFLOW_PREFIX):
+        return "workflow"
+    if b == C.BASE_BRANCH:
+        return "base"
+    for p in words(C.UNGATED_PREFIXES):
+        if has(p):
+            return "ungated"
+    return "unknown"
+
+
+def allowed_prefixes():
+    return "%s<id> %s<id> %s<name> %s" % (C.FEATURE_PREFIX, C.SPEC_PREFIX, C.WORKFLOW_PREFIX, C.UNGATED_PREFIXES)
+
+
+def fetch_base():
+    git_fetch(C.REMOTE, "+refs/heads/%s:refs/remotes/%s/%s" % (C.BASE_BRANCH, C.REMOTE, C.BASE_BRANCH))
+
+
+# --- spec documents --------------------------------------------------------------------
+
+def fm_field(text, field):
+    """Frontmatter field value (comment and surrounding spaces stripped)."""
+    ls = lines(text)
+    if not ls or ls[0] != "---":
+        return ""
+    for line in ls[1:]:
+        if line == "---":
+            return ""
+        if line.startswith(field + ":"):
+            v = re.sub(r"[ \t]+#.*$", "", line[len(field) + 1:], count=1)
+            return v.strip(" \t")
+    return ""
+
+
+def section_fields(text, prefix):
+    """(section id, field, value) for every "- **Field:** value" line under "## <PREFIX>-NN"."""
+    head = re.compile("^## %s-[0-9]+" % prefix)
+    task, rows = "", []
+    for line in lines(text):
+        if head.search(line):
+            f = awk_fields(line)
+            task = (f[1] if len(f) > 1 else "").split(":")[0]
+            continue
+        if line.startswith("## "):
+            task = ""
+            continue
+        if task and re.match(r"- \*\*[^*]+:\*\*", line):
+            rest = line[4:]
+            i = rest.find(":**")
+            row = (task + "\t" + rest[:i] + "\t" + rest[i + 3:].strip(" \t")).split("\t")
+            rows.append((row[0], row[1], row[2] if len(row) > 2 else ""))
+    return rows
+
+
+def values(rows, sid, field):
+    return [r[2] for r in rows if r[0] == sid and r[1] == field]
+
+
+def first(rows, sid, field):
+    v = values(rows, sid, field)
+    return v[0] if v else ""
+
+
+def has_field(rows, sid, field):
+    return any(r[0] == sid and r[1] == field for r in rows)
+
+
+def task_fields(text):
+    return section_fields(text, "T")
+
+
+def task_ids(text):
+    return [m.group(1) for m in (re.match(r"## (T-[0-9]+)", l) for l in lines(text)) if m]
+
+
+def spec_path(fid):
+    return "%s/%s/feature-spec.md" % (C.FEATURES_DIR, fid)
+
+
+def report_path(fid):
+    return "%s/%s/evidence/report.md" % (C.FEATURES_DIR, fid)
+
+
+def spec_status(fid, ref):
+    """Spec status on a ref ("" if the spec does not exist there)."""
+    return fm_field(read(ref, spec_path(fid)), "status")
+
+
+def spec_acs(text):
+    """AC ids in the acceptance criteria table of a spec."""
+    acs = set()
+    for l in lines(text):
+        m = re.match(r"\|[ \t\n\r\f\v]*(AC-[0-9]+)[ \t\n\r\f\v]*\|", l)
+        if m:
+            acs.add(m.group(1))
+    return sorted(acs)
+
+
+def handover_open(text):
+    """Filled fields of the "## Handover" section of a progress.md, as "<field>\\t<value>"."""
+    on, res = False, []
+    for line in lines(text):
+        if line.startswith("## "):
+            on = line == "## Handover"
+            continue
+        if on and re.match(r"- \*\*[^*]+:\*\*", line):
+            rest = line[4:]
+            i = rest.find(":**")
+            f, _, v = (rest[:i] + "\t" + rest[i + 3:]).strip("\t").partition("\t")
+            v = v.lstrip("\t")
+            if not is_placeholder(v):
+                res.append(f + "\t" + v)
+    return res
+
+
+# --- plan ------------------------------------------------------------------------------
+
+FEATURE_ID_RX = re.compile(r"feature-[0-9]+-[a-z0-9]+(?:-[a-z0-9]+)*")
+
+
+def plan_ids(ref):
+    """Feature entries of PLAN.md ("## feature-NN-slug: title"), in plan order, on a ref."""
+    rx = re.compile(r"## (feature-[0-9]+-[a-z0-9-]+)(:.*)?$")
+    return [m.group(1) for m in (rx.match(l) for l in lines(read(ref, C.PLAN_PATH))) if m]
+
+
+def plan_field(fid, field, ref):
+    return first(section_fields(read(ref, C.PLAN_PATH), "feature"), fid, field)
+
+
+def feature_ids(s):
+    return FEATURE_ID_RX.findall(s or "")
+
+
+def feature_done(fid, ref):
+    """Done on a ref: the spec says done or the verification report was merged there."""
+    return spec_status(fid, ref) == "done" or read(ref, report_path(fid)) is not None
+
+
+def plan_open_deps(fid, ref):
+    return [d for d in feature_ids(plan_field(fid, "Depends on", ref)) if not feature_done(d, ref)]
+
+
+def feature_number(fid):
+    return int(re.match(r"feature-([0-9]+)-", fid).group(1))
+
+
+# --- hook ------------------------------------------------------------------------------
+# Claude Code PreToolUse hook (Edit | Write | MultiEdit | NotebookEdit | Bash).
+# Exit 2 blocks the tool call; the stderr message goes to Claude.
+# This is a local brake. The enforcing check is the guard in CI.
+
+def block(msg):
+    die("BLOCKED: " + msg, 2)
+
+
+def json_get(data, key):
+    """First string value of key in tool_input, else at the top level of the hook input."""
+    if not isinstance(data, dict):
+        return ""
+    ti = data.get("tool_input")
+    v = ti.get(key) if isinstance(ti, dict) else None
+    if v is None or v is False:
+        v = data.get(key)
+    return v if isinstance(v, str) else ""
+
+
+def resolve(path, base):
+    """Absolute, every existing component's symlink followed, ".." applied to the physical directory."""
+    return os.path.realpath(os.path.join(base, path))
+
+
+def spec_ready(fid):
+    """Is the spec of <id> ready on BASE? Fetches once if the local ref looks stale."""
+    if spec_status(fid, C.BASE) == "ready":
+        return True
+    fetch_base()
+    return spec_status(fid, C.BASE) == "ready"
+
+
+def hook_edit(path, cwd):
+    absp = resolve(path, cwd)
+    d = absp
+    while not os.path.isdir(d):
+        d = os.path.dirname(d)
+    root = toplevel(d)
+    if root is None:
+        sys.exit(0)  # not in a git repo
+    root = os.path.realpath(root)
+    if not (lower(absp) + "/").startswith(lower(root) + "/"):
+        sys.exit(0)
+    rel = absp[len(root) + 1:]
+    os.chdir(root)
+    if not load_config():
+        sys.exit(0)  # this repo does not use the workflow
+    branch = current_branch()
+    kind = branch_kind(branch)
+
+    if kind != "spec" and is_locked(rel):
+        block("%s is locked (spec, acceptance, tasks). Only a %s<id> branch may change it. Stop and write the "
+              "needed change in the Handover section of progress.md." % (rel, C.SPEC_PREFIX))
+    if kind != "workflow" and is_workflow(rel):
+        block("%s is a workflow file. Only a %s<name> branch may change it. Ask a human." % (rel, C.WORKFLOW_PREFIX))
+    if kind == "spec":
+        if not spec_may_change(branch, rel):
+            block(spec_scope_msg(branch) + ".")
+    elif kind == "workflow":
+        if not is_workflow(rel):
+            block("a workflow branch may only change workflow files (%s)." % C.WORKFLOW_PATHS)
+    elif kind == "feature":
+        fid = branch[len(C.FEATURE_PREFIX):]
+        if not spec_ready(fid):
+            block("spec %s is not 'ready' on %s (status: '%s'). Write and merge the spec on %s%s first."
+                  % (spec_path(fid), C.BASE, spec_status(fid, C.BASE), C.SPEC_PREFIX, fid))
+        if read(C.BASE, C.PLAN_PATH) is not None:
+            if fid not in plan_ids(C.BASE):
+                block("%s is not in %s on %s. Add it to the plan through a %splan PR first."
+                      % (fid, C.PLAN_PATH, C.BASE, C.SPEC_PREFIX))
+            open_ = plan_open_deps(fid, C.BASE)
+            if open_:
+                fetch_base()
+                open_ = plan_open_deps(fid, C.BASE)
+            if open_:
+                block("%s depends on features that are not done on %s: %s. Build them first (plan order in %s)."
+                      % (fid, C.BASE, " ".join(open_), C.PLAN_PATH))
+        own = re.compile("^%s/%s/" % (C.FD_RE, re.escape(fid)), re.I)
+        if in_features(rel) and not any_line(own, rel):
+            block("a feature branch may change only its own folder %s/%s/ in %s/." % (C.FEATURES_DIR, fid, C.FEATURES_DIR))
+    elif kind == "ungated":
+        pass
+    elif kind == "base":
+        block("do not edit on %s. Create a branch: %s" % (C.BASE_BRANCH, allowed_prefixes()))
+    else:
+        block("branch '%s' does not follow the workflow. Use one of: %s" % (branch or "detached HEAD", allowed_prefixes()))
+
+
+BASH_WRITES = re.compile(
+    r">|(^|[^\w.-])(tee|rm|mv|cp|ln|install|truncate|dd|touch|chmod|patch|python[0-9.]*|node|ruby|perl|ed|ex|vi|vim|nano)"
+    r"([^\w-]|$)|sed[ \t\r\f\v].*-i|git[ \t\r\f\v]+(rm|mv|checkout|restore|apply|am|reset|stash|cherry-pick|revert|update-index)")
+
+
+def hook_bash(cmd, cwd):
+    """Block commands that both name a protected file and can write."""
+    root = toplevel(cwd)
+    if root is None:
+        sys.exit(0)
+    try:
+        os.chdir(root)
+    except OSError:
+        sys.exit(0)
+    if not load_config():
+        sys.exit(0)
+    if branch_kind(current_branch()) in ("spec", "workflow"):
+        sys.exit(0)
+    tokens = ["feature-spec.md", "tasks.md", "acceptance/", "PLAN.md", "INTENT.md"]
+    for p in words(C.WORKFLOW_PATHS):
+        tokens += [p, os.path.basename(p.rstrip("/")) or p]
+    lc = lower(cmd)
+    hit = next((t for t in tokens if t and lower(t) in lc), None)
+    if hit is None:
+        sys.exit(0)
+    stripped = [re.sub(r"[0-9]*>>?[ \t\r\f\v]*/dev/null", "", re.sub(r"[0-9]*>&[0-9]+", "", l))
+                for l in cmd.split("\n")]
+    if any(BASH_WRITES.search(l) for l in stripped):
+        block("this command references '%s' (a locked or workflow file) and can write to it. "
+              "Locked files change only on their own branch; ask a human." % hit)
+
+
+def cmd_hook(args):
+    raw = dec(sys.stdin.buffer.read())
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        data = None
+    tool = json_get(data, "tool_name")
+    cwd = json_get(data, "cwd")
+    if not cwd or not os.path.isdir(cwd):
+        cwd = os.getcwd()
+    if tool == "Bash":
+        hook_bash(json_get(data, "command") or raw, cwd)
+    elif tool in ("Edit", "Write", "MultiEdit", "NotebookEdit"):
+        path = json_get(data, "file_path") or json_get(data, "notebook_path")
+        if not path:
+            block("could not read the target path from the %s input." % tool)
+        hook_edit(path, cwd)
+    return 0
+
+
+# --- lint spec -------------------------------------------------------------------------
+
+def cmd_lint_spec(args):
+    """Checks that a feature folder is complete enough to build against.
+    - always: frontmatter id matches the folder, status is draft|ready|done; with a PLAN.md, a feature that
+      is not done is listed in it; a ready spec needs a ready plan and a ready or done spec for each plan dependency
+    - ready/done: owner and approved_at set; every AC has a scenario with a test file; an e2e AC (scenario Type
+      or the AC row's Verification column, not its text) needs the project's .claude/skills/verify/SKILL.md;
+      every task has Verify and Covers AC; Depends on names only earlier tasks; every AC is covered by a task
+      and every covered AC exists; progress.md lists every task."""
+    cd_toplevel()
+    need_config()
+    if not args or not args[0]:
+        die("usage: featwrk lint spec <feature-id> [git-ref]")
+    fid, ref = args[0], (args[1] if len(args) > 1 else "")
+    d = "%s/%s" % (C.FEATURES_DIR, fid)
+    problems = []
+    err = problems.append
+
+    spec = read(ref, d + "/feature-spec.md")
+    if spec is None:
+        die("lint: %s/feature-spec.md not found%s" % (d, " on " + ref if ref else ""))
+    fm_id, status = fm_field(spec, "id"), fm_field(spec, "status")
+    if fm_id != fid:
+        err("frontmatter id '%s' must equal the folder name '%s'" % (fm_id, fid))
+    if status not in ("draft", "ready", "done"):
+        err("status '%s' must be draft, ready or done" % status)
+    plan = read(ref, C.PLAN_PATH)
+    # With a plan, every feature that is not done comes from it.
+    if status != "done" and plan is not None and fid not in plan_ids(ref):
+        err("%s is not in %s; add it to the plan first" % (fid, C.PLAN_PATH))
+    if status == "ready" and plan is not None and fm_field(plan, "status") != "ready":
+        err("%s is not ready; a feature spec is approved only against a ready plan" % C.PLAN_PATH)
+    # A spec is approved only once the contracts it uses are fixed: every plan dependency has a ready spec or is done.
+    if status == "ready" and plan is not None:
+        for dep in feature_ids(plan_field(fid, "Depends on", ref)):
+            if not (feature_done(dep, ref) or spec_status(dep, ref) == "ready"):
+                err("plan dependency %s has no ready spec yet; its contracts must be fixed before this spec is ready" % dep)
+
+    if status in ("ready", "done"):
+        for f in ("owner", "approved_at"):
+            if is_placeholder(fm_field(spec, f)):
+                err("frontmatter '%s' is empty or a placeholder" % f)
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", fm_field(spec, "approved_at")):
+            err("approved_at must be YYYY-MM-DD")
+
+        acs = spec_acs(spec)
+        if not acs:
+            err("feature-spec.md has no acceptance criteria rows (| AC-NN | ... |)")
+
+        scen = read(ref, d + "/acceptance/scenarios.md")
+        if scen is None:
+            err("acceptance/scenarios.md is missing")
+        scen_lines = lines(scen)
+        for ac in acs:
+            if "## " + ac not in scen_lines:
+                err("%s has no '## %s' section in acceptance/scenarios.md" % (ac, ac))
+                continue
+            block_, on = [], False
+            for l in scen_lines:
+                if l == "## " + ac:
+                    on = True
+                    continue
+                if l.startswith("## "):
+                    on = False
+                if on:
+                    block_.append(l)
+            tf = next((re.sub(r"^- \*\*Test file:\*\*[ \t\n\r\f\v]*", "", l) for l in block_
+                       if l.startswith("- **Test file:**")), "")
+            if is_placeholder(tf):
+                err("%s scenario has no Test file" % ac)
+            # Only the scenario's Type and the AC row's last cell (Verification) say how it is verified;
+            # the criterion text may mention e2e (e.g. "`npm run test:e2e` exits 0") without being one.
+            how = [l[len("- **Type:**"):] for l in block_ if l.startswith("- **Type:**")]
+            row_rx = re.compile(r"^\|[ \t\n\r\f\v]*%s[ \t\n\r\f\v]*\|" % ac)
+            for l in lines(spec):
+                if row_rx.search(l):
+                    how.append(re.sub(r".*\|", "", re.sub(r"[ \t\n\r\f\v|]*$", "", l, count=1), count=1))
+            if (any(re.search(r"(^|[\W_])e2e([\W_]|$)", h, re.I) for h in how)
+                    and read(ref, ".claude/skills/verify/SKILL.md") is None):
+                err("%s is an e2e scenario but the project has no .claude/skills/verify/SKILL.md "
+                    "(how to start, drive and stop the app)" % ac)
+
+        tasks = read(ref, d + "/tasks.md")
+        if tasks is None:
+            err("tasks.md is missing")
+        fields = task_fields(tasks)
+        ids = task_ids(tasks)
+        if not ids:
+            err("tasks.md has no tasks (## T-NN: ...)")
+        covered, seen = set(), []
+        for t in ids:
+            for dep in re.findall(r"T-[0-9]+", "\n".join(values(fields, t, "Depends on"))):
+                if dep not in seen:
+                    err("%s depends on %s, which is not a task listed before it" % (t, dep))
+            seen.append(t)
+            if is_placeholder(joined(values(fields, t, "Verify"))):
+                err("%s has no Verify command" % t)
+            c = joined(values(fields, t, "Covers AC"))
+            if not c:
+                err("%s has no 'Covers AC' line (use — if none)" % t)
+            for ac in re.findall(r"AC-[0-9]+", c):
+                if ac not in acs:
+                    err("%s covers %s, which is not in feature-spec.md" % (t, ac))
+                covered.add(ac)
+        for ac in acs:
+            if ac not in covered:
+                err("%s is not covered by any task" % ac)
+
+        progress = read(ref, d + "/progress.md")
+        if progress is None:
+            err("progress.md is missing")
+        for t in ids:
+            if not any_line(re.compile(r"^## %s(:|[ \t\n\r\f\v]|$)" % t), progress):
+                err("progress.md has no '## %s' entry" % t)
+
+    for p in problems:
+        errp("  - " + p)
+    if problems:
+        die("lint: %s has %d problem(s)" % (fid, len(problems)))
+    out("lint: %s OK (%s)" % (fid, status))
+    return 0
+
+
+# --- lint plan -------------------------------------------------------------------------
+
+def cmd_lint_plan(args):
+    """Checks the project's INTENT.md and PLAN.md.
+    - always: INTENT.md has content; status is draft|ready; every "## feature-..." heading is feature-NN-slug;
+      numbers are unique and not used by another feature folder; every entry has Scope and Depends on;
+      Depends on names only earlier entries; every feature named in Uses is in Depends on; every Intent
+      coverage row names plan features or "out of scope: <reason>"; every feature is backed by at least one
+      intent row or is the Stack's Foundation; a Foundation feature is in the plan, comes first, has no
+      dependency and every other feature has one.
+    - ready: owner and approved_at set; no open questions; '## Stack' has Gates and Foundation and no field
+      left empty or a placeholder."""
+    cd_toplevel()
+    need_config()
+    ref = args[0] if args else ""
+    on_ref = " on " + ref if ref else ""
+    problems = []
+    err = problems.append
+
+    def flush():
+        for p in problems:
+            errp("  - " + p)
+        del problems[:]
+
+    intent = read(ref, C.INTENT_PATH)
+    if intent is None:
+        err("%s not found%s" % (C.INTENT_PATH, on_ref))
+    body, c = [], False
+    for l in lines((intent or "").rstrip("\n")):
+        if "<!--" in l:
+            c = True
+        if not c and not l.startswith("#") and awk_fields(l):
+            body.append(l)
+        if "-->" in l:
+            c = False
+    if not body or is_placeholder(body[0]):
+        err("%s has no intent text (the human's own words)" % C.INTENT_PATH)
+
+    plan = read(ref, C.PLAN_PATH)
+    if plan is None:
+        flush()
+        die("lint: %s not found%s" % (C.PLAN_PATH, on_ref))
+    plan_lines = lines(plan.rstrip("\n"))
+    status = fm_field(plan, "status")
+    if status not in ("draft", "ready"):
+        err("status '%s' must be draft or ready" % status)
+
+    def section(name):
+        res, on = [], False
+        for l in plan_lines:
+            if l == "## " + name:
+                on = True
+                continue
+            if l.startswith("## "):
+                on = False
+            if on:
+                res.append(l)
+        return res
+
+    good_head = re.compile(r"## feature-[0-9]+-[a-z0-9]+(-[a-z0-9]+)*(:.*)?$")
+    for h in plan_lines:
+        if h.startswith("## feature-") and not good_head.match(h):
+            err("heading '%s' must be '## feature-NN-slug: Title'" % h)
+
+    ids = plan_ids(ref)
+    if not ids:
+        err("PLAN.md has no features (## feature-NN-slug: Title)")
+    fields = section_fields(plan, "feature")
+
+    if ref:
+        rc, o = git("ls-tree", "--name-only", "%s:%s" % (ref, C.FEATURES_DIR))
+        names = lines(o) if rc == 0 else []
+    else:
+        try:
+            names = sorted(os.listdir(C.FEATURES_DIR))
+        except OSError:
+            names = []
+        names = [n for n in names if not n.startswith(".")]
+    folders = [n for n in names if re.match(r"feature-[0-9]+-", n)]
+
+    seen, nums = [], []
+    for fid in ids:
+        n = feature_number(fid)
+        if n in nums:
+            err("%s: feature number %d is used twice in the plan" % (fid, n))
+        nums.append(n)
+        clash = joined(f for f in folders if re.match(r"feature-0*%d-" % n, f) and f != fid)
+        if clash:
+            err("%s: feature number %d is already used by the folder %s" % (fid, n, clash))
+        if is_placeholder(first(fields, fid, "Scope")):
+            err("%s has no Scope" % fid)
+        if not has_field(fields, fid, "Depends on"):
+            err("%s has no 'Depends on' line (use — if none)" % fid)
+        deps = feature_ids(first(fields, fid, "Depends on"))
+        for dep in deps:
+            if dep not in seen:
+                err("%s depends on %s, which is not a feature listed before it" % (fid, dep))
+        for u in feature_ids(first(fields, fid, "Uses")):
+            if u not in deps:
+                err("%s uses %s but does not list it in Depends on" % (fid, u))
+        seen.append(fid)
+
+    sep = re.compile(r"^\|[ \t\n\r\f\v:|-]+\|?[ \t\n\r\f\v]*$")
+    rows = [l for l in section("Intent coverage") if l.startswith("|") and not sep.match(l)][1:]
+    if not rows:
+        err("'## Intent coverage' has no rows (| intent, quoted | feature-NN-slug or out of scope: reason |)")
+    backed = set()
+    for row in rows:
+        if not row:
+            continue
+        cells = row.split("|")
+        q = (cells[1] if len(cells) > 1 else "").strip(SP)
+        cell = (cells[2] if len(cells) > 2 else "").strip(SP)
+        if is_placeholder(q):
+            err("intent coverage row has no intent text: %s" % row)
+        refs = feature_ids(cell)
+        if not refs and not (lower(cell).startswith("out of scope:") and len(cell) > len("out of scope:")):
+            err("intent coverage row must name a plan feature or 'out of scope: <reason>': %s" % row)
+        for r in refs:
+            if r not in ids:
+                err("intent coverage names %s, which is not in the plan" % r)
+            backed.add(r)
+
+    # Stack: how the app is built. Foundation names the feature that sets it up, or — when the code already exists.
+    stack = []  # "<field>\t<value>"
+    for l in section("Stack"):
+        m = re.match(r"- \*\*([^*]+):\*\*[ \t\n\r\f\v]*(.*)$", l)
+        if m:
+            stack.append(m.group(1) + "\t" + m.group(2))
+    stack_cols = [s.split("\t") for s in stack]
+    foundation = feature_ids(next((c[1] for c in stack_cols if c[0] == "Foundation" and len(c) > 1), ""))
+    for fd in foundation:
+        if fd not in ids:
+            err("Stack Foundation names %s, which is not in the plan" % fd)
+            continue
+        if fd != ids[0]:
+            err("Stack Foundation %s must be the first feature in the plan" % fd)
+        if feature_ids(first(fields, fd, "Depends on")):
+            err("Stack Foundation %s must not depend on another feature" % fd)
+        for fid in ids:
+            if fid != fd and not feature_ids(first(fields, fid, "Depends on")):
+                err("%s has no dependency; with a Foundation every other feature builds on it (Depends on)" % fid)
+        backed.add(fd)
+    if len(foundation) > 1:
+        err("Stack Foundation names more than one feature")
+
+    for fid in ids:
+        if fid not in backed:
+            err("%s is not backed by any Intent coverage row" % fid)
+
+    if status == "ready":
+        for f in ("owner", "approved_at"):
+            if is_placeholder(fm_field(plan, f)):
+                err("frontmatter '%s' is empty or a placeholder" % f)
+        if not re.fullmatch(r"[0-9]{4}-[0-9]{2}-[0-9]{2}", fm_field(plan, "approved_at")):
+            err("approved_at must be YYYY-MM-DD")
+        open_q = [l[2:] for l in section("Open questions") if l.startswith("- ") and not is_placeholder(l[2:])]
+        if open_q:
+            err("a ready plan has open questions: %s" % ";".join(open_q))
+        if "## Stack" not in plan_lines:
+            err("a ready plan has no '## Stack' section")
+        else:
+            for f in ("Gates", "Foundation"):
+                if not any(c[0] == f for c in stack_cols):
+                    err("'## Stack' has no '%s' line (Foundation: — when the code already exists)" % f)
+            for s in stack:
+                f, _, rest = s.strip("\t").partition("\t")
+                if f and f != "Foundation" and is_placeholder(rest.lstrip("\t")):
+                    err("'## Stack' field '%s' is empty or a placeholder" % f)
+
+    if problems:
+        n = len(problems)
+        flush()
+        die("lint: PLAN.md has %d problem(s)" % n)
+    out("lint: PLAN.md OK (%s, %d features)" % (status, len(ids)))
+    return 0
+
+
+def call(fn, args):
+    """Run a command in-process and return its exit code, printing its failure message."""
+    try:
+        return fn(args) or 0
+    except Die as e:
+        if e.msg:
+            errp(e.msg)
+        return e.code
+
+
+# --- PR guard --------------------------------------------------------------------------
+
+def cmd_guard(args):
+    """PR guard. CI runs it from a trusted copy of the base branch, never the PR's copy.
+    Env: BASE (default <remote>/<base branch>), HEAD_REF (default HEAD), SOURCE_BRANCH (default current branch)
+
+    Rules by source branch:
+      any        : locked files (feature-spec.md, tasks.md, acceptance/, INTENT.md, PLAN.md) change only in spec PRs;
+                   workflow files change only in workflow PRs; branch name must follow the workflow.
+      spec/plan  : only INTENT.md and PLAN.md may change, and they must lint.
+      spec/<id>  : only feature folders in FEATURES_DIR may change; changed features must lint; no feature number reuse.
+      workflow/* : only workflow files may change.
+      feature/*  : only its own folder in FEATURES_DIR; spec must be 'ready' on BASE; with a PLAN.md on BASE,
+                   the feature is in it and its plan dependencies are done on BASE; Handover empty;
+                   verified tasks need evidence and verified dependencies; every task verified;
+                   evidence/report.md passes every AC for a full commit SHA with no later code change.
+      feature/*, ungated : tests may not be deleted, disabled or lose assertions (unless the spec allows)."""
+    cd_toplevel()
+    need_config()
+    head = C.get("HEAD_REF", "HEAD")
+    source = C.get("SOURCE_BRANCH") or current_branch()
+    if source.startswith("refs/heads/"):
+        source = source[len("refs/heads/"):]
+    kind = branch_kind(source)
+    failures = [0]
+
+    def fail(msg):
+        errp("FAIL: " + msg)
+        failures[0] += 1
+
+    def list_fail(msg, paths):
+        if paths:
+            fail(msg)
+            for p in paths.split("\n"):
+                errp("    " + p)
+
+    base = C.BASE
+    if not git_ok("rev-parse", "-q", "--verify", base + "^{commit}"):
+        die("FAIL: base ref %s not found (fetch it first)." % base)
+    if not git_ok("rev-parse", "-q", "--verify", head + "^{commit}"):
+        die("FAIL: head ref %s not found." % head)
+
+    # --no-renames: a rename shows as delete + add, so moving a locked file is caught.
+    rc, status_out = gitq("diff", "--no-renames", "--name-status", "%s...%s" % (base, head), show_err=True)
+    if rc:
+        die("FAIL: git diff %s...%s failed." % (base, head))
+    status_lines = lines(status_out)
+    changed = [l.split("\t", 1)[1] if "\t" in l else l for l in status_lines]
+    changed = [p for p in changed if p]
+    quoted = [p for p in changed if p.startswith('"')]
+    if quoted:
+        errp("FAIL: paths with quotes, backslashes or control characters are not supported:")
+        for p in quoted:
+            errp("    " + p)
+        return 1
+
+    if kind in ("base", "unknown"):
+        fail("branch '%s' does not follow the workflow. Allowed: %s" % (source, allowed_prefixes()))
+    if kind != "spec":
+        list_fail("locked files change only in a %s<id> PR:" % C.SPEC_PREFIX, joined(p for p in changed if is_locked(p)))
+    if kind != "workflow":
+        list_fail("workflow files change only in a %s<name> PR:" % C.WORKFLOW_PREFIX,
+                  joined(p for p in changed if is_workflow(p)))
+
+    # --- spec PR
+    if kind == "spec":
+        list_fail(spec_scope_msg(source) + ":", joined(p for p in changed if not spec_may_change(source, p)))
+        if any(is_plan_file(p) for p in changed):
+            if call(cmd_lint_plan, [head]):
+                fail("PLAN.md does not lint (see above)")
+        fd_rx = re.compile("^%s/([^/]+)/" % C.FD_RE)
+        features = sorted(set(m.group(1) for m in (fd_rx.match(p) for p in changed) if m))
+        rc, o = gitq("ls-tree", "--name-only", "%s:%s" % (base, C.FEATURES_DIR))
+        base_dirs = lines(o) if rc == 0 else []
+        for f in words(" ".join(features)):
+            if read(head, spec_path(f)) is not None:
+                if call(cmd_lint_spec, [f, head]):
+                    fail("%s does not lint (see above)" % f)
+            m = re.match(r"feature-([0-9]+)-", f)
+            if m and f not in base_dirs:
+                clash = joined(b for b in base_dirs if re.match(r"feature-0*%d-" % int(m.group(1)), b))
+                if clash:
+                    fail("feature number %s is already used on %s by: %s (renumber with featwrk spec new)"
+                         % (m.group(1), base, clash))
+
+    # --- workflow PR
+    if kind == "workflow":
+        list_fail("a workflow PR may only change workflow files (%s):" % C.WORKFLOW_PATHS,
+                  joined(p for p in changed if not is_workflow(p)))
+
+    # --- feature PR
+    allow_globs = ""
+    if kind == "feature":
+        fid = source[len(C.FEATURE_PREFIX):]
+        fd_any = re.compile("^%s/" % C.FD_RE, re.I)
+        own = re.compile("^%s/%s/" % (C.FD_RE, re.escape(fid)), re.I)
+        list_fail("a feature PR may change only its own folder %s/%s/ in %s/:" % (C.FEATURES_DIR, fid, C.FEATURES_DIR),
+                  joined(p for p in changed if any_line(fd_any, p) and not any_line(own, p)))
+        progress_text = read(head, "%s/%s/progress.md" % (C.FEATURES_DIR, fid))
+        list_fail("progress.md has an open Handover; answer it and reset it to — before the PR:",
+                  joined(handover_open(progress_text)))
+        st = spec_status(fid, base)
+        if st != "ready":
+            fail("spec %s must be 'ready' on %s (status: '%s')" % (spec_path(fid), base, st or "missing"))
+        base_spec = read(base, spec_path(fid))
+        allow_globs = fm_field(base_spec, "allow_test_changes")
+        if read(base, C.PLAN_PATH) is not None:
+            if fid not in plan_ids(base):
+                fail("%s is not in %s on %s; add it through a %splan PR first" % (fid, C.PLAN_PATH, base, C.SPEC_PREFIX))
+            else:
+                list_fail("%s depends on features that are not done on %s (merged with their report, or status: done):"
+                          % (fid, base), joined(plan_open_deps(fid, base)))
+
+        base_tasks = read(base, "%s/%s/tasks.md" % (C.FEATURES_DIR, fid))
+        tasks = task_fields(base_tasks)
+        progress = task_fields(progress_text)
+
+        def status_of(t):
+            return joined(values(progress, t, "Status"))
+        for t in [r[0] for r in progress if r[1] == "Status" and r[2] == "verified"]:
+            if is_placeholder(joined(values(progress, t, "Evidence"))):
+                fail("%s is 'verified' in progress.md but has no Evidence" % t)
+            for dep in re.findall(r"T-[0-9]+", "\n".join(values(tasks, t, "Depends on"))):
+                ds = status_of(dep)
+                if ds != "verified":
+                    fail("%s is 'verified' but its dependency %s is '%s'" % (t, dep, ds or "missing"))
+
+        # Feature verification: every task verified, and a passing report for a commit of this
+        # branch with no code change after it (only progress.md and evidence/ may follow).
+        for t in task_ids(base_tasks):
+            s = status_of(t)
+            if s != "verified":
+                fail("%s is '%s'; a feature PR needs every task verified" % (t, s or "missing"))
+        rp = report_path(fid)
+        report = read(head, rp)
+        if report is None:
+            fail("no verification report %s (run the feature-workflow verify skill)" % rp)
+        else:
+            vc = fm_field(report, "commit")
+            if not is_sha(vc):
+                fail("report commit '%s' must be the full commit SHA (git rev-parse HEAD), not a ref name" % vc)
+            elif (not git_ok("rev-parse", "-q", "--verify", vc + "^{commit}")
+                  or not git_ok("merge-base", "--is-ancestor", vc, head)):
+                fail("report commit '%s' is not in this branch's history (rebased or amended?); verify again" % vc)
+            else:
+                after = re.compile(r"^%s/%s/(progress\.md|evidence/)" % (C.FD_RE, re.escape(fid)))
+                o = gitq("diff", "--no-renames", "--name-only", vc, head, show_err=True)[1]
+                list_fail("code changed after the verified commit %s; verify again:" % vc,
+                          joined(p for p in lines(o.rstrip("\n")) if not after.search(p)))
+            rf = section_fields(report, "AC")
+            for ac in spec_acs(base_spec):
+                r, e, g = first(rf, ac, "Result"), first(rf, ac, "Evidence"), first(rf, ac, "Auditor")
+                if r != "pass":
+                    fail("%s result in the report is '%s' (must be pass)" % (ac, r or "missing"))
+                if is_placeholder(e):
+                    fail("%s has no Evidence in the report" % ac)
+                gl = lower(g)
+                if not (gl == "pass" or (gl.startswith("pass") and len(gl) > 4 and not "a" <= gl[4] <= "z")):
+                    fail("%s auditor verdict is '%s' (must start with pass)" % (ac, g or "missing"))
+
+    # --- test guard (feature and ungated PRs)
+    if kind in ("feature", "ungated"):
+        rxs = {}
+        for name in ("TEST_PATH_REGEX", "TEST_DISABLE_REGEX", "TEST_ASSERT_REGEX"):
+            try:
+                rxs[name] = ere(getattr(C, name))
+            except re.error as e:
+                die("FAIL: FW_%s is not a valid extended regex (%s): %s" % (name, e, getattr(C, name)))
+        globs = words(allow_globs)
+        for line in status_lines:
+            st, _, path = line.strip("\t").partition("\t")
+            path = path.lstrip("\t").rstrip("\t")
+            if not path:
+                continue
+            if not any_line(rxs["TEST_PATH_REGEX"], path):
+                continue
+            if any(glob_match(g, path) for g in globs):
+                continue
+            if st == "D":
+                fail("test file deleted: %s" % path)
+                continue
+            diff = git("diff", "--no-renames", "-U0", "%s...%s" % (base, head), "--", ":(literal)" + path,
+                       show_err=True)[1].rstrip("\n")
+            dl = diff.split("\n")
+            added = joined(l for l in dl if l.startswith("+") and not l.startswith("+++ "))
+            removed = joined(l for l in dl if l.startswith("-") and not l.startswith("--- "))
+            if any_line(rxs["TEST_DISABLE_REGEX"], added):
+                fail("test disabled or focused (skip/only/xit/...) in %s" % path)
+            if st == "M":
+                a = sum(1 for l in added.split("\n") if rxs["TEST_ASSERT_REGEX"].search(l))
+                r = sum(1 for l in removed.split("\n") if rxs["TEST_ASSERT_REGEX"].search(l))
+                if r > a:
+                    fail("existing test lost assertions in %s (%d removed, %d added)" % (path, r, a))
+
+    if failures[0]:
+        die("PR guard: %d failure(s) for %s (%s)" % (failures[0], source, kind))
+    out("OK: PR guard passed (%s, %s)" % (source, kind))
+    return 0
+
+
+# --- plan start / plan status ------------------------------------------------------------
+
+def cmd_plan_status(args):
+    """Each planned feature's state and next step, computed from BASE (never stored in the plan).
+      done            report merged on BASE, or spec status: done
+      implement       spec ready on BASE and every dependency done
+      wait: <ids>     spec ready, dependencies not done yet
+      spec in review  spec draft on BASE, or an open spec/<id> branch
+      write spec      no spec yet; every dependency is done or has a ready spec (its contracts are fixed)
+      wait spec: <ids> no spec yet; these dependencies have no ready spec"""
+    cd_toplevel()
+    need_config()
+    if not git_fetch(C.REMOTE):
+        errp("warning: git fetch failed; using local refs")
+    plan = read(C.BASE, C.PLAN_PATH)
+    if plan is None:
+        die("no %s on %s. Write the plan first (plan skill)." % (C.PLAN_PATH, C.BASE))
+    ps = fm_field(plan, "status")
+    out("plan: %s on %s" % (ps, C.BASE))
+    if ps != "ready":
+        out("the plan is not ready: finish it on %splan before writing feature specs" % C.SPEC_PREFIX)
+    branches = lines(git("for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", show_err=True)[1])
+    for fid in plan_ids(C.BASE):
+        deps = feature_ids(plan_field(fid, "Depends on", C.BASE))
+        st = spec_status(fid, C.BASE)
+        if feature_done(fid, C.BASE):
+            state = "done"
+        elif st == "ready":
+            open_ = plan_open_deps(fid, C.BASE)
+            state = "wait: " + " ".join(open_) if open_ else "implement"
+        elif st or any(b.endswith("/" + C.SPEC_PREFIX + fid) for b in branches):
+            state = "spec in review"
+        else:
+            missing = [d for d in deps if not (feature_done(d, C.BASE) or spec_status(d, C.BASE) == "ready")]
+            state = "wait spec: " + " ".join(missing) if missing else "write spec"
+        out("%-32s %s" % (fid, state))
+    return 0
+
+
+def cmd_plan_start(args):
+    """Creates the spec/plan branch from BASE and, on first use, INTENT.md and PLAN.md from the templates.
+    intent-file: copied verbatim into a new INTENT.md (in English; translate first)."""
+    src = os.path.abspath(args[0]) if args and args[0] else ""
+    cd_toplevel()
+    need_config()
+    if src and not (os.path.isfile(src) and os.path.getsize(src) > 0):
+        die("intent file not found or empty: %s" % args[0])
+    if not git_fetch(C.REMOTE):
+        errp("warning: git fetch failed; using local refs")
+    if not git_ok("rev-parse", "-q", "--verify", C.BASE + "^{commit}"):
+        die("base ref %s not found" % C.BASE)
+
+    branch = C.SPEC_PREFIX + "plan"
+    if current_branch() != branch:
+        if git_ok("rev-parse", "-q", "--verify", "refs/heads/" + branch):
+            die("branch %s already exists; switch to it or delete it" % branch)
+        git_run("switch", "-c", branch, C.BASE)
+
+    tpl = os.path.join(FW_HOME, "skills", "plan", "templates")
+    os.makedirs(C.FEATURES_DIR, exist_ok=True)
+    if not os.path.exists(C.INTENT_PATH):
+        if src:
+            with open(os.path.join(tpl, "INTENT.md"), "rb") as f:
+                head = b"".join(l for l in re.findall(b"[^\n]*\n|[^\n]+$", f.read()) if not l.startswith(b"<the human"))
+            with open(src, "rb") as f:
+                body = f.read()
+            with open(C.INTENT_PATH, "wb") as f:
+                f.write(head + body)
+        else:
+            shutil.copyfile(os.path.join(tpl, "INTENT.md"), C.INTENT_PATH)
+    elif src:
+        die("%s already exists; edit it on %s instead of passing a file" % (C.INTENT_PATH, branch))
+    if not os.path.exists(C.PLAN_PATH):
+        shutil.copyfile(os.path.join(tpl, "PLAN.md"), C.PLAN_PATH)
+
+    out("On branch %s with %s and %s" % (branch, C.INTENT_PATH, C.PLAN_PATH))
+    out("Next:")
+    out('  1. Write the plan from the intent; list "what" gaps under Open questions.')
+    out("  2. python3 .feature-workflow/bin/featwrk lint plan")
+    out("  3. The human answers the questions and sets status: ready, owner, approved_at. PR %s → %s."
+        % (branch, C.BASE_BRANCH))
+    return 0
+
+
+# --- spec new --------------------------------------------------------------------------
+
+def cmd_spec_new(args):
+    """Creates the spec branch and the feature folder from the template.
+      featwrk spec new order-search  ->  branch spec/feature-NN-order-search, folder docs/features/feature-NN-order-search
+    With a PLAN.md on BASE the slug must be in it and the plan's number is used. Without one, the next
+    number is the highest one seen on BASE, in the working tree and in any local or remote
+    feature/spec branch, plus one. The guard still rejects a number already used on BASE."""
+    cd_toplevel()
+    need_config()
+    if not args or not args[0]:
+        die("usage: featwrk spec new <slug> [number]   e.g. order-search")
+    slug, num = args[0], (args[1] if len(args) > 1 else "")
+    if not re.fullmatch(r"[a-z0-9]+(-[a-z0-9]+)*", slug):
+        die("slug must be lowercase letters, digits and single hyphens (e.g. order-search), got: '%s'" % slug)
+    if not git_fetch(C.REMOTE):
+        errp("warning: git fetch failed; numbering uses local refs only")
+    if num and not re.fullmatch(r"[0-9]+", num):
+        die("number must be digits, got: '%s'" % num)
+
+    planned = ""
+    if read(C.BASE, C.PLAN_PATH) is not None:
+        planned = next((i for i in plan_ids(C.BASE) if re.fullmatch(r"feature-[0-9]+-" + re.escape(slug), i)), "")
+        if not planned:
+            die("'%s' is not in %s on %s. Add it to the plan through a %splan PR first (plan skill)."
+                % (slug, C.PLAN_PATH, C.BASE, C.SPEC_PREFIX))
+    if planned:
+        n = feature_number(planned)
+        if num and int(num) != n:
+            die("%s has number %d in the plan, not %s" % (planned, n, num))
+    elif num:
+        n = int(num)
+    else:
+        rc, o = git("ls-tree", "--name-only", "%s:%s" % (C.BASE, C.FEATURES_DIR))
+        names = lines(o) if rc == 0 else []
+        try:
+            names += os.listdir(C.FEATURES_DIR)
+        except OSError:
+            pass
+        names += [r.rsplit("/", 1)[-1] for r in
+                  lines(git("for-each-ref", "--format=%(refname)", "refs/heads", "refs/remotes", show_err=True)[1])]
+        n = max([int(m.group(1)) for m in (re.match(r"feature-([0-9]+)-", x) for x in names) if m] + [0]) + 1
+
+    fid = planned or "feature-%02d-%s" % (n, slug)
+    d = "%s/%s" % (C.FEATURES_DIR, fid)
+    if not git_ok("rev-parse", "-q", "--verify", C.BASE + "^{commit}"):
+        die("base ref %s not found" % C.BASE)
+    if os.path.exists(d) or git_ok("cat-file", "-e", "%s:%s" % (C.BASE, d)):
+        die("already exists: %s" % d)
+    git_run("switch", "-c", C.SPEC_PREFIX + fid, C.BASE)
+    # A project may override the templates in .feature-workflow/templates/feature/.
+    tpl = ".feature-workflow/templates/feature"
+    if not os.path.isdir(tpl):
+        tpl = os.path.join(FW_HOME, "skills", "spec", "templates")
+    os.makedirs(C.FEATURES_DIR, exist_ok=True)
+    shutil.copytree(tpl, d, symlinks=True)
+    for dirpath, _, files in os.walk(d):
+        for name in files:
+            p = os.path.join(dirpath, name)
+            if name.endswith(".md") and os.path.isfile(p) and not os.path.islink(p):
+                with open(p, "rb") as f:
+                    text = f.read()
+                text = text.replace(b"feature-NN-slug", fid.encode()).replace(b"<feature id>", fid.encode())
+                with open(p, "wb") as f:
+                    f.write(text)
+
+    out("Created branch %s%s and folder %s" % (C.SPEC_PREFIX, fid, d))
+    out("Next:")
+    out("  1. Fill feature-spec.md, acceptance/scenarios.md and tasks.md; set status: ready, owner, approved_at.")
+    out("  2. python3 .feature-workflow/bin/featwrk lint spec %s" % fid)
+    out("  3. Open a PR %s%s → %s and merge it." % (C.SPEC_PREFIX, fid, C.BASE_BRANCH))
+    out("  4. git switch -c %s%s %s    # development starts here" % (C.FEATURE_PREFIX, fid, C.BASE))
+    return 0
+
+
+# --- install ---------------------------------------------------------------------------
+
+def plugin_version():
+    """The plugin's version; a vendored copy reads the VERSION file install wrote next to bin/."""
+    manifest = os.path.join(FW_HOME, ".claude-plugin", "plugin.json")
+    if os.path.isfile(manifest):
+        with open(manifest, "rb") as f:
+            return json.loads(dec(f.read()))["version"]
+    with open(os.path.join(FW_HOME, "VERSION"), "rb") as f:
+        return dec(f.read()).strip()
+
+
+def cmd_install(args):
+    """Installs or upgrades the feature workflow in the current git repo. Writes:
+      .feature-workflow/config.env   project settings (kept if it exists)
+      .feature-workflow/bin/featwrk  this engine, vendored so CI can run it from the base branch
+      .feature-workflow/VERSION      plugin version the bin/ copy came from
+      .github/workflows/feature-workflow.yml  or  pipelines/feature-workflow.yml
+    Must run on a workflow branch (default prefix workflow/), since these are workflow files."""
+    ci = args[0] if args else ""
+    if not ci:
+        die("usage: featwrk install <github|azure|none>")
+    if ci not in ("github", "azure", "none"):
+        die("CI must be github, azure or none, got: '%s'" % ci)
+    root = cd_toplevel()
+    dest = ".feature-workflow"
+    templates = os.path.join(FW_HOME, "skills", "setup", "templates")
+    cfg = os.path.join(dest, "config.env")
+    load_config(cfg if os.path.isfile(cfg) else os.path.join(templates, "config.env"))
+    branch = current_branch()
+    if not (branch.startswith(C.WORKFLOW_PREFIX) and len(branch) > len(C.WORKFLOW_PREFIX)):
+        die("run this on a workflow branch, e.g.: git switch -c %sinstall-feature-workflow" % C.WORKFLOW_PREFIX)
+
+    os.makedirs(os.path.join(dest, "bin"), exist_ok=True)
+    if not os.path.isfile(cfg):
+        shutil.copyfile(os.path.join(templates, "config.env"), cfg)
+    shutil.copy(os.path.join(FW_DIR, "featwrk"), os.path.join(dest, "bin", "featwrk"))
+    version = plugin_version()
+    with open(os.path.join(dest, "VERSION"), "w") as f:
+        f.write(version + "\n")
+    if ci == "github":
+        os.makedirs(".github/workflows", exist_ok=True)
+        shutil.copyfile(os.path.join(templates, "ci", "github.yml"), ".github/workflows/feature-workflow.yml")
+    elif ci == "azure":
+        os.makedirs("pipelines", exist_ok=True)
+        shutil.copyfile(os.path.join(templates, "ci", "azure.yml"), "pipelines/feature-workflow.yml")
+
+    out("Installed feature workflow %s into %s (%s CI)." % (version, root, ci))
+    out()
+    out("Required reviewers (GitHub: .github/CODEOWNERS; Azure: automatically included reviewers):")
+    out("  /%s/   <spec owners>" % C.FEATURES_DIR)
+    for p in words(C.WORKFLOW_PATHS):
+        out("  /%s   <workflow owners>" % p)
+    out()
+    out("Next: review %s/config.env, commit, open a PR %s → %s, then set the branch protection (see README)."
+        % (dest, branch, C.BASE_BRANCH))
+    return 0
+
+
+# --- main ------------------------------------------------------------------------------
+
+COMMANDS = {
+    ("hook",): cmd_hook,
+    ("guard",): cmd_guard,
+    ("lint", "spec"): cmd_lint_spec,
+    ("lint", "plan"): cmd_lint_plan,
+    ("plan", "start"): cmd_plan_start,
+    ("plan", "status"): cmd_plan_status,
+    ("spec", "new"): cmd_spec_new,
+    ("install",): cmd_install,
+    ("version",): lambda args: out(plugin_version()),
+}
+
+
+def main(argv):
+    for s in (sys.stdout, sys.stderr):
+        try:
+            s.reconfigure(errors="surrogateescape", line_buffering=True)
+        except AttributeError:
+            pass
+    is_hook = argv[:1] == ["hook"]
+    if sys.version_info < (3, 9):
+        errp("%sfeatwrk needs Python 3.9 or newer (this is %s)." % ("BLOCKED: " if is_hook else "",
+                                                                 sys.version.split()[0]))
+        return 2 if is_hook else 1
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        out(__doc__.strip())
+        return 0 if argv else 1
+    for n in (2, 1):
+        fn = COMMANDS.get(tuple(argv[:n]))
+        if fn:
+            break
+    else:
+        errp("featwrk: unknown command '%s'. Run featwrk --help." % " ".join(argv[:2]))
+        return 1
+    try:
+        return fn(argv[n:]) or 0
+    except Die as e:
+        if e.msg:
+            errp(e.msg)
+        return e.code
+    except Exception as e:  # a bug must not let the hook wave an edit through
+        if not is_hook:
+            raise
+        errp("BLOCKED: featwrk hook failed (%s: %s). Report it to the workflow owners." % (type(e).__name__, e))
+        return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

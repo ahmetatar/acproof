@@ -2,7 +2,7 @@
 # (Repos → Branches → <base> → Branch policies → Build validation, policy required,
 #  build expiration "immediately when <base> is updated").
 #
-# The guard scripts and config are taken from the TARGET branch, so a PR cannot weaken them.
+# The guard (featwrk) and config are taken from the TARGET branch, so a PR cannot weaken them.
 # This YAML itself comes from the PR, so protect it with a required reviewer on its path
 # (see the plugin README).
 trigger: none
@@ -23,7 +23,7 @@ steps:
 
       TRUSTED="$(Agent.TempDirectory)/feature-workflow"
       rm -rf "$TRUSTED" && mkdir -p "$TRUSTED"
-      if git cat-file -e "origin/$TARGET:.feature-workflow/bin/guard-pr.sh" 2>/dev/null; then
+      if git cat-file -e "origin/$TARGET:.feature-workflow/bin/featwrk" 2>/dev/null; then
         git archive "origin/$TARGET" .feature-workflow | tar -x -C "$TRUSTED"
       else
         echo "##vso[task.logissue type=warning]Bootstrap: guard not on $TARGET yet, using the PR's copy."
@@ -31,5 +31,5 @@ steps:
       fi
 
       BASE="origin/$TARGET" HEAD_REF=HEAD SOURCE_BRANCH="$SOURCE" \
-        bash "$TRUSTED/.feature-workflow/bin/guard-pr.sh"
+        python3 "$TRUSTED/.feature-workflow/bin/featwrk" guard
     displayName: Feature workflow PR guard

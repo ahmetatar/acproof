@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Behaviour tests for the feature workflow scripts. Builds throwaway git repos in a temp dir.
-# Usage: bash tests/run.sh   (from the plugin root)
+# Behaviour tests for the feature workflow (featwrk and the hook). Builds throwaway git repos in a temp dir.
+# Usage: bash tests/run.sh   (from the plugin root; runs the python3 on PATH)
 # Expected results are written from the workflow rules (README), not from script output.
 set -uo pipefail
 PKG=$(cd "$(dirname "$0")/.." && pwd -P)   # plugin root
@@ -72,7 +72,7 @@ setup() {
   git clone -q "$T/r.git" "$T/w" 2>/dev/null
   cd "$T/w" || exit 1
   git checkout -qb workflow/install
-  bash "$PKG/skills/setup/scripts/install.sh" github >/dev/null || exit 1
+  fw install github >/dev/null || exit 1
   git checkout -qb develop
   mkdir -p docs/features .claude/skills/verify && cp -R "$PKG/tests/fixtures/feature-01-order-search" docs/features/
   echo '{}' > .claude/settings.json
@@ -83,18 +83,21 @@ setup() {
   commit init && git push -q origin develop 2>/dev/null
 }
 
+# The plugin's featwrk, and the project's vendored copy (what the skills' lint steps and CI run).
+fw() { python3 "$PKG/scripts/featwrk" "$@"; }
+fwbin() { python3 .feature-workflow/bin/featwrk "$@"; }
+# The hook as Claude Code runs it: the command from hooks/hooks.json, in a POSIX shell.
+HOOK_CMD=$(jq -r '.hooks.PreToolUse[0].hooks[0].command' "$PKG/hooks/hooks.json")
+hook_raw() { printf '%s' "$1" | CLAUDE_PLUGIN_ROOT=$PKG sh -c "$HOOK_CMD"; }
 hook() { # hook <tool> <key> <value>   (runs in $T/w)
-  local json
-  json=$(jq -n --arg t "$1" --arg k "$2" --arg v "$3" --arg c "$PWD" '{tool_name:$t, cwd:$c, tool_input:{($k):$v}}')
-  printf '%s' "$json" | bash "$PKG/scripts/hook.sh"
+  hook_raw "$(jq -n --arg t "$1" --arg k "$2" --arg v "$3" --arg c "$PWD" '{tool_name:$t, cwd:$c, tool_input:{($k):$v}}')"
 }
-hook_raw() { printf '%s' "$1" | FW_NO_JQ=1 bash "$PKG/scripts/hook.sh"; }
-guard() { SOURCE_BRANCH=${1:-} bash .feature-workflow/bin/guard-pr.sh; }
+guard() { SOURCE_BRANCH=${1:-} fwbin guard; }
 # CI mode: run the base branch's copy of the guard, like the pipelines do.
 guard_trusted() {
   rm -rf "$T/trusted" && mkdir -p "$T/trusted"
   git archive origin/develop .feature-workflow | tar -x -C "$T/trusted"
-  BASE=origin/develop HEAD_REF=HEAD SOURCE_BRANCH=$1 bash "$T/trusted/.feature-workflow/bin/guard-pr.sh"
+  BASE=origin/develop HEAD_REF=HEAD SOURCE_BRANCH=$1 python3 "$T/trusted/.feature-workflow/bin/featwrk" guard
 }
 feature() { git checkout -q develop && git checkout -qB "$1"; }
 
@@ -115,7 +118,7 @@ check "H08 NotebookEdit notebook_path into acceptance blocked"       2 hook Note
 check "H08b NotebookEdit notebook_path on code allowed"             0 hook NotebookEdit notebook_path "$R/src/x.ipynb"
 check "H09 tasks.md blocked"                                         2 hook Edit file_path "$R/$TASKS"
 check "H10 progress.md allowed"                                      0 hook Edit file_path "$R/$PROG"
-check "H11 workflow script blocked on feature branch"                2 hook Edit file_path "$R/.feature-workflow/bin/lib.sh"
+check "H11 workflow script blocked on feature branch"                2 hook Edit file_path "$R/.feature-workflow/bin/featwrk"
 check "H12 .claude/settings.json blocked on feature branch"          2 hook Edit file_path "$R/.claude/settings.json"
 check "H13 file outside any repo allowed"                            0 hook Write file_path "$T/outside.txt"
 check "H14 new file in new dir allowed"                              0 hook Write file_path "$R/src/new/deep/x.js"
@@ -137,8 +140,10 @@ check "H24 reading spec from base allowed"          0 hook Bash command "git sho
 check "H25 reading spec with stderr/devnull allowed" 0 hook Bash command "cat $SPEC 2>&1 >/dev/null"
 check "H26 unrelated write allowed"                 0 hook Bash command "echo hi > src/b.js && npm test"
 check "H27 uppercase name in python write blocked"  2 hook Bash command "python3 -c 'open(\"docs/features/x/FEATURE-SPEC.MD\",\"w\")'"
-check "H28 no-jq fallback still blocks Bash"        2 hook_raw '{"tool_name":"Bash","tool_input":{"command":"echo \"x\" > '"$SCEN"'"}}'
-check "H29 no-jq fallback still blocks Edit"        2 hook_raw '{"tool_name":"Edit","tool_input":{"file_path":"'"$R/$SPEC"'"}}'
+check "H28 hand-written JSON (escaped quotes) still blocks Bash" 2 hook_raw '{"tool_name":"Bash","tool_input":{"command":"echo \"x\" > '"$SCEN"'"}}'
+check "H29 hand-written JSON without cwd still blocks Edit" 2 hook_raw '{"tool_name":"Edit","tool_input":{"file_path":"'"$R/$SPEC"'"}}'
+check "H29b write on a later line of a multi-line command blocked" 2 hook Bash command "$(printf 'npm test\necho x > %s' "$SCEN")"
+check "H29c a tool the hook does not check is allowed" 0 hook Read file_path "$R/$SPEC"
 
 # Branch kinds
 feature spec/feature-01-order-search
@@ -146,7 +151,7 @@ check "H30 spec branch: spec edit allowed"           0 hook Edit file_path "$R/$
 check "H31 spec branch: code edit blocked"           2 hook Edit file_path "$R/src/a.js"
 check "H32 spec branch: Bash on spec allowed"        0 hook Bash command "sed -i '' s/a/b/ $SPEC"
 feature workflow/update-guard
-check "H33 workflow branch: workflow edit allowed"   0 hook Edit file_path "$R/.feature-workflow/bin/lib.sh"
+check "H33 workflow branch: workflow edit allowed"   0 hook Edit file_path "$R/.feature-workflow/bin/featwrk"
 check "H34 workflow branch: code edit blocked"       2 hook Edit file_path "$R/src/a.js"
 check "H35 workflow branch: spec edit blocked"       2 hook Edit file_path "$R/$SPEC"
 feature hotfix/crash
@@ -196,7 +201,7 @@ feature feature/feature-01-order-search
 echo x >> "$TASKS"; commit tasks
 check_out "G05 changing tasks.md fails" 1 "locked files change only" guard feature/feature-01-order-search
 feature feature/feature-01-order-search
-printf '#!/usr/bin/env bash\necho OK; exit 0\n' > .feature-workflow/bin/guard-pr.sh; echo x >> "$SPEC"; commit tamper
+printf '#!/usr/bin/env python3\nprint("OK")\n' > .feature-workflow/bin/featwrk; echo x >> "$SPEC"; commit tamper
 check_out "G06 tampered guard in PR: trusted base copy fails" 1 "locked files change only" guard_trusted feature/feature-01-order-search
 feature feature/feature-01-order-search
 echo x >> .github/workflows/feature-workflow.yml; commit wf
@@ -228,7 +233,7 @@ commit new
 check "G14 spec PR adding a new draft feature passes"   0 guard spec/feature-02-other
 
 feature workflow/tweak
-echo '# x' >> .feature-workflow/bin/lib.sh; commit w
+echo '# x' >> .feature-workflow/bin/featwrk; commit w
 check "G15 workflow PR changing workflow files passes"  0 guard workflow/tweak
 echo x > src/w.js; commit w2
 check "G16 workflow PR touching code fails"             1 guard workflow/tweak
@@ -259,6 +264,9 @@ printf 'test("n", () => { expect(1).toBe(1); });\n' > tests/new.test.js; commit;
 check "G24 adding a new test passes"                    0 guard feature/feature-01-order-search
 printf 'test.only("n", () => {});\n' > tests/new2.test.js; commit
 check_out "G25 adding a focused (.only) test fails"     1 "disabled or focused" guard feature/feature-01-order-search
+feature feature/feature-01-order-search
+printf '[Fact(Skip = "flaky")]\npublic void A() { Assert.True(true); }\n' > tests/ATests.cs; commit
+check_out "G25b a disable marker matched by a POSIX class in config.env fails" 1 "disabled or focused" guard feature/feature-01-order-search
 feature hotfix/tests
 git rm -q tests/a.test.js; commit
 check "G26 ungated PR deleting a test fails"            1 guard hotfix/tests
@@ -374,36 +382,36 @@ check_out "V14 rebase after verification fails"                1 "is not in this
 
 # ============================== lint + new-feature ==============================
 setup
-check "L01 example feature lints clean"                0 bash .feature-workflow/bin/lint-spec.sh feature-01-order-search
+check "L01 example feature lints clean"                0 fwbin lint spec feature-01-order-search
 sed -i.bak 's/^\(- \*\*Depends on:\*\*\) T-01$/\1 T-09/' "$TASKS" && rm "$TASKS.bak"
-check_out "L01b Depends on an unknown task fails"     1 "depends on T-09" bash .feature-workflow/bin/lint-spec.sh feature-01-order-search
+check_out "L01b Depends on an unknown task fails"     1 "depends on T-09" fwbin lint spec feature-01-order-search
 git checkout -q -- "$TASKS"
-check "L02 template-based draft lints clean"           0 bash -c "cp -R "$PKG/skills/spec/templates" docs/features/feature-05-x && sed -i.bak 's/feature-NN-slug/feature-05-x/' docs/features/feature-05-x/feature-spec.md && bash .feature-workflow/bin/lint-spec.sh feature-05-x"
+check "L02 template-based draft lints clean"           0 bash -c "cp -R "$PKG/skills/spec/templates" docs/features/feature-05-x && sed -i.bak 's/feature-NN-slug/feature-05-x/' docs/features/feature-05-x/feature-spec.md && python3 .feature-workflow/bin/featwrk lint spec feature-05-x"
 rm -rf docs/features/feature-05-x
 mv .claude/skills/verify "$T/verify.bak"
-check_out "L04 e2e scenario without a project verify skill fails" 1 "AC-01 is an e2e scenario" bash .feature-workflow/bin/lint-spec.sh feature-01-order-search
+check_out "L04 e2e scenario without a project verify skill fails" 1 "AC-01 is an e2e scenario" fwbin lint spec feature-01-order-search
 sed -i.bak 's/^\(- \*\*Type:\*\*\) e2e$/\1 integration/' "$SCEN" && rm "$SCEN.bak"
-check_out "L05 e2e only in the spec's Verification column still needs the verify skill" 1 "AC-01 is an e2e scenario" bash .feature-workflow/bin/lint-spec.sh feature-01-order-search
+check_out "L05 e2e only in the spec's Verification column still needs the verify skill" 1 "AC-01 is an e2e scenario" fwbin lint spec feature-01-order-search
 sed -i.bak 's/| e2e |$/| integration |/' "$SPEC" && rm "$SPEC.bak"
-check "L06 no e2e scenario: no project verify skill needed" 0 bash .feature-workflow/bin/lint-spec.sh feature-01-order-search
+check "L06 no e2e scenario: no project verify skill needed" 0 fwbin lint spec feature-01-order-search
 git checkout -q -- "$SCEN" "$SPEC"
 sed -i.bak 's/^\(- \*\*Type:\*\*\) e2e$/\1 E2E (Playwright)/' "$SCEN" && rm "$SCEN.bak"
 sed -i.bak 's/| e2e |$/| integration |/' "$SPEC" && rm "$SPEC.bak"
-check_out "L07 e2e spelled differently still needs the verify skill" 1 "AC-01 is an e2e scenario" bash .feature-workflow/bin/lint-spec.sh feature-01-order-search
+check_out "L07 e2e spelled differently still needs the verify skill" 1 "AC-01 is an e2e scenario" fwbin lint spec feature-01-order-search
 git checkout -q -- "$SCEN" "$SPEC"
 sed -i.bak 's/^\(- \*\*Type:\*\*\) e2e$/\1 integration/' "$SCEN" && rm "$SCEN.bak"
 sed -i.bak 's/^| AC-01 | Searching a valid ID/| AC-01 | `npm run test:e2e` passes; searching a valid ID/; s/| e2e |$/| integration |/' "$SPEC" && rm "$SPEC.bak"
-check     "L08 e2e named only in the criterion text: no verify skill needed" 0 bash .feature-workflow/bin/lint-spec.sh feature-01-order-search
+check     "L08 e2e named only in the criterion text: no verify skill needed" 0 fwbin lint spec feature-01-order-search
 git checkout -q -- "$SCEN" "$SPEC" && mv "$T/verify.bak" .claude/skills/verify
-check "N01 invalid slug rejected"                      1 bash "$PKG/skills/spec/scripts/new-feature.sh" 'a/b'
-check "N02 uppercase slug rejected"                    1 bash "$PKG/skills/spec/scripts/new-feature.sh" 'Order'
+check "N01 invalid slug rejected"                      1 fw spec new 'a/b'
+check "N02 uppercase slug rejected"                    1 fw spec new 'Order'
 git checkout -q -b spec/feature-07-elsewhere && git push -q origin spec/feature-07-elsewhere 2>/dev/null && git checkout -q develop && git branch -qD spec/feature-07-elsewhere
-check "N03 new feature created"                        0 bash "$PKG/skills/spec/scripts/new-feature.sh" search-v2
+check "N03 new feature created"                        0 fw spec new search-v2
 check "N04 numbering skips numbers used by remote branches" 0 test -f docs/features/feature-08-search-v2/feature-spec.md
 check "N05 on the new spec branch"                     0 test "$(git branch --show-current)" = spec/feature-08-search-v2
 check "N06 placeholders replaced"                      0 grep -q '^id: feature-08-search-v2 ' docs/features/feature-08-search-v2/feature-spec.md
 git checkout -q develop
-check_out "N07 existing number on base rejected"      1 "already exists" bash "$PKG/skills/spec/scripts/new-feature.sh" order-search 1
+check_out "N07 existing number on base rejected"      1 "already exists" fw spec new order-search 1
 check "N08 rejected run stays on the current branch"  0 test "$(git branch --show-current)" = develop
 
 # ============================== plan ==============================
@@ -419,7 +427,7 @@ setup_plan() {
   find docs/features/$F2 -type f | while IFS= read -r f; do sed -i.bak "s/feature-01-order-search/$F2/g" "$f" && rm "$f.bak"; done
   commit plan && git push -q origin develop 2>/dev/null
 }
-lint_plan() { bash .feature-workflow/bin/lint-plan.sh "$@"; }
+lint_plan() { fwbin lint plan "$@"; }
 # edit_plan <sed expression>: change PLAN.md in the working tree
 edit_plan() { sed -i.bak "$1" "$PLAN" && rm "$PLAN.bak"; }
 # merge_report <id>: the feature's PR merged into develop, report included
@@ -482,16 +490,16 @@ git checkout -q -- "$PLAN"
 # lint-spec against the plan
 cp -R docs/features/$F2 docs/features/feature-03-unplanned
 sed -i.bak "s/$F2/feature-03-unplanned/g" docs/features/feature-03-unplanned/feature-spec.md && rm docs/features/feature-03-unplanned/feature-spec.md.bak
-check_out "L10 feature not in the plan fails lint"                    1 "not in docs/features/PLAN.md" bash .feature-workflow/bin/lint-spec.sh feature-03-unplanned
+check_out "L10 feature not in the plan fails lint"                    1 "not in docs/features/PLAN.md" fwbin lint spec feature-03-unplanned
 sed -i.bak 's/^status: ready/status: done/' docs/features/feature-03-unplanned/feature-spec.md && rm docs/features/feature-03-unplanned/feature-spec.md.bak
-check     "L11 done feature not in the plan lints (built before the plan)" 0 bash .feature-workflow/bin/lint-spec.sh feature-03-unplanned
+check     "L11 done feature not in the plan lints (built before the plan)" 0 fwbin lint spec feature-03-unplanned
 rm -rf docs/features/feature-03-unplanned
 edit_plan 's/^status: ready/status: draft/'
-check_out "L12 ready spec against a draft plan fails"                 1 "is not ready" bash .feature-workflow/bin/lint-spec.sh $F2
+check_out "L12 ready spec against a draft plan fails"                 1 "is not ready" fwbin lint spec $F2
 git checkout -q -- "$PLAN"
-check     "L13 ready spec whose dependency has a ready spec lints"   0 bash .feature-workflow/bin/lint-spec.sh $F2
+check     "L13 ready spec whose dependency has a ready spec lints"   0 fwbin lint spec $F2
 sed -i.bak 's/^status: ready/status: draft/' "$SPEC" && rm "$SPEC.bak"
-check_out "L14 ready spec whose dependency spec is a draft fails"     1 "plan dependency feature-01-order-search has no ready spec" bash .feature-workflow/bin/lint-spec.sh $F2
+check_out "L14 ready spec whose dependency spec is a draft fails"     1 "plan dependency feature-01-order-search has no ready spec" fwbin lint spec $F2
 git checkout -q -- "$SPEC"
 
 # guard
@@ -571,18 +579,18 @@ check "H58b own spec edit allowed on spec/<id>"                       0 hook Edi
 # new-feature.sh and plan-status.sh with a plan
 setup_plan
 git checkout -q develop
-check_out "N10 slug not in the plan rejected"                         1 "not in docs/features/PLAN.md" bash "$PKG/skills/spec/scripts/new-feature.sh" dark-mode
-check     "N11 planned slug takes the plan's number"                  0 bash "$PKG/skills/spec/scripts/new-feature.sh" audit-log
+check_out "N10 slug not in the plan rejected"                         1 "not in docs/features/PLAN.md" fw spec new dark-mode
+check     "N11 planned slug takes the plan's number"                  0 fw spec new audit-log
 check     "N12 on spec/feature-05-audit-log"                          0 test "$(git branch --show-current)" = spec/feature-05-audit-log
 git checkout -q develop
-check_out "N13 a number other than the plan's is rejected"            1 "has number 5 in the plan" bash "$PKG/skills/spec/scripts/new-feature.sh" audit-log 7
+check_out "N13 a number other than the plan's is rejected"            1 "has number 5 in the plan" fw spec new audit-log 7
 git branch -qD spec/feature-05-audit-log
-status_out=$(bash "$PKG/skills/plan/scripts/plan-status.sh" 2>&1)
+status_out=$(fw plan status 2>&1)
 check "S01 feature without dependencies and ready spec: implement"    0 grep -qE '^feature-01-order-search +implement$' <<< "$status_out"
 check "S02 ready spec with undone dependency: wait"                   0 grep -qE '^feature-02-order-export +wait: feature-01-order-search$' <<< "$status_out"
 check "S03 no spec, dependency has a ready spec: write spec"          0 grep -qE '^feature-05-audit-log +write spec$' <<< "$status_out"
 merge_report feature-01-order-search
-status_out=$(bash "$PKG/skills/plan/scripts/plan-status.sh" 2>&1)
+status_out=$(fw plan status 2>&1)
 check "S04 merged report: done"                                       0 grep -qE '^feature-01-order-search +done$' <<< "$status_out"
 check "S05 dependency done: implement"                                0 grep -qE '^feature-02-order-export +implement$' <<< "$status_out"
 
@@ -590,13 +598,13 @@ check "S05 dependency done: implement"                                0 grep -qE
 setup
 git checkout -q develop
 printf 'A Twitter-like social app.\nUsers post short messages.\n' > "$T/intent.md"
-check "SP01 start-plan creates spec/plan"                             0 bash "$PKG/skills/plan/scripts/start-plan.sh" "$T/intent.md"
+check "SP01 start-plan creates spec/plan"                             0 fw plan start "$T/intent.md"
 check "SP02 on spec/plan"                                             0 test "$(git branch --show-current)" = spec/plan
 check "SP03 intent copied verbatim"                                   0 grep -qx 'Users post short messages.' "$INTENT"
 check "SP04 intent placeholder removed"                               0 test -z "$(grep '^<the human' "$INTENT")"
 check "SP05 plan template written"                                    0 test -f "$PLAN"
 check_out "SP06 template plan does not lint"                          1 "lint: PLAN.md has" lint_plan
-check_out "SP07 second intent file rejected"                          1 "already exists" bash "$PKG/skills/plan/scripts/start-plan.sh" "$T/intent.md"
+check_out "SP07 second intent file rejected"                          1 "already exists" fw plan start "$T/intent.md"
 
 # ============================== scenario: twitter-like app ==============================
 # One intent for an app with no code yet, the plan the plan skill wrote from it (PLAN.draft.md: the agent's
@@ -604,7 +612,7 @@ check_out "SP07 second intent file rejected"                          1 "already
 # three features (tests/fixtures/twitter), run through the whole workflow: foundation first, then the
 # project verify skill, then the features with e2e ACs. Every new workflow feature adds its steps here.
 TW="$PKG/tests/fixtures/twitter"
-status_of() { bash "$PKG/skills/plan/scripts/plan-status.sh" 2>&1 | awk -v i="$1" '$1 == i { $1 = ""; sub(/^ +/, ""); print }'; }
+status_of() { fw plan status 2>&1 | awk -v i="$1" '$1 == i { $1 = ""; sub(/^ +/, ""); print }'; }
 # state_is <id> <state>: plan-status shows exactly this state for the feature
 state_is() { test "$(status_of "$1")" = "$2"; }
 # ready_spec <id>...: a spec PR for the feature merged into develop (fixture spec, status ready)
@@ -619,7 +627,7 @@ ready_spec() {
 }
 # spec_pr <slug> <id>: the spec skill's run: spec branch, the fixture spec written into it, committed
 spec_pr() {
-  bash "$PKG/skills/spec/scripts/new-feature.sh" "$1" >/dev/null 2>&1 && cp -R "$TW/$2/." "docs/features/$2/" && commit "spec $2"
+  fw spec new "$1" >/dev/null 2>&1 && cp -R "$TW/$2/." "docs/features/$2/" && commit "spec $2"
 }
 # plan_skeleton <file>: the plan without what the human's answers may change (frontmatter, Open questions,
 # Stack, Scope values). The draft and the ready fixture must be equal here, so they cannot drift apart.
@@ -635,7 +643,7 @@ setup
 # A new project: no code, no feature, no project verify skill yet.
 git checkout -q develop && git rm -rq docs/features/feature-01-order-search .claude/skills/verify && commit "empty" && git push -q origin develop 2>/dev/null
 R=$PWD
-check     "TW01 start-plan with the intent file"                     0 bash "$PKG/skills/plan/scripts/start-plan.sh" "$TW/intent.md"
+check     "TW01 start-plan with the intent file"                     0 fw plan start "$TW/intent.md"
 check     "TW02 intent copied verbatim"                               0 sh -c "sed '1,/^# Intent\$/d' '$INTENT' | sed 1d | cmp -s - '$TW/intent.md'"
 cp "$TW/PLAN.draft.md" "$PLAN"
 check_out "TW03 the agent's draft plan lints (stack still open)"      0 "draft, 11 features" lint_plan
@@ -660,17 +668,17 @@ merge_branch spec/plan
 check     "TW07 foundation: write spec"                               0 state_is feature-01-foundation "write spec"
 check     "TW07b accounts waits for the foundation spec"              0 state_is feature-02-accounts "wait spec: feature-01-foundation"
 check     "TW08 later features wait for specs"                        0 state_is feature-05-posts "wait spec: feature-02-accounts feature-03-media-upload feature-04-profiles"
-check_out "TW09 out-of-scope feature (DM) cannot be specced"          1 "not in docs/features/PLAN.md" bash "$PKG/skills/spec/scripts/new-feature.sh" direct-messages
+check_out "TW09 out-of-scope feature (DM) cannot be specced"          1 "not in docs/features/PLAN.md" fw spec new direct-messages
 
 # Foundation: its ACs are not e2e, so its spec is ready without a project verify skill.
 check     "TW10 foundation spec branch with the plan's id"            0 spec_pr foundation feature-01-foundation
-check_out "TW10b foundation spec lints without a project verify skill" 0 "OK (ready)" bash .feature-workflow/bin/lint-spec.sh feature-01-foundation
+check_out "TW10b foundation spec lints without a project verify skill" 0 "OK (ready)" fwbin lint spec feature-01-foundation
 check     "TW10c foundation spec PR passes the guard"                 0 guard spec/feature-01-foundation
 merge_branch spec/feature-01-foundation
 check     "TW10d foundation: implement"                               0 state_is feature-01-foundation implement
 # Accounts has e2e ACs: not ready until the project verify skill exists.
 check     "TW11 accounts spec branch"                                 0 spec_pr accounts feature-02-accounts
-check_out "TW11b accounts spec (e2e) fails without the project verify skill" 1 "e2e scenario but the project has no .claude/skills/verify" bash .feature-workflow/bin/lint-spec.sh feature-02-accounts
+check_out "TW11b accounts spec (e2e) fails without the project verify skill" 1 "e2e scenario but the project has no .claude/skills/verify" fwbin lint spec feature-02-accounts
 merge_report feature-01-foundation
 check     "TW11c foundation done"                                     0 state_is feature-01-foundation done
 # The setup skill's "Project verify skill" step: a workflow PR once the app can start.
@@ -679,18 +687,18 @@ mkdir -p .claude/skills/verify && cp "$PKG/skills/setup/templates/verify/SKILL.m
 check     "TW12 project verify skill PR passes the guard"             0 guard workflow/verify-skill
 merge_branch workflow/verify-skill
 git checkout -q spec/feature-02-accounts && git rebase -q develop
-check_out "TW12b accounts spec lints once the verify skill is on base" 0 "OK (ready)" bash .feature-workflow/bin/lint-spec.sh feature-02-accounts
+check_out "TW12b accounts spec lints once the verify skill is on base" 0 "OK (ready)" fwbin lint spec feature-02-accounts
 check     "TW12c accounts spec PR passes the guard"                   0 guard spec/feature-02-accounts
 merge_branch spec/feature-02-accounts
 git checkout -q develop
 check     "TW13 media-upload spec branch (uses the accounts contract)" 0 spec_pr media-upload feature-03-media-upload
-check_out "TW13b media-upload spec lints"                             0 "OK (ready)" bash .feature-workflow/bin/lint-spec.sh feature-03-media-upload
+check_out "TW13b media-upload spec lints"                             0 "OK (ready)" fwbin lint spec feature-03-media-upload
 check     "TW13c media-upload spec PR passes the guard"               0 guard spec/feature-03-media-upload
 merge_branch spec/feature-03-media-upload
 ready_spec feature-05-posts
-check_out "TW14 posts spec cannot be ready before profiles' contracts" 1 "plan dependency feature-04-profiles has no ready spec" bash .feature-workflow/bin/lint-spec.sh feature-05-posts
+check_out "TW14 posts spec cannot be ready before profiles' contracts" 1 "plan dependency feature-04-profiles has no ready spec" fwbin lint spec feature-05-posts
 ready_spec feature-04-profiles
-check     "TW14b posts spec lints once its dependencies' specs are ready" 0 bash .feature-workflow/bin/lint-spec.sh feature-05-posts
+check     "TW14b posts spec lints once its dependencies' specs are ready" 0 fwbin lint spec feature-05-posts
 check     "TW15 accounts: implement"                                  0 state_is feature-02-accounts implement
 check     "TW15b media-upload waits for accounts"                     0 state_is feature-03-media-upload "wait: feature-02-accounts"
 check     "TW15c posts: waits for its dependencies to be done"        0 state_is feature-05-posts "wait: feature-02-accounts feature-03-media-upload feature-04-profiles"
@@ -713,19 +721,26 @@ check     "TW22 end-to-end feature waits for its three dependencies"  0 state_is
 # ============================== install + no-workflow repos ==============================
 setup
 git checkout -q develop
-check "I01 install refuses a non-workflow branch"      1 bash "$PKG/skills/setup/scripts/install.sh" github
+check "I01 install refuses a non-workflow branch"      1 fw install github
 git checkout -qb workflow/upgrade
 echo 'FW_UNGATED_PREFIXES=hotfix/ chore/' >> .feature-workflow/config.env
-check "I02 re-install succeeds"                        0 bash "$PKG/skills/setup/scripts/install.sh" azure
+check "I02 re-install succeeds"                        0 fw install azure
 check "I03 re-install keeps the project config"        0 grep -qx 'FW_UNGATED_PREFIXES=hotfix/ chore/' .feature-workflow/config.env
 check "I04 azure CI file written"                      0 test -f pipelines/feature-workflow.yml
-check "I05 vendored guard matches the plugin"          0 cmp -s .feature-workflow/bin/guard-pr.sh "$PKG/scripts/guard-pr.sh"
-check "I06 VERSION recorded"                           0 grep -qx '1.4.0' .feature-workflow/VERSION
-check "I07 plan lint vendored"                         0 cmp -s .feature-workflow/bin/lint-plan.sh "$PKG/scripts/lint-plan.sh"
+check "I05 vendored engine matches the plugin"         0 cmp -s .feature-workflow/bin/featwrk "$PKG/scripts/featwrk"
+check "I06 VERSION recorded"                           0 grep -qx "$(jq -r .version "$PKG/.claude-plugin/plugin.json")" .feature-workflow/VERSION
+check_out "I08 featwrk version prints the plugin version" 0 "$(jq -r .version "$PKG/.claude-plugin/plugin.json")" fwbin version
+check_out "I09 unknown command fails with a hint"      1 "unknown command" fwbin frobnicate
 rm -rf "$T/plain" && git init -q "$T/plain" && cd "$T/plain" && mkdir -p docs/features/x
 check "H45 repo without the workflow: hook allows everything" 0 hook Edit file_path "$T/plain/docs/features/x/feature-spec.md"
 check "H46 repo without the workflow: Bash allowed"           0 hook Bash command "rm docs/features/x/feature-spec.md"
-check "L03 lint outside an installed repo fails clearly"      1 bash "$PKG/scripts/lint-spec.sh" x
+check_out "L03 lint outside an installed repo fails clearly"  1 "not installed" fw lint spec x
+# Without python3 the hook fails closed in a workflow repo and stays out of the way elsewhere.
+mkdir -p "$T/nopy" && for b in sh git jq; do ln -sf "$(command -v $b)" "$T/nopy/$b"; done
+hook_nopy() { PATH="$T/nopy" hook "$@"; }
+check     "H47 no python3, repo without the workflow: allowed"   0 hook_nopy Edit file_path "$T/plain/src/a.js"
+cd "$T/w"
+check_out "H48 no python3, workflow repo: blocked"               2 "needs python3" hook_nopy Edit file_path "$T/w/src/a.js"
 
 echo "passed: $pass  failed: $failn"
 [ "$failn" -eq 0 ] || { printf "$failed\n" >&2; exit 1; }

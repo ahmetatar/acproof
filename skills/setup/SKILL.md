@@ -9,7 +9,7 @@ description: 'Install or upgrade the spec-first feature workflow in the current 
 
 1. Ask which CI the repo uses: GitHub Actions, Azure Pipelines, or none. Ask for the base branch (e.g. `develop`, `main`).
 2. Create a workflow branch from the base branch: `git switch -c workflow/install-feature-workflow <base>`.
-3. Run `bash "${CLAUDE_SKILL_DIR}/scripts/install.sh" <github|azure|none>`. Re-running upgrades `bin/` and the CI file and keeps `config.env`.
+3. Run `python3 "${CLAUDE_SKILL_DIR}/../../scripts/featwrk" install <github|azure|none>`. Re-running upgrades `bin/featwrk` and the CI file and keeps `config.env`.
 4. Set `.feature-workflow/config.env` with the user: base branch, ungated prefixes, the test patterns for the repo's languages
    and test frameworks, and the test runner's own config files (e.g. `jest.config.js`, `playwright.config.ts`, `pytest.ini`) in `FW_WORKFLOW_PATHS`.
 5. Show the user the required-reviewer paths the script printed and the branch protection to set:
@@ -32,5 +32,6 @@ start: in a new project after the plan's foundation feature is done, otherwise a
 
 ## Rules
 
+- The workflow needs `python3` (3.9 or newer) on every developer machine and on the CI runner; the hook blocks edits in this repo without it.
 - Only the user sets branch protection and reviewers; you list what to set.
 - Never overwrite an existing `.feature-workflow/config.env` by hand; the script keeps it.

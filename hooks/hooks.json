@@ -1,11 +1,14 @@
 {
-  "description": "Blocks edits to locked spec and workflow files, and development before the spec is ready. Does nothing in repos without .feature-workflow/config.env.",
+  "description": "Blocks edits to locked spec and workflow files, and development before the spec is ready. Does nothing in repos without .feature-workflow/config.env. Without python3 it blocks only in repos that use the workflow.",
   "hooks": {
     "PreToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
         "hooks": [
-          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\"" }
+          {
+            "type": "command",
+            "command": "if command -v python3 >/dev/null 2>&1; then exec python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/featwrk\" hook; fi; r=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$r/.feature-workflow/config.env\" ] && { echo \"BLOCKED: the feature-workflow hook needs python3 (3.9 or newer) on PATH.\" >&2; exit 2; }; exit 0"
+          }
         ]
       }
     ]

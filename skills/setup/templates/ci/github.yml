@@ -1,7 +1,7 @@
 # GitHub Actions: make the "guard" job a required status check on the base branch,
 # with "Require branches to be up to date before merging".
 #
-# pull_request_target runs this file and the scripts from the BASE branch, so a PR cannot
+# pull_request_target runs this file and the guard (featwrk) from the BASE branch, so a PR cannot
 # weaken them. The PR head is fetched as data only; nothing from it is executed, so keeping the
 # read-only token for that fetch (needed on private repos) is safe.
 name: feature-workflow
@@ -31,4 +31,4 @@ jobs:
           BASE: origin/${{ github.base_ref }}
           HEAD_REF: refs/remotes/pr/head
           SOURCE_BRANCH: ${{ github.head_ref }}
-        run: bash .feature-workflow/bin/guard-pr.sh
+        run: python3 .feature-workflow/bin/featwrk guard
