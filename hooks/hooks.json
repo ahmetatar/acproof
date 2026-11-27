@@ -1,0 +1,13 @@
+{
+  "description": "Blocks edits to locked spec and workflow files, and development before the spec is ready. Does nothing in repos without .feature-workflow/config.env.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          { "type": "command", "command": "bash \"${CLAUDE_PLUGIN_ROOT}/scripts/hook.sh\"" }
+        ]
+      }
+    ]
+  }
+}

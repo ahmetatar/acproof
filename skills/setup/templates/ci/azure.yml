@@ -1,0 +1,35 @@
+# Azure Pipelines: attach as Build Validation on the base branch
+# (Repos → Branches → <base> → Branch policies → Build validation, policy required,
+#  build expiration "immediately when <base> is updated").
+#
+# The guard scripts and config are taken from the TARGET branch, so a PR cannot weaken them.
+# This YAML itself comes from the PR, so protect it with a required reviewer on its path
+# (see the plugin README).
+trigger: none
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+    persistCredentials: true   # the explicit fetch below needs the token on Azure Repos
+
+  - bash: |
+      set -euo pipefail
+      TARGET="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+      SOURCE="${SYSTEM_PULLREQUEST_SOURCEBRANCH#refs/heads/}"
+      git fetch --no-tags origin "+refs/heads/$TARGET:refs/remotes/origin/$TARGET"
+
+      TRUSTED="$(Agent.TempDirectory)/feature-workflow"
+      rm -rf "$TRUSTED" && mkdir -p "$TRUSTED"
+      if git cat-file -e "origin/$TARGET:.feature-workflow/bin/guard-pr.sh" 2>/dev/null; then
+        git archive "origin/$TARGET" .feature-workflow | tar -x -C "$TRUSTED"
+      else
+        echo "##vso[task.logissue type=warning]Bootstrap: guard not on $TARGET yet, using the PR's copy."
+        cp -R .feature-workflow "$TRUSTED"/
+      fi
+
+      BASE="origin/$TARGET" HEAD_REF=HEAD SOURCE_BRANCH="$SOURCE" \
+        bash "$TRUSTED/.feature-workflow/bin/guard-pr.sh"
+    displayName: Feature workflow PR guard
