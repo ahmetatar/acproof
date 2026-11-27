@@ -32,7 +32,8 @@ The PR guard checks this. Settings are in `.feature-workflow/config.env`.
    section: Bug (one line), AC, File, a Test command that runs that AC's Test file, an Expect text the failing test prints
    (its name or assertion), and the Find and Replace code blocks.
    Format: `featwrk mutate --help`. Run `python3 "${CLAUDE_SKILL_DIR}/../../scripts/featwrk" mutate <that file>`: it plants each
-   bug, runs its test, restores the code and writes `evidence/mutations.json` for the commit. Never plant a bug by hand.
+   bug, runs its test, restores the code and writes `evidence/mutations.json` for the commit, plus the same results as a
+   table in `evidence/mutations-results.md`. Never plant a bug by hand, and never edit either file.
    A mutant that is not `caught` is a weak test, fixed like a failing AC.
 5. Start the `feature-workflow:acceptance-auditor` agent with the feature id, the scenarios, the test files, the evidence and
    `evidence/mutations.json`. Copy its verdict per AC into the report's Auditor line unchanged.

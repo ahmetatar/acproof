@@ -100,7 +100,7 @@ a rule that conflicts with the spec is a stop. "What" (behaviour, data, scope) n
 | `tasks.md` | ✓ | tasks, dependencies, Verify commands |
 | `progress.md` | | task status (`todo \| in-progress \| blocked \| verified`), evidence, `Handover` (filled when the agent stops for the human), `Resolved` (the human's answers) and `Proposed rules` (for RULES.md) |
 | `evidence/report.md` | | feature verification for one commit: per AC result, evidence, auditor verdict (verify skill) |
-| `evidence/mutations.md`, `mutations.json` | | the mutants per AC and what `featwrk mutate` recorded for them (verify skill) |
+| `evidence/mutations.md`, `mutations.json`, `mutations-results.md` | | the mutants per AC, what `featwrk mutate` recorded for them, and the same results as a table (verify skill) |
 
 ## Branches
 
@@ -169,7 +169,7 @@ The guard accepts a feature PR only when every task in the base `tasks.md` is `v
 a `commit` (a full SHA, not a ref name) in the PR's history and, for every AC in the base spec, `Result: pass`, an `Evidence` and an `Auditor` verdict
 starting with `pass`. `evidence/mutations.json` must be `featwrk mutate` output for the same commit, recorded
 without uncommitted changes, with passing baseline and restored runs, every mutant `caught`, at least one per AC, and
-each mutant's find text exactly once in a non-test code file at that commit. After that commit only `progress.md` and `evidence/` may change. Any other change,
+each mutant's find text exactly once in a non-test code file at that commit, and `evidence/mutations-results.md` exactly as `featwrk mutate` renders it from that JSON. After that commit only `progress.md` and `evidence/` may change. Any other change,
 also a rebase or an amend, means verifying again ("a passing check on an out-of-date commit means nothing").
 
 ## Known limits

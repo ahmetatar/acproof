@@ -12,6 +12,8 @@ verified_at: <YYYY-MM-DD>
 
 # Verification report — <feature id>
 
+Mutation results: [evidence/mutations-results.md](mutations-results.md) (written by featwrk mutate)
+
 ## Gates
 - `<test command>`: <exit code, result>
 - `<lint/build command>`: <exit code, result>
