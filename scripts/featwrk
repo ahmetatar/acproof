@@ -4,6 +4,7 @@
 usage: featwrk <command> [args]
 
   hook                         Claude Code PreToolUse hook: hook JSON on stdin, exit 2 blocks
+  stop                         Claude Code Stop hook (unless FW_UNATTENDED=0): exit 2 keeps a feature run going
   guard                        PR guard for CI (env: BASE, HEAD_REF, SOURCE_BRANCH)
   lint spec <id> [ref]         check a feature folder (no ref: the working tree)
   lint plan [ref]              check INTENT.md and PLAN.md (no ref: the working tree)
@@ -23,6 +24,8 @@ Settings: .feature-workflow/config.env (environment variables win over the file)
 import json
 import os
 import re
+import hashlib
+import io
 import shutil
 import subprocess
 import sys
@@ -294,7 +297,7 @@ C = Config()
 DEFAULTS = (
     ("FW_REMOTE", "origin"), ("FW_BASE_BRANCH", "develop"), ("FW_FEATURES_DIR", "docs/features"),
     ("FW_FEATURE_PREFIX", "feature/"), ("FW_SPEC_PREFIX", "spec/"), ("FW_WORKFLOW_PREFIX", "workflow/"),
-    ("FW_UNGATED_PREFIXES", ""), ("FW_WORKFLOW_PATHS", ".feature-workflow/"),
+    ("FW_UNGATED_PREFIXES", ""), ("FW_UNATTENDED", "1"), ("FW_WORKFLOW_PATHS", ".feature-workflow/"),
     ("FW_TEST_PATH_REGEX", r"(^|/)(test|tests|__tests__)/|[._-](test|spec)\.[A-Za-z0-9]+$"),
     ("FW_TEST_DISABLE_REGEX", r"\.(skip|only)\("),
     ("FW_TEST_ASSERT_REGEX", r"expect\(|[Aa]ssert"),
@@ -721,6 +724,77 @@ def cmd_hook(args):
             block("could not read the target path from the %s input." % tool)
         hook_edit(path, cwd)
     return 0
+
+
+# --- stop hook -------------------------------------------------------------------------
+# Claude Code Stop hook. Only with FW_UNATTENDED=1 (the default; environment or config.env), only on a feature branch.
+# Exit 2 keeps the agent working; the stderr message goes to Claude.
+
+def stop_state(session, fingerprint=None):
+    """The last blocked stop of this worktree as (session, fingerprint); with a fingerprint, record it."""
+    path = git_line("rev-parse", "--git-path", "featwrk-stop")
+    if fingerprint is not None:
+        with open(path, "w") as f:
+            f.write(session + "\t" + fingerprint + "\n")
+        return None
+    try:
+        with open(path, "rb") as f:
+            s, _, fp = dec(f.read()).rstrip("\n").partition("\t")
+        return s, fp
+    except OSError:
+        return None
+
+
+def cmd_stop(args):
+    """The run on a feature branch ends when the feature PR would pass the guard, or when ## Handover in
+    progress.md is filled. A second stop with nothing changed since the last block is let through,
+    so an agent that cannot go on is never trapped."""
+    try:
+        data = json.loads(dec(sys.stdin.buffer.read()))
+    except ValueError:
+        data = None
+    cwd = json_get(data, "cwd")
+    root = toplevel(cwd if cwd and os.path.isdir(cwd) else None)
+    if root is None:
+        return 0
+    os.chdir(root)
+    if not load_config() or C.UNATTENDED != "1":
+        return 0
+    branch = current_branch()
+    if branch_kind(branch) != "feature":
+        return 0
+    fid = branch[len(C.FEATURE_PREFIX):]
+    if handover_open(read("", "%s/%s/progress.md" % (C.FEATURES_DIR, fid))):
+        return 0  # stopped for the human
+
+    if not git_ok("rev-parse", "-q", "--verify", C.BASE + "^{commit}"):
+        fetch_base()
+    real = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = io.StringIO(), io.StringIO()
+    try:
+        rc = call(cmd_guard, [])
+        problems = sys.stderr.getvalue()
+    finally:
+        sys.stdout, sys.stderr = real
+    dirty = gitq("status", "--porcelain", "--untracked-files=no")[1]
+    if rc == 0 and not dirty:
+        return 0
+
+    session = json_get(data, "session_id")
+    fingerprint = hashlib.sha256(
+        "\0".join((git_line("rev-parse", "HEAD"), gitq("status", "--porcelain")[1], problems)).encode(
+            "utf-8", "surrogateescape")).hexdigest()
+    if stop_state(session) == (session, fingerprint):
+        return 0  # blocked before and nothing changed since: let it stop
+    stop_state(session, fingerprint)
+    msg = ["NOT FINISHED (unattended run on %s). The run ends when the feature PR passes the guard, "
+           "or when you stop for the human: set the task to blocked and fill ## Handover in progress.md." % branch]
+    if dirty:
+        msg.append("Uncommitted changes; commit them:\n" + dirty.rstrip("\n"))
+    if rc:
+        msg.append(problems.rstrip("\n"))
+    errp("\n".join(msg))
+    return 2
 
 
 # --- lint spec -------------------------------------------------------------------------
@@ -1997,6 +2071,7 @@ def mutation_problems(data, commit, acs):
 
 COMMANDS = {
     ("hook",): cmd_hook,
+    ("stop",): cmd_stop,
     ("guard",): cmd_guard,
     ("lint", "spec"): cmd_lint_spec,
     ("lint", "plan"): cmd_lint_plan,

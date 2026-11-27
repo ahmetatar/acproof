@@ -36,7 +36,7 @@ docs/features/<id>/   # one folder per feature, created by the spec skill
 
 ```
 .claude-plugin/       plugin.json, marketplace.json
-hooks/hooks.json      PreToolUse hook on Edit/Write/MultiEdit/NotebookEdit/Bash
+hooks/hooks.json      PreToolUse hook on Edit/Write/MultiEdit/NotebookEdit/Bash; Stop hook for unattended runs
 agents/acceptance-auditor.md  read-only auditor the verify skill starts (Read, Grep, Glob)
 skills/setup          install or upgrade the workflow in a repo, write the project verify file;
                       templates/ (config.env, CI files, verify.md)
@@ -57,6 +57,7 @@ Every check and helper is one command of `featwrk`; the skills, the hook and CI 
 | Command | Does |
 |---------|------|
 | `hook` | the PreToolUse hook (hook JSON on stdin; exit 2 blocks) |
+| `stop` | the Stop hook: unless `FW_UNATTENDED=0`, keeps a feature run going (exit 2) until it is finished |
 | `guard` | the PR guard CI runs (env `BASE`, `HEAD_REF`, `SOURCE_BRANCH`) |
 | `lint spec <id> [ref]` / `lint plan [ref]` / `lint rules [ref]` | check a feature folder / INTENT.md and PLAN.md / RULES.md (no ref: the working tree) |
 | `plan start [intent-file]` / `plan status` | create `spec/plan` / each planned feature's state from base |
@@ -154,6 +155,13 @@ A "what" answer to a Handover goes into the spec through a spec PR. Only "how" a
 The guard rejects a feature PR while Handover is filled.
 Anything that drives the agent without a human in the loop should use these as its end condition, never "the PR is open" alone.
 
+With `FW_UNATTENDED=1` (`config.env`, the default), on a feature branch the Stop hook
+lets the agent stop only when the Handover in `progress.md` is filled, or when nothing is left uncommitted in tracked files and
+`featwrk guard` passes for `HEAD`; otherwise it sends the guard's failures back and the agent goes on. A second stop with
+nothing changed since the last block (same `HEAD`, same `git status`, same failures) is let through, so a stuck agent is not trapped.
+Other branches are not affected. `FW_UNATTENDED=0` turns it off, in `config.env` (a workflow PR) or in the environment
+for one session (`FW_UNATTENDED=0 claude`), e.g. an interactive one where the agent should answer and stop.
+
 ## Branch protection (per project)
 
 - **GitHub:** required status check `guard`, "Require branches to be up to date", "Require review from Code Owners".
@@ -174,7 +182,7 @@ also a rebase or an amend, means verifying again ("a passing check on an out-of-
 
 ## Known limits
 
-- The hook is a brake. Its Bash check catches commands that name a locked or workflow file and can write to it;
+- The hooks are a brake. The PreToolUse Bash check catches commands that name a locked or workflow file and can write to it;
   a path built at runtime gets through. The CI guard catches the result.
 - Azure reads the pipeline YAML from the PR, so the required reviewer on `pipelines/feature-workflow.yml` is what stops a PR from skipping the guard.
 - The test guard is pattern-based: it does not see a test weakened without losing an assertion line, and `FW_TEST_*` must match your frameworks.
@@ -182,6 +190,8 @@ also a rebase or an amend, means verifying again ("a passing check on an out-of-
 - A field value that starts with `<…>` counts as an unfilled template placeholder. Evidence that starts with markup needs a prefix (`body: <html>…`).
 - The guard refuses paths git has to quote (quotes, backslashes, control characters).
 - The guard checks that each scenario names a test file, not that the test implements it. That stays a review job.
+- The Stop hook ends a stuck run by letting the second unchanged stop through; it does not limit how long an agent
+  that keeps changing something runs. `FW_MAX_ATTEMPTS` and the Handover remain the agent's limit.
 - After a plugin upgrade, re-run setup on a `workflow/*` branch so the vendored `bin/featwrk` matches the plugin's hook.
 - Without `python3` the hook blocks every edit in a repo that uses the workflow and does nothing elsewhere.
 - The agent writes the report itself. The guard checks that it is complete, passing and fresh, not that it is true:
