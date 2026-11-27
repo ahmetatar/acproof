@@ -1,6 +1,6 @@
 ---
 feature: <feature id>
-commit: <full SHA of the verified commit: git rev-parse HEAD>
+commit: <full SHA of the verified commit, from git rev-parse HEAD>
 verified_at: <YYYY-MM-DD>
 ---
 
@@ -22,7 +22,7 @@ Mutation results: [evidence/mutations-results.md](mutations-results.md) (written
 - **Result:** <pass | fail | not-verified — reason>
 - **Test:** `<test file>` — `<command>`: <result>
 - **Evidence:** <step trace, screenshot path, response body; for a failure, what happened>
-- **Mutation:** <mutant name> → <status from evidence/mutations.json>
+- **Mutation:** <M-NN: bug → status, for each of this AC's rows in evidence/mutations-results.md>
 - **Auditor:** <pass | fail | insufficient-evidence> — <reason>
 
 ## Limits
