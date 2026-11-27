@@ -6,7 +6,9 @@
      and a feature PR unless every task is verified and evidence/report.md passes (verify skill).
      Human approval happens in PR review.
      Handover: empty (—) while the agent works. Filled when the agent stops for the human; the run is over until the human answers.
-     Resolved: one line per answered "how" question (date, question, the human's answer). A "what" answer goes to a spec PR. -->
+     Resolved: one line per answered "how" question (date, question, the human's answer). A "what" answer goes to a spec PR.
+     Proposed rules: "how" rules this feature taught that other features need (rule, why, task). The rules skill
+     turns them into RULES.md through a spec/rules PR, where the human approves them. -->
 
 # Progress — <feature id>
 
@@ -16,6 +18,9 @@
 - **Decision needed:** —
 
 ## Resolved
+—
+
+## Proposed rules
 —
 
 ## T-01

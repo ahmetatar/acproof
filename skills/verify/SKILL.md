@@ -28,8 +28,9 @@ The PR guard checks this. Settings are in `.feature-workflow/config.env`.
 
    Stop every process you started and revert tracked files the run changed (fixtures, snapshots).
 4. Prove each AC test can fail. Write `<features-dir>/<id>/evidence/mutations.md` with at least one mutant per AC:
-   a bug in the code the AC covers (flip a condition, shift a boundary, force a return value, drop a call), its `ac:`,
-   a `test:` command that runs that AC's Test file, and an `expect:` text the failing test prints (its name or assertion).
+   a bug in the code the AC covers (flip a condition, shift a boundary, force a return value, drop a call) as a `## M-NN`
+   section: Bug (one line), AC, File, a Test command that runs that AC's Test file, an Expect text the failing test prints
+   (its name or assertion), and the Find and Replace code blocks.
    Format: `featwrk mutate --help`. Run `python3 "${CLAUDE_SKILL_DIR}/../../scripts/featwrk" mutate <that file>`: it plants each
    bug, runs its test, restores the code and writes `evidence/mutations.json` for the commit. Never plant a bug by hand.
    A mutant that is not `caught` is a weak test, fixed like a failing AC.
@@ -37,6 +38,9 @@ The PR guard checks this. Settings are in `.feature-workflow/config.env`.
    `evidence/mutations.json`. Copy its verdict per AC into the report's Auditor line unchanged.
 6. Write `<features-dir>/<id>/evidence/report.md` from `${CLAUDE_SKILL_DIR}/templates/report.md`: the commit from step 1,
    one `## AC-NN` section per AC, and the Limits. Commit only `evidence/` (and `progress.md`). Then open the PR.
+7. A fix during this run that proved a cause other features would hit goes under `## Proposed rules` in `progress.md`, as in the
+   `implement` skill. When that section is not `—`, the run is not over at the feature PR: in the same run, use the `rules`
+   skill, which opens a `spec/rules` PR next to it. The human approves or rejects each rule there.
 
 ## Rules
 

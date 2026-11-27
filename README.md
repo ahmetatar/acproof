@@ -28,6 +28,7 @@ Needs `git` and `python3` (3.9 or newer, standard library only) on developer mac
 .github/workflows/feature-workflow.yml   or   pipelines/feature-workflow.yml
 docs/features/INTENT.md   # the project's one intent, in the human's words (plan skill)
 docs/features/PLAN.md     # features, dependencies, contracts, build order derived from it
+docs/features/RULES.md    # project-wide "how" rules learned from earlier features (rules skill)
 docs/features/<id>/   # one folder per feature, created by the spec skill
 ```
 
@@ -43,6 +44,7 @@ skills/plan           intent → PLAN.md on spec/plan; templates/ (INTENT.md, PL
 skills/spec           write a spec on spec/<id>; templates/ (the feature folder)
 skills/implement      build it task by task on feature/<id>
 skills/verify         verify the finished feature end to end; templates/report.md
+skills/rules          proposed rules → RULES.md on spec/rules; templates/RULES.md
 scripts/featwrk       the engine: one Python file (3.9+, standard library) behind the hook, CI and the skills
 ```
 
@@ -56,8 +58,9 @@ Every check and helper is one command of `featwrk`; the skills, the hook and CI 
 |---------|------|
 | `hook` | the PreToolUse hook (hook JSON on stdin; exit 2 blocks) |
 | `guard` | the PR guard CI runs (env `BASE`, `HEAD_REF`, `SOURCE_BRANCH`) |
-| `lint spec <id> [ref]` / `lint plan [ref]` | check a feature folder / INTENT.md and PLAN.md (no ref: the working tree) |
+| `lint spec <id> [ref]` / `lint plan [ref]` / `lint rules [ref]` | check a feature folder / INTENT.md and PLAN.md / RULES.md (no ref: the working tree) |
 | `plan start [intent-file]` / `plan status` | create `spec/plan` / each planned feature's state from base |
+| `rules start` | create `spec/rules` with RULES.md |
 | `spec new <slug> [number]` | create `spec/<id>` and the feature folder |
 | `install <github\|azure\|none>` | install or upgrade the workflow in a repo (plugin copy, on a `workflow/*` branch) |
 | `mutate <manifest>` | plant each listed bug, run its test, restore the file, write the results as JSON (`--help`: manifest format). Works in any git repo, also without the workflow |
@@ -76,6 +79,18 @@ is git, so there are no draft or revision copies next to it (the guard rejects t
 report is merged to base or its spec says `status: done`. Contracts between features (Provides / Uses) are written in
 full in the providing feature's spec. Without a PLAN.md the workflow runs per feature as before.
 
+## Rules
+
+| File | Locked | Purpose |
+|------|:---:|---------|
+| `RULES.md` | ✓ | project-wide "how" rules (naming, structure, test fixtures, tooling), one `## R-NN` entry each with Rule, Why, Source, Applies to |
+
+What a feature teaches would otherwise stay in its own `progress.md`. When a fix proves a cause other features would hit,
+or a `Resolved` answer holds beyond the feature, the agent writes it under `## Proposed rules` in `progress.md`. The `rules`
+skill keeps only backed "how" rules and moves them into RULES.md on `spec/rules`; the human approves them in that PR.
+The `spec` and `implement` skills read RULES.md from base and follow every rule whose Applies to covers the work;
+a rule that conflicts with the spec is a stop. "What" (behaviour, data, scope) never goes into RULES.md.
+
 ## Feature folder
 
 | File | Locked | Purpose |
@@ -83,7 +98,7 @@ full in the providing feature's spec. Without a PLAN.md the workflow runs per fe
 | `feature-spec.md` | ✓ | goal, scope, criteria, constraints; frontmatter `status: draft \| ready \| done` |
 | `acceptance/scenarios.md` | ✓ | one executable scenario per AC, with a test file |
 | `tasks.md` | ✓ | tasks, dependencies, Verify commands |
-| `progress.md` | | task status (`todo \| in-progress \| blocked \| verified`), evidence, `Handover` (filled when the agent stops for the human) and `Resolved` (the human's answers) |
+| `progress.md` | | task status (`todo \| in-progress \| blocked \| verified`), evidence, `Handover` (filled when the agent stops for the human), `Resolved` (the human's answers) and `Proposed rules` (for RULES.md) |
 | `evidence/report.md` | | feature verification for one commit: per AC result, evidence, auditor verdict (verify skill) |
 | `evidence/mutations.md`, `mutations.json` | | the mutants per AC and what `featwrk mutate` recorded for them (verify skill) |
 
@@ -92,6 +107,7 @@ full in the providing feature's spec. Without a PLAN.md the workflow runs per fe
 | Branch | May change | Checked |
 |--------|------------|---------|
 | `spec/plan` | only INTENT.md and PLAN.md | the plan lints |
+| `spec/rules` | only RULES.md | the rules lint |
 | `spec/<id>` | only feature folders (`feature-NN-slug/`) in the features directory | changed features lint; feature number not reused |
 | `feature/<id>` | code, tests, its own `progress.md` and `evidence/` | spec `ready` on base; with a plan: in the plan and every plan dependency done on base; no other feature's folder; Handover empty; test guard; `verified` needs evidence and verified dependencies; every task `verified`; fresh passing report |
 | `workflow/<name>` | only workflow files (`FW_WORKFLOW_PATHS`) | — |
@@ -115,6 +131,7 @@ Exceptions only through `allow_test_changes:` in the spec, read from base, so a 
    the `acceptance-auditor` agent checks tests and evidence against the scenarios, and `evidence/report.md` records it for that commit.
    PR → base; the human reviews the report and approves here.
 4. Spec needs to change: a new `spec/<id>` PR, then rebase the feature branch and verify again. When merged: a spec PR sets `status: done`.
+5. `rules` skill, when `## Proposed rules` in `progress.md` is filled: `featwrk rules start` creates `spec/rules`; the backed rules go into RULES.md. PR → base; the human approves each rule.
 
 ## When a run is finished
 
@@ -123,7 +140,8 @@ An agent run on a feature branch is finished when either holds:
 - every task in `tasks.md` is `verified` and `evidence/report.md` passes for `HEAD`, or
 - `## Handover` in `progress.md` is filled: the agent stopped for the human.
 
-A spec run is finished when `featwrk lint spec <id>` is clean and the spec waits for the human's `status: ready`; a plan run likewise with `featwrk lint plan`.
+A spec run is finished when `featwrk lint spec <id>` is clean and the spec waits for the human's `status: ready`; a plan run likewise with `featwrk lint plan`;
+a rules run when `featwrk lint rules` is clean and the `spec/rules` PR is open.
 A run over the whole plan is finished when `featwrk plan status` shows every feature `done`, or a feature's Handover is filled.
 
 Stops are the exception, not the plan. The agent decides how (naming, structure, fixtures), never what (behaviour,

@@ -7,7 +7,9 @@ usage: featwrk <command> [args]
   guard                        PR guard for CI (env: BASE, HEAD_REF, SOURCE_BRANCH)
   lint spec <id> [ref]         check a feature folder (no ref: the working tree)
   lint plan [ref]              check INTENT.md and PLAN.md (no ref: the working tree)
+  lint rules [ref]             check RULES.md, the project's approved "how" rules (no ref: the working tree)
   plan start [intent-file]     create spec/plan with INTENT.md and PLAN.md
+  rules start                  create spec/rules with RULES.md
   plan status                  each planned feature's state and next step, from base
   spec new <slug> [number]     create spec/<id> and the feature folder
   install <github|azure|none>  install or upgrade the workflow in this repo (on a workflow/* branch)
@@ -342,8 +344,10 @@ def load_config(file=None):
     # The project's one intent and the plan derived from it. Both locked like a spec.
     C.INTENT_PATH = C.FEATURES_DIR + "/INTENT.md"
     C.PLAN_PATH = C.FEATURES_DIR + "/PLAN.md"
-    # Locked files: written and approved in the spec phase (per feature) or the plan phase.
-    C.LOCKED_RX = re.compile(r"^%s/[^/]+/(feature-spec\.md|tasks\.md|acceptance/)|^%s/(INTENT|PLAN)\.md$"
+    # The project's "how" rules learned from earlier features, approved by the human in a spec/rules PR.
+    C.RULES_PATH = C.FEATURES_DIR + "/RULES.md"
+    # Locked files: written and approved in the spec phase (per feature), the plan phase or a rules PR.
+    C.LOCKED_RX = re.compile(r"^%s/[^/]+/(feature-spec\.md|tasks\.md|acceptance/)|^%s/(INTENT|PLAN|RULES)\.md$"
                              % (C.FD_RE, C.FD_RE), re.I)
     parts = []
     for p in words(C.WORKFLOW_PATHS):
@@ -376,11 +380,18 @@ def is_plan_file(path):
     return lower(path) in (lower(C.PLAN_PATH), lower(C.INTENT_PATH))
 
 
+def is_rules_file(path):
+    return lower(path) == lower(C.RULES_PATH)
+
+
 def spec_may_change(branch, path):
     """What a spec branch may change. spec/plan: only INTENT.md and PLAN.md (one plan file; its history
-    is git, so no drafts or revisions next to it). spec/<id>: only feature folders (feature-NN-slug/)."""
+    is git, so no drafts or revisions next to it). spec/rules: only RULES.md.
+    spec/<id>: only feature folders (feature-NN-slug/)."""
     if branch == C.SPEC_PREFIX + "plan":
         return is_plan_file(path)
+    if branch == C.SPEC_PREFIX + "rules":
+        return is_rules_file(path)
     return any_line(re.compile("^%s/feature-[0-9]+-[^/]+/" % C.FD_RE, re.I), path)
 
 
@@ -388,8 +399,12 @@ def spec_scope_msg(branch):
     if branch == C.SPEC_PREFIX + "plan":
         return ("a %splan branch may change only %s and %s (one plan file; its history is git)"
                 % (C.SPEC_PREFIX, C.INTENT_PATH, C.PLAN_PATH))
-    return ("a %s<id> branch may change only feature folders (%s/feature-NN-slug/); %s and %s change on %splan, code on %s<id>"
-            % (C.SPEC_PREFIX, C.FEATURES_DIR, C.INTENT_PATH, C.PLAN_PATH, C.SPEC_PREFIX, C.FEATURE_PREFIX))
+    if branch == C.SPEC_PREFIX + "rules":
+        return "a %srules branch may change only %s" % (C.SPEC_PREFIX, C.RULES_PATH)
+    return ("a %s<id> branch may change only feature folders (%s/feature-NN-slug/); %s and %s change on %splan, "
+            "%s on %srules, code on %s<id>"
+            % (C.SPEC_PREFIX, C.FEATURES_DIR, C.INTENT_PATH, C.PLAN_PATH, C.SPEC_PREFIX, C.RULES_PATH,
+               C.SPEC_PREFIX, C.FEATURE_PREFIX))
 
 
 def branch_kind(b):
@@ -602,7 +617,10 @@ def hook_edit(path, cwd):
     kind = branch_kind(branch)
 
     if kind != "spec" and is_locked(rel):
-        block("%s is locked (spec, acceptance, tasks). Only a %s<id> branch may change it. Stop and write the "
+        if is_rules_file(rel):
+            block("%s is locked: only a %srules branch may change it, and the human approves it there. "
+                  "Write a rule you propose under '## Proposed rules' in progress.md." % (rel, C.SPEC_PREFIX))
+        block("%s is locked (spec, acceptance, tasks, plan). Only a %s<id> branch may change it. Stop and write the "
               "needed change in the Handover section of progress.md." % (rel, C.SPEC_PREFIX))
     if kind != "workflow" and is_workflow(rel):
         block("%s is a workflow file. Only a %s<name> branch may change it. Ask a human." % (rel, C.WORKFLOW_PREFIX))
@@ -671,7 +689,7 @@ def hook_bash(cmd, cwd):
         sys.exit(0)
     # featwrk itself is allowed: it enforces the rules. Only the rest of the command is checked.
     cmd = FEATWRK_CALL.sub(r"\1featwrk", cmd)
-    tokens = ["feature-spec.md", "tasks.md", "acceptance/", "PLAN.md", "INTENT.md"]
+    tokens = ["feature-spec.md", "tasks.md", "acceptance/", "PLAN.md", "INTENT.md", "RULES.md"]
     for p in words(C.WORKFLOW_PATHS):
         tokens += [p, os.path.basename(p.rstrip("/")) or p]
     lc = lower(cmd)
@@ -1007,6 +1025,71 @@ def cmd_lint_plan(args):
     return 0
 
 
+# --- rules ---------------------------------------------------------------------------
+
+RULE_HEAD = re.compile(r"^## (R-[0-9]+)[ \t]*$")
+RULE_FIELDS = ("Rule", "Why", "Source", "Applies to")
+
+
+def cmd_lint_rules(args):
+    """Checks the project's RULES.md: every "## " heading is "## R-NN"; ids are unique;
+    every rule has Rule, Why, Source and Applies to, none empty or a placeholder. No rules is fine."""
+    cd_toplevel()
+    need_config()
+    ref = args[0] if args else ""
+    text = read(ref, C.RULES_PATH)
+    if text is None:
+        die("lint: %s not found%s" % (C.RULES_PATH, " on " + ref if ref else ""))
+    problems = []
+    err = problems.append
+    ids, c = [], False
+    for l in lines(text):
+        if "<!--" in l:
+            c = True
+        if not c and l.startswith("## "):
+            m = RULE_HEAD.match(l)
+            if not m:
+                err("heading '%s' must be '## R-NN' (the rule goes in its Rule line)" % l)
+                continue
+            rid = m.group(1)
+            if rid in ids:
+                err("%s is used twice" % rid)
+            ids.append(rid)
+        if "-->" in l:
+            c = False
+    fields = section_fields(text, "R")
+    for rid in ids:
+        for f in RULE_FIELDS:
+            if is_placeholder(first(fields, rid, f)):
+                err("%s has no %s" % (rid, f))
+    if problems:
+        for p in problems:
+            errp("  - " + p)
+        die("lint: RULES.md has %d problem(s)" % len(problems))
+    out("lint: RULES.md OK (%d rules)" % len(ids))
+    return 0
+
+
+def cmd_rules_start(args):
+    """Creates the spec/rules branch from BASE and, on first use, RULES.md from the template."""
+    cd_toplevel()
+    need_config()
+    tpl = plugin_templates("rules")
+    if not git_fetch(C.REMOTE):
+        errp("warning: git fetch failed; using local refs")
+    if not git_ok("rev-parse", "-q", "--verify", C.BASE + "^{commit}"):
+        die("base ref %s not found" % C.BASE)
+    branch = C.SPEC_PREFIX + "rules"
+    start_branch(branch)
+    os.makedirs(C.FEATURES_DIR, exist_ok=True)
+    if not os.path.exists(C.RULES_PATH):
+        shutil.copyfile(os.path.join(tpl, "RULES.md"), C.RULES_PATH)
+    out("On branch %s with %s" % (branch, C.RULES_PATH))
+    out("Next: add the rules, python3 .feature-workflow/bin/featwrk lint rules, PR %s → %s; the human approves it in review."
+        % (branch, C.BASE_BRANCH))
+    return 0
+
+
 def call(fn, args):
     """Run a command in-process and return its exit code, printing its failure message."""
     try:
@@ -1024,9 +1107,10 @@ def cmd_guard(args):
     Env: BASE (default <remote>/<base branch>), HEAD_REF (default HEAD), SOURCE_BRANCH (default current branch)
 
     Rules by source branch:
-      any        : locked files (feature-spec.md, tasks.md, acceptance/, INTENT.md, PLAN.md) change only in spec PRs;
-                   workflow files change only in workflow PRs; branch name must follow the workflow.
+      any        : locked files (feature-spec.md, tasks.md, acceptance/, INTENT.md, PLAN.md, RULES.md) change only
+                   in spec PRs; workflow files change only in workflow PRs; branch name must follow the workflow.
       spec/plan  : only INTENT.md and PLAN.md may change, and they must lint.
+      spec/rules : only RULES.md may change, and it must lint.
       spec/<id>  : only feature folders in FEATURES_DIR may change; changed features must lint; no feature number reuse.
       workflow/* : only workflow files may change.
       feature/*  : only its own folder in FEATURES_DIR; spec must be 'ready' on BASE; with a PLAN.md on BASE,
@@ -1087,6 +1171,9 @@ def cmd_guard(args):
         if any(is_plan_file(p) for p in changed):
             if call(cmd_lint_plan, [head]):
                 fail("PLAN.md does not lint (see above)")
+        if any(is_rules_file(p) for p in changed) and read(head, C.RULES_PATH) is not None:
+            if call(cmd_lint_rules, [head]):
+                fail("RULES.md does not lint (see above)")
         fd_rx = re.compile("^%s/([^/]+)/" % C.FD_RE)
         features = sorted(set(m.group(1) for m in (fd_rx.match(p) for p in changed) if m))
         rc, o = gitq("ls-tree", "--name-only", "%s:%s" % (base, C.FEATURES_DIR))
@@ -1277,6 +1364,24 @@ def plugin_templates(skill):
     return d
 
 
+def start_branch(branch):
+    """Switches to <branch> from BASE. A local branch of that name that is already merged into BASE (an
+    earlier PR) starts again from BASE; one with unmerged work is kept when checked out, else refused."""
+    ref = "refs/heads/" + branch
+    if not git_ok("rev-parse", "-q", "--verify", ref):
+        git_run("switch", "-c", branch, C.BASE)
+        return
+    merged = git_ok("merge-base", "--is-ancestor", ref, C.BASE)
+    dirty = bool(git("status", "--porcelain", "--untracked-files=no")[1].strip())
+    if current_branch() == branch and (not merged or dirty):
+        return  # work in progress on this branch
+    if not merged:
+        die("branch %s has work not merged into %s; switch to it or delete it" % (branch, C.BASE))
+    if dirty:
+        die("uncommitted changes; commit or stash them before starting %s" % branch)
+    git_run("switch", "-q", "-C", branch, C.BASE)
+
+
 def cmd_plan_start(args):
     """Creates the spec/plan branch from BASE and, on first use, INTENT.md and PLAN.md from the templates.
     intent-file: copied verbatim into a new INTENT.md (in English; translate first)."""
@@ -1292,10 +1397,7 @@ def cmd_plan_start(args):
         die("base ref %s not found" % C.BASE)
 
     branch = C.SPEC_PREFIX + "plan"
-    if current_branch() != branch:
-        if git_ok("rev-parse", "-q", "--verify", "refs/heads/" + branch):
-            die("branch %s already exists; switch to it or delete it" % branch)
-        git_run("switch", "-c", branch, C.BASE)
+    start_branch(branch)
 
     os.makedirs(C.FEATURES_DIR, exist_ok=True)
     if not os.path.exists(C.INTENT_PATH):
@@ -1470,24 +1572,31 @@ MUTATE_HELP = """usage: featwrk mutate <manifest> [--out FILE] [--timeout SECOND
 Plants each mutation of the manifest in turn, runs its test command, restores the file and
 records what happened. Works in any git repo; the feature workflow does not have to be installed.
 
-Manifest: one block per mutation.
+Manifest: Markdown, one "## <id>" section per mutation.
 
-    ## AC-01 a 280-character post is still accepted
-    ac: AC-01
-    file: src/posts/validate.js
-    test: npx vitest run tests/posts/validate.test.js
-    expect: accepts 280 characters
-    <<<
+    ## M-01
+    - **Bug:** a 280-character post is rejected
+    - **AC:** AC-01
+    - **File:** `src/posts/validate.js`
+    - **Test:** `npx vitest run tests/posts/validate.test.js`
+    - **Expect:** `accepts 280 characters`
+
+    Find:
+    ```js
       if (text.length > 280) return false;
-    ===
-      if (text.length >= 280) return false;
-    >>>
+    ```
 
-The text between <<< and === is replaced by the text between === and >>>, verbatim; it must occur
-exactly once in the file. file and test are required. ac links the mutation to an acceptance
-criterion (the feature workflow needs one per AC). expect, when given, must appear in the test's
-output, so a mutant that breaks the build is not counted as caught. Lines starting with a single #
-outside a block are comments.
+    Replace:
+    ```js
+      if (text.length >= 280) return false;
+    ```
+
+The Find code block is replaced by the Replace code block, verbatim; the find text must occur
+exactly once in the file. A block that contains ``` uses a longer fence (````) or ~~~. File, Test
+and Bug are required; one pair of backticks around a field value is dropped. AC links the
+mutation to an acceptance criterion (the feature workflow needs one per AC). Expect, when given,
+must appear in the test's output, so a mutant that breaks the build is not counted as caught.
+Anything before the first "## " section (a title, notes) and <!-- comments --> are ignored.
 
 How it stays deterministic:
 - Every block is checked before any test runs; a missing or ambiguous find text is an error.
@@ -1515,56 +1624,81 @@ class Mutant(object):
         self.find = self.replace = None
 
 
+MANIFEST_FIELD = re.compile(r"^- \*\*(Bug|AC|File|Test|Expect):\*\*[ \t]*(.*)$", re.I)
+MANIFEST_BLOCK = re.compile(r"^\*{0,2}(Find|Replace):\*{0,2}[ \t]*$", re.I)
+MANIFEST_FENCE = re.compile(r"^(`{3,}|~{3,})[^`]*$")
+
+
+def unquote(v):
+    """A field value without one pair of surrounding backticks."""
+    v = v.strip(" \t")
+    if len(v) >= 2 and v[0] == "`" and v[-1] == "`" and "`" not in v[1:-1]:
+        return v[1:-1]
+    return v
+
+
 def parse_manifest(text):
-    muts, cur, mode, buf = [], None, None, []
+    muts, cur, want, fence, buf, comment = [], None, None, None, [], False
     for n, raw in enumerate(text.split("\n"), 1):
         line = raw[:-1] if raw.endswith("\r") else raw
-        if mode == "find":
-            if line == "===":
-                cur.find, buf, mode = "\n".join(buf), [], "replace"
-            else:
-                buf.append(line)
-            continue
-        if mode == "replace":
-            if line == ">>>":
-                cur.replace, buf, mode = "\n".join(buf), [], None
+        if fence:  # inside a Find or Replace code block: verbatim until the same fence
+            if line.strip(" \t") == fence[0]:
+                setattr(cur, fence[1], "\n".join(buf))
+                fence, buf = None, []
             else:
                 buf.append(line)
             continue
         s = line.strip()
+        if comment or s.startswith("<!--"):
+            comment = "-->" not in s
+            continue
         if s == "":
             continue
         if line.startswith("## "):
+            if want:
+                die("manifest line %d: '%s' has %s: without a code block" % (n, cur.name, want.capitalize()), 2)
             cur = Mutant(line[3:].strip(), n)
             muts.append(cur)
-        elif s.startswith("#") and not s.startswith("##"):
             continue
-        elif cur is None:
-            die("manifest line %d: expected '## <name>' to start a mutation" % n, 2)
-        elif line == "<<<":
-            if cur.find is not None:
-                die("manifest line %d: '%s' has a second <<< block" % (n, cur.name), 2)
-            mode = "find"
-        elif re.match(r"^(file|test|ac|expect):", s):
-            key, _, val = s.partition(":")
+        if cur is None:
+            continue  # title and notes before the first mutation
+        if want:
+            m = MANIFEST_FENCE.match(s)
+            if not m:
+                die("manifest line %d: expected a code block after %s:" % (n, want.capitalize()), 2)
+            fence, want = (m.group(1), want), None
+            continue
+        m = MANIFEST_BLOCK.match(s)
+        if m:
+            key = m.group(1).lower()
+            if getattr(cur, key) is not None:
+                die("manifest line %d: '%s' has a second %s block" % (n, cur.name, m.group(1)), 2)
+            want = key
+            continue
+        m = MANIFEST_FIELD.match(s)
+        if m:
+            key = m.group(1).lower()
             if key in cur.fields:
-                die("manifest line %d: '%s' has a second %s:" % (n, cur.name, key), 2)
-            cur.fields[key] = val.strip()
-        else:
-            die("manifest line %d: not a field, a block or a comment: %s" % (n, line), 2)
-    if mode:
-        die("manifest: the block of '%s' is not closed (=== and >>>)" % cur.name, 2)
+                die("manifest line %d: '%s' has a second %s" % (n, cur.name, m.group(1)), 2)
+            cur.fields[key] = unquote(m.group(2))
+            continue
+        die("manifest line %d: not a field (- **File:** ...), Find:/Replace: and a code block, or a comment: %s"
+            % (n, line), 2)
+    if fence:
+        die("manifest: the %s block of '%s' is not closed (%s)" % (fence[1], cur.name, fence[0]), 2)
+    if want:
+        die("manifest: '%s' has %s: without a code block" % (cur.name, want.capitalize()), 2)
     if not muts:
-        die("manifest: no mutations", 2)
+        die("manifest: no mutations (## <id> sections)", 2)
     for m in muts:
         where = "manifest line %d ('%s')" % (m.line, m.name)
         if not m.name:
-            die("%s: the mutation has no name" % where, 2)
-        for key in ("file", "test"):
+            die("%s: the mutation has no id" % where, 2)
+        for key in ("bug", "file", "test"):
             if not m.fields.get(key):
-                die("%s: %s: is missing" % (where, key), 2)
-        if m.find is None:
-            die("%s: the <<< === >>> block is missing" % where, 2)
+                die("%s: %s is missing" % (where, {"bug": "Bug", "file": "File", "test": "Test"}[key]), 2)
+        if m.find is None or m.replace is None:
+            die("%s: the Find or Replace block is missing" % where, 2)
         if m.find.strip() == "":
             die("%s: the find text is empty" % where, 2)
         if m.find == m.replace:
@@ -1737,11 +1871,11 @@ def cmd_mutate(args):
                 status = "other-failure"
             else:
                 status = "caught"
-            results.append({"name": m.name, "ac": m.fields.get("ac", ""), "file": m.rel,
+            results.append({"name": m.name, "bug": m.fields["bug"], "ac": m.fields.get("ac", ""), "file": m.rel,
                             "test": m.fields["test"], "expect": expect, "find": m.find,
                             "replace": m.replace, "status": status, "exit": code,
                             "seconds": round(secs, 1), "output": o[-MUTATE_OUTPUT_TAIL:]})
-            out("%-13s %-7s %s (%.1fs)" % (status, m.fields.get("ac", "") or "-", m.name, secs))
+            out("%-13s %-7s %s %s (%.1fs)" % (status, m.fields.get("ac", "") or "-", m.name, m.fields["bug"], secs))
         restored = suite("restored")
     except Interrupted:
         for rel in originals:
@@ -1817,6 +1951,8 @@ COMMANDS = {
     ("guard",): cmd_guard,
     ("lint", "spec"): cmd_lint_spec,
     ("lint", "plan"): cmd_lint_plan,
+    ("lint", "rules"): cmd_lint_rules,
+    ("rules", "start"): cmd_rules_start,
     ("plan", "start"): cmd_plan_start,
     ("plan", "status"): cmd_plan_status,
     ("spec", "new"): cmd_spec_new,

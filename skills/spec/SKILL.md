@@ -16,6 +16,8 @@ Needs the workflow installed in the repo (`.feature-workflow/config.env`); other
 2. With a plan, read the feature's plan entry and, for every feature in its Uses, that feature's spec from base. The spec stays
    inside the entry's Scope, writes out in full every contract the entry Provides, and uses the contracts in Uses as their specs define them.
    A spec is approved only against a ready plan. The stack and the gate commands come from the plan's `## Stack`.
+   Read `<features-dir>/RULES.md` from base, if it exists: the spec follows every rule whose Applies to covers this feature.
+   A rule this feature cannot follow is a question for the human, not something to work around.
    Fill `feature-spec.md` with the human. Ask for what you cannot know: goal, scope, non-goals, constraints, what to stop and ask about. Do not invent business rules.
    Aim for a spec the agent can build without stopping: the agent decides how, never what, so settle now every
    behaviour, data and scope question it would otherwise guess. "Stop and ask" lists only risky "how" cases, as
