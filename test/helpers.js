@@ -1,0 +1,87 @@
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
+
+const FW = new URL('../bin/fw.js', import.meta.url).pathname;
+
+export const PASS_EVALUATOR = `cat > /dev/null; echo '{"verdicts":[{"ac":"AC-01","verdict":"pass","reason":"checked"}]}'`;
+
+/** A throwaway git repository with the workflow set up. */
+export function makeRepo() {
+  const dir = mkdtempSync(join(tmpdir(), 'fw-test-'));
+  const repo = {
+    dir,
+    git: (...args) => {
+      const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
+      if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
+      return r.stdout.trim();
+    },
+    write(rel, content) {
+      mkdirSync(dirname(join(dir, rel)), { recursive: true });
+      writeFileSync(join(dir, rel), content);
+    },
+    read: (rel) => readFileSync(join(dir, rel), 'utf8'),
+    rm: (rel) => rmSync(join(dir, rel), { force: true }),
+    fw(args, { env = {}, input } = {}) {
+      const r = spawnSync(process.execPath, [FW, ...args], {
+        cwd: dir,
+        encoding: 'utf8',
+        input,
+        env: { ...process.env, FW_EVALUATOR: '', FW_EVALUATOR_CMD: PASS_EVALUATOR, ...env },
+      });
+      return { code: r.status, out: r.stdout, err: r.stderr };
+    },
+    commit(msg = 'change') {
+      repo.git('add', '-A');
+      repo.git('commit', '-q', '-m', msg);
+    },
+    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+  };
+  repo.git('init', '-q', '-b', 'main');
+  repo.git('config', 'user.name', 'Tester');
+  repo.git('config', 'user.email', 'tester@example.com');
+  repo.fw(['init']);
+  repo.commit('init');
+  return repo;
+}
+
+/** A spec whose AC-01 passes once feature.txt contains "on". */
+export function specText(id, { type = 'integration', extra = '' } = {}) {
+  return `---
+id: ${id}
+title: Feature ${id}
+---
+
+## Goal
+
+Something useful.
+
+## AC-01: The feature is on
+- Type: ${type}
+- Test: \`tests/${id}.sh\`
+- Run: \`sh tests/${id}.sh\`
+
+Given a fresh checkout
+When the test runs
+Then feature.txt says on
+${extra}`;
+}
+
+/** Writes a spec and its AC test; the test fails until feature.txt says "on". */
+export function addFeature(repo, id, options) {
+  repo.write(`docs/features/${id}/spec.md`, specText(id, options));
+  repo.write(`tests/${id}.sh`, 'cat feature.txt 2>/dev/null | grep -q on\n');
+}
+
+/** A feature that is approved and committed, not built yet. */
+export function approvedFeature(repo, id = 'search', options) {
+  addFeature(repo, id, options);
+  const r = repo.fw(['approve', id]);
+  if (r.code !== 0) throw new Error(`approve failed: ${r.out}${r.err}`);
+  repo.commit(`approve ${id}`);
+}
+
+export function hookInput(repo, tool, toolInput) {
+  return JSON.stringify({ cwd: repo.dir, tool_name: tool, tool_input: toolInput });
+}

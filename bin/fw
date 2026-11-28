@@ -1,0 +1,5 @@
+#!/bin/sh
+# Plugin entry: Claude Code puts the plugin's bin/ on the Bash tool's PATH, so the agent can run `fw`.
+# npm installs use bin/fw.js directly (package.json "bin").
+dir=$(cd "$(dirname "$0")" && pwd -P)
+exec node "$dir/fw.js" "$@"

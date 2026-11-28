@@ -1,0 +1,64 @@
+import { spawnSync } from 'node:child_process';
+import { FwError } from './errors.js';
+
+function run(args, cwd) {
+  const r = spawnSync('git', args, { cwd, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  if (r.error) throw new FwError(`git is not available: ${r.error.message}`);
+  return r;
+}
+
+/** Runs git and returns trimmed stdout; throws on a non-zero exit. */
+export function git(args, cwd) {
+  const r = run(args, cwd);
+  if (r.status !== 0) {
+    throw new FwError(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
+  }
+  return r.stdout.trim();
+}
+
+/** The repository root containing `cwd`, or null outside a repository. */
+export function repoRoot(cwd) {
+  const r = run(['rev-parse', '--show-toplevel'], cwd);
+  return r.status === 0 ? r.stdout.trim() : null;
+}
+
+export function head(cwd) {
+  return git(['rev-parse', 'HEAD'], cwd);
+}
+
+export function userName(cwd) {
+  const r = run(['config', 'user.name'], cwd);
+  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : 'unknown';
+}
+
+/** Paths whose content differs between `commit` and the working tree, untracked files included. */
+export function changedSince(commit, cwd) {
+  const tracked = git(['diff', '--name-only', commit, '--'], cwd);
+  const untracked = git(['ls-files', '--others', '--exclude-standard'], cwd);
+  return [...new Set([...lines(tracked), ...lines(untracked)])];
+}
+
+/** Paths that differ between two refs (`git diff a...b`). */
+export function changedBetween(base, ref, cwd) {
+  return lines(git(['diff', '--name-only', `${base}...${ref}`, '--'], cwd));
+}
+
+/** Uncommitted paths: staged, unstaged and untracked. */
+export function dirtyPaths(cwd) {
+  const out = run(['status', '--porcelain', '--untracked-files=all'], cwd).stdout;
+  return out.split('\n').filter(Boolean).map((line) => {
+    const p = line.slice(3);
+    const arrow = p.indexOf(' -> ');
+    return arrow === -1 ? p : p.slice(arrow + 4);
+  });
+}
+
+/** A file's content at `ref`, or null when it does not exist there. */
+export function showFile(ref, path, cwd) {
+  const r = run(['show', `${ref}:${path}`], cwd);
+  return r.status === 0 ? r.stdout : null;
+}
+
+function lines(text) {
+  return text.split('\n').map((l) => l.trim()).filter(Boolean);
+}

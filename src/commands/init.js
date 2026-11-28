@@ -1,0 +1,64 @@
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { FwError, EXIT } from '../lib/errors.js';
+import { repoRoot } from '../lib/git.js';
+import { print } from '../lib/output.js';
+import { CONFIG_FILE, DEFAULT_CONFIG, findProject } from '../lib/project.js';
+import { renderTemplate } from '../lib/templates.js';
+
+export default {
+  name: 'init',
+  summary: 'Set the workflow up in this repository',
+  usage: 'fw init [--base <branch>] [--features-dir <dir>]',
+  description: [
+    `Creates ${CONFIG_FILE}, <features-dir>/PLAN.md and <features-dir>/REFERENCES.md.`,
+    'Existing files are left alone, so it is safe to run again.',
+  ],
+  options: {
+    base: { type: 'string', description: `base branch (default: ${DEFAULT_CONFIG.base})` },
+    'features-dir': { type: 'string', description: `where plans and specs live (default: ${DEFAULT_CONFIG.featuresDir})` },
+  },
+  run({ values, cwd }) {
+    const root = repoRoot(cwd);
+    if (!root) throw new FwError('not inside a git repository.');
+
+    const configAbs = join(root, CONFIG_FILE);
+    let featuresDir = values['features-dir'] || DEFAULT_CONFIG.featuresDir;
+    const created = [];
+    if (!existsSync(configAbs)) {
+      const config = {
+        base: values.base || DEFAULT_CONFIG.base,
+        featuresDir,
+        gates: [],
+        evaluator: DEFAULT_CONFIG.evaluator,
+      };
+      write(configAbs, `${JSON.stringify(config, null, 2)}\n`);
+      created.push(CONFIG_FILE);
+    } else {
+      featuresDir = findProject(root).featuresDir;
+      if (values['features-dir'] || values.base) print(`${CONFIG_FILE} exists; edit it to change base or featuresDir.`);
+    }
+
+    for (const name of ['PLAN.md', 'REFERENCES.md']) {
+      const rel = `${featuresDir}/${name}`;
+      if (existsSync(join(root, rel))) continue;
+      write(join(root, rel), renderTemplate(name));
+      created.push(rel);
+    }
+
+    print(created.length ? ['Created:', ...created.map((c) => `  ${c}`)].join('\n') : 'Already set up; nothing to create.');
+    print(
+      '',
+      'Next:',
+      `  1. Put your build, lint and unit test commands in "gates" in ${CONFIG_FILE}.`,
+      `  2. Fill ${featuresDir}/REFERENCES.md (how to build, start, drive and stop the app).`,
+      `  3. Add "fw check --against origin/<base>" to CI (install: npm install -g github:ahmetatar/feature-workflow).`,
+    );
+    return EXIT.OK;
+  },
+};
+
+function write(abs, content) {
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, content);
+}

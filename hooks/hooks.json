@@ -1,5 +1,5 @@
 {
-  "description": "Blocks edits to locked spec and workflow files, and development before the spec is ready. Unless FW_UNATTENDED=0, keeps a feature run going until the PR passes the guard or the Handover is filled. Does nothing in repos without .feature-workflow/config.env. Without python3 it blocks only in repos that use the workflow.",
+  "description": "Blocks the agent from editing locked specs, AC tests, lock files and reports, and from running the human-only fw commands. Does nothing in repos without .feature-workflow/config.json.",
   "hooks": {
     "PreToolUse": [
       {
@@ -7,17 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "if command -v python3 >/dev/null 2>&1; then exec python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/featwrk\" hook; fi; r=$(git rev-parse --show-toplevel 2>/dev/null) && [ -f \"$r/.feature-workflow/config.env\" ] && { echo \"BLOCKED: the feature-workflow hook needs python3 (3.9 or newer) on PATH.\" >&2; exit 2; }; exit 0"
-          }
-        ]
-      }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "command -v python3 >/dev/null 2>&1 && exec python3 \"${CLAUDE_PLUGIN_ROOT}/scripts/featwrk\" stop; exit 0"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
           }
         ]
       }
