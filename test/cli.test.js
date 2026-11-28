@@ -84,6 +84,7 @@ describe('lint', () => {
     assert.equal(r.code, 1);
     assert.match(r.err, /AC-01: Test needs the test file path/);
     assert.match(r.err, /AC-01: the heading needs the behaviour/);
+    assert.match(r.err, /Test support: list the files the AC tests rely on/);
   });
 
   it('requires Given/When/Then and a Run that names the test', () => {
@@ -258,6 +259,86 @@ describe('verify and status', () => {
 });
 
 describe('lock', () => {
+  const SUPPORT = { extra: '\n## Test support\n\n- Locked: `tests/helper.sh`\n' };
+  const withSupport = (id = 'search') => {
+    repo.write('tests/helper.sh', 'echo helper\n');
+    repo.commit('helper');
+    approvedFeature(repo, id, SUPPORT);
+  };
+
+  it('locks the Test support files with the tests', () => {
+    withSupport();
+    const lock = JSON.parse(repo.read('docs/features/search/lock.json'));
+    assert.deepEqual(Object.keys(lock.support), ['tests/helper.sh']);
+    assert.deepEqual(Object.keys(lock.files), ['docs/features/search/spec.md', 'tests/search.sh']);
+  });
+
+  it('a changed support file breaks the lock for the feature being built, not for fw check', () => {
+    withSupport();
+    repo.write('tests/helper.sh', 'echo weaker\n');
+    repo.write('feature.txt', 'on\n');
+    repo.commit();
+    const s = repo.fw(['status', 'search']);
+    assert.match(s.out, /LOCK-BROKEN/);
+    assert.match(s.out, /tests\/helper.sh changed after approval/);
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 1);
+    assert.match(v.err, /tests\/helper.sh changed after approval/);
+    assert.equal(repo.fw(['check']).code, 0, 'support files may be shared; fw check looks at specs and AC tests');
+  });
+
+  it('a done feature stays done when a later feature changes a support file it shares', () => {
+    repo.write('docs/features/PLAN.md', '# Plan\n\n## search: Search\n- Depends on: —\n');
+    withSupport();
+    repo.write('feature.txt', 'on\n');
+    repo.commit();
+    verifyAndPass(repo);
+    repo.commit('report');
+    repo.write('tests/helper.sh', 'echo changed later\n');
+    repo.commit('later feature');
+    assert.equal(JSON.parse(repo.fw(['plan', '--json']).out)[0].state, 'done');
+  });
+
+  it('protects support files from edits while the feature is not done, and frees them once it is', () => {
+    withSupport();
+    const edit = () => repo.fw(['hook'], { input: hookInput(repo, 'Edit', { file_path: `${repo.dir}/tests/helper.sh` }) }).code;
+    assert.equal(edit(), 2);
+    repo.write('feature.txt', 'on\n');
+    repo.commit();
+    verifyAndPass(repo);
+    repo.commit('report');
+    assert.equal(edit(), 0);
+  });
+
+  it('check lists an approval changed after code, and stays green', () => {
+    repo.git('switch', '-q', '-c', 'feature/search');
+    approvedFeature(repo);
+    repo.write('src/app.js', 'x\n');
+    repo.commit('code');
+    assert.doesNotMatch(repo.fw(['check']).out, /Approvals changed after code/, 'approve, then build: nothing to flag');
+
+    repo.fw(['reopen', 'search']);
+    repo.write('tests/search.sh', 'grep -q on feature.txt && grep -q more feature.txt\n');
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+    repo.commit('re-approve');
+    const c = repo.fw(['check']);
+    assert.equal(c.code, 0);
+    assert.match(c.out, /search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "re-approve" after code was committed/);
+  });
+
+  it('check lists an approval committed together with code', () => {
+    repo.git('switch', '-q', '-c', 'feature/search');
+    addFeature(repo, 'search');
+    repo.fw(['approve', 'search']);
+    repo.write('src/app.js', 'x\n');
+    repo.commit('all at once');
+    assert.match(repo.fw(['check']).out, /lock.json changed in [0-9a-f]{12} "all at once" together with code/);
+  });
+
+  it('check says when there is no base to compare with', () => {
+    assert.match(repo.fw(['check', '--base', 'nope']).out, /no base branch to compare with \(nope\)/);
+  });
+
   it('a changed locked test breaks the lock and fails fw check', () => {
     approvedFeature(repo);
     repo.write('tests/search.sh', 'true\n');
@@ -268,25 +349,6 @@ describe('lock', () => {
     const c = repo.fw(['check']);
     assert.equal(c.code, 1);
     assert.match(c.err, /tests\/search.sh changed after approval/);
-  });
-
-  it('check --against rejects a branch that changes an approval next to code', () => {
-    approvedFeature(repo);
-    repo.git('switch', '-q', '-c', 'feature');
-    repo.write('tests/search.sh', 'true\n');
-    repo.write('src/app.js', 'x\n');
-    repo.fw(['reopen', 'search']);
-    repo.fw(['approve', 'search', '--allow-green', 'all']);
-    repo.commit();
-    const c = repo.fw(['check', '--against', 'main']);
-    assert.equal(c.code, 1);
-    assert.match(c.err, /approval of search changes in this branch, which also changes other files: src\/app.js/);
-  });
-
-  it('check --against accepts a spec-only approval branch', () => {
-    repo.git('switch', '-q', '-c', 'spec');
-    approvedFeature(repo);
-    assert.equal(repo.fw(['check', '--against', 'main']).code, 0);
   });
 });
 

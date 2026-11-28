@@ -1,21 +1,24 @@
 import { EXIT } from '../lib/errors.js';
-import { changedBetween, showFile } from '../lib/git.js';
+import { commitsSince, refExists } from '../lib/git.js';
 import { lockProblems, readLock } from '../lib/lock.js';
 import { bullets, print, warn } from '../lib/output.js';
 import { loadProject } from '../lib/project.js';
 
 export default {
   name: 'check',
-  summary: 'CI check: locked files are intact, and no branch re-locks a spec next to code',
-  usage: 'fw check [<id>...] [--against <base-ref>]',
+  summary: 'CI check: every locked file matches its approval; approvals made after code are listed',
+  usage: 'fw check [<id>...] [--base <ref>]',
   description: [
-    'Every locked file must match the hash in its lock.json.',
-    'With --against (CI on a pull request): a branch that adds or changes a lock.json may only',
-    'change feature folders and locked test files. Done criteria change in their own PR,',
-    'never next to the code they judge.',
+    'Fails when spec.md or an AC test of an approved feature no longer matches lock.json.',
+    'Run it in CI on every pull request. Test support files are checked by fw verify and',
+    'fw status <id> instead: they can be shared, so a later feature may change them.',
+    '',
+    'Also lists every lock.json changed in this branch after (or together with) code:',
+    'a re-approval the reviewer should look at. It does not fail the check, since a human',
+    'may reopen and re-approve a spec mid-build. Base: --base, else origin/<base>, else <base>.',
   ],
   options: {
-    against: { type: 'string', description: 'base ref to compare the branch with, e.g. origin/main' },
+    base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
@@ -27,10 +30,16 @@ export default {
       const lock = readLock(project, id);
       if (!lock) continue;
       locks.set(id, lock);
-      problems.push(...lockProblems(project, lock).map((p) => `${id}: ${p}`));
+      problems.push(...lockProblems(project, lock, { support: false }).map((p) => `${id}: ${p}`));
     }
 
-    if (values.against) problems.push(...relockProblems(project, values.against, ids, locks));
+    const base = values.base || [`origin/${project.config.base}`, project.config.base].find((r) => refExists(r, project.root));
+    if (base && refExists(base, project.root)) {
+      const late = lateApprovals(project, commitsSince(base, project.root), locks);
+      if (late.length) print(`Approvals changed after code in this branch (review them in the PR):`, ...bullets(late));
+    } else {
+      print(`fw check: no base branch to compare with (${values.base || `origin/${project.config.base}`}); approval history not checked.`);
+    }
 
     if (problems.length) {
       warn('fw check failed:', ...bullets(problems));
@@ -41,19 +50,20 @@ export default {
   },
 };
 
-/** A lock added, changed or removed in this branch is a spec change: nothing but specs and their tests may change with it. */
-function relockProblems(project, base, ids, locks) {
-  const relocked = ids.filter((id) => {
-    const rel = project.feature(id).lock;
-    return showFile(base, rel, project.root) !== project.read(rel);
-  });
-  if (relocked.length === 0) return [];
-
-  const allowed = new Set([...locks.values()].flatMap((l) => Object.keys(l.files || {})));
-  const inFeatureDir = (p) => p.startsWith(`${project.featuresDir}/`);
-  const other = changedBetween(base, 'HEAD', project.root).filter((p) => !inFeatureDir(p) && !allowed.has(p));
-  if (other.length === 0) return [];
-  return [
-    `the approval of ${relocked.join(', ')} changes in this branch, which also changes other files: ${other.slice(0, 10).join(', ')}${other.length > 10 ? ' …' : ''}`,
-  ];
+/** lock.json changes in commits that come after, or carry, a change outside the feature folders and locked files. */
+export function lateApprovals(project, commits, locks) {
+  const locked = new Set([...locks.values()].flatMap((l) => [...Object.keys(l.files || {}), ...Object.keys(l.support || {})]));
+  const isCode = (p) => !p.startsWith(`${project.featuresDir}/`) && !locked.has(p);
+  const late = [];
+  let codeSeen = false;
+  for (const c of commits) {
+    const hasCode = c.files.some(isCode);
+    for (const id of locks.keys()) {
+      if (c.files.includes(project.feature(id).lock) && (codeSeen || hasCode)) {
+        late.push(`${id}: ${project.feature(id).lock} changed in ${c.sha.slice(0, 12)} "${c.subject}" ${hasCode && !codeSeen ? 'together with code' : 'after code was committed'}`);
+      }
+    }
+    codeSeen ||= hasCode;
+  }
+  return late;
 }

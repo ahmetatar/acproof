@@ -1,7 +1,7 @@
 import { EXIT, FwError } from '../lib/errors.js';
 import { userName } from '../lib/git.js';
 import { loadSpec, requireCleanSpec, requireFeatureId } from '../lib/load.js';
-import { filesToLock, hashFile, readLock, writeLock } from '../lib/lock.js';
+import { filesToLock, hashFile, readLock, supportToLock, writeLock } from '../lib/lock.js';
 import { print, warn } from '../lib/output.js';
 import { loadProject } from '../lib/project.js';
 import { runShell, tail } from '../lib/run.js';
@@ -15,7 +15,8 @@ export default {
     'Lints the spec, then runs every automated AC test. Each must FAIL: a test that passes',
     'before the feature exists does not prove the feature. Read the failure output: it should',
     'fail because the behaviour is missing, not because of a typo.',
-    'Then writes lock.json with the sha256 of spec.md and every AC test file.',
+    'Then writes lock.json with the sha256 of spec.md, every AC test file and every file',
+    'listed under ## Test support (runner config, helpers, fixtures the tests rely on).',
     'Commit lock.json together with the spec and the tests.',
     'The agent cannot run this command (the hook blocks it).',
   ],
@@ -30,8 +31,9 @@ export default {
 
     const allowGreen = parseAllowGreen(values['allow-green'], spec);
     const files = filesToLock(project, id, spec);
-    const missing = files.filter((f) => !project.exists(f));
-    if (missing.length) throw new FwError(`AC test files do not exist yet: ${missing.join(', ')}`);
+    const support = supportToLock(spec, files);
+    const missing = [...files, ...support].filter((f) => !project.exists(f));
+    if (missing.length) throw new FwError(`files to lock do not exist yet: ${missing.join(', ')}`);
 
     const red = {};
     const unexpectedGreen = [];
@@ -57,10 +59,11 @@ export default {
       approvedBy: userName(project.root),
       approvedAt: new Date().toISOString(),
       files: Object.fromEntries(files.map((f) => [f, hashFile(project, f)])),
+      support: Object.fromEntries(support.map((f) => [f, hashFile(project, f)])),
       redExitCodes: red,
     });
     print(
-      `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length} files locked in ${project.feature(id).lock}.`,
+      `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length + support.length} files locked in ${project.feature(id).lock}.`,
       'Commit the spec, the AC tests and lock.json together.',
     );
     return EXIT.OK;

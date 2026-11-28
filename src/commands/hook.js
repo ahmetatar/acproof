@@ -62,7 +62,14 @@ export default {
 export function blockReason(project, input, cwd) {
   const tool = input.tool_name;
   const args = input.tool_input || {};
-  const locked = protectedPaths(project);
+  const open = new Set(project.featureIds().filter((id) => {
+    try {
+      return featureState(project, id).state !== 'done';
+    } catch {
+      return true;
+    }
+  }));
+  const locked = protectedPaths(project, open);
 
   if (EDIT_TOOLS.has(tool)) {
     const target = args.file_path || args.notebook_path;

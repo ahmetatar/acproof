@@ -7,13 +7,15 @@ description: 'Write a feature spec with acceptance criteria and their tests befo
 
 The ACs in `spec.md` are the only definition of done. After `fw approve` they and their tests are locked; the builder cannot change them and the evaluator checks the app against them. Write them so nothing is left to guess.
 
-1. `fw new <id>` (with a plan, the id comes from `fw next`). Read the plan entry, the specs of the features it depends on, and `REFERENCES.md`.
+1. Switch to `feature/<id>`, or create it from the base branch: the spec, its build and its PR share one branch. `fw new <id>` (with a plan, the id comes from `fw next`). Read the plan entry, the specs of the features it depends on, and `REFERENCES.md`.
 2. Fill `spec.md` with the human: goal, scope, contracts, edge cases, stop-and-ask. Ask for what you cannot know; never invent a business rule.
 3. One `## AC-NN: <behaviour>` per observable behaviour, with Type, Test, Run and Given / When / Then. Then is something you can see from outside: text on screen, status and body, a stored record.
    Cover every scope item and every edge case listed. Prefer `e2e` for anything a user sees; `manual` only for what no tool here can drive.
    Never write an AC that a later feature would make false (that something does not exist yet).
 4. Write each AC's test now, before the code, using only what the Contracts section names (routes, accessibility identifiers, data-testid). The test performs the When and asserts the full Then. `Run` runs just that test.
+   Under `## Test support`, `- Locked:` lists every file the tests rely on besides their own: runner config, helpers, fixtures, seed data. They are locked with the tests, so the build cannot weaken a test through them. `—` when there are none.
 5. `fw lint <id>` until clean. Then start the `feature-workflow:spec-reviewer` agent with the feature id; fix what it finds, or show the human why not.
-6. Tell the human the spec is ready for them: they read the ACs, run `fw approve <id>` (it checks every test fails before the feature exists), and commit the spec, tests and `lock.json` in a PR with no other code. End your turn there.
+6. Tell the human the spec is ready for them: they read the ACs and run `fw approve <id>` (it checks every test fails before the feature exists). End your turn there.
+7. Once approved, commit the spec, the AC tests and `lock.json` on the branch. Building it is the implement skill, on the same branch.
 
 Changing an approved spec: only the human runs `fw reopen <id>`; then steps 2–6 again.

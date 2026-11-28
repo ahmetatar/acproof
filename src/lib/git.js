@@ -38,9 +38,19 @@ export function changedSince(commit, cwd) {
   return [...new Set([...lines(tracked), ...lines(untracked)])];
 }
 
-/** Paths that differ between two refs (`git diff a...b`). */
-export function changedBetween(base, ref, cwd) {
-  return lines(git(['diff', '--name-only', `${base}...${ref}`, '--'], cwd));
+/** True when `ref` names a commit. */
+export function refExists(ref, cwd) {
+  return run(['rev-parse', '-q', '--verify', `${ref}^{commit}`], cwd).status === 0;
+}
+
+/** Commits in `base..HEAD`, oldest first: [{ sha, subject, files }]. Merge commits list no files. */
+export function commitsSince(base, cwd) {
+  const out = git(['log', '--reverse', '--no-renames', '--name-only', '--format=%x00%H%x09%s', `${base}..HEAD`], cwd);
+  return out.split('\0').filter((c) => c.trim()).map((c) => {
+    const [head, ...files] = c.split('\n');
+    const [sha, subject = ''] = head.split('\t');
+    return { sha, subject, files: files.map((f) => f.trim()).filter(Boolean) };
+  });
 }
 
 /** Uncommitted paths: staged, unstaged and untracked. */
@@ -57,12 +67,6 @@ export function dirtyPaths(cwd) {
 export function gitPath(name, cwd) {
   const p = git(['rev-parse', '--git-path', name], cwd);
   return p.startsWith('/') ? p : `${cwd}/${p}`;
-}
-
-/** A file's content at `ref`, or null when it does not exist there. */
-export function showFile(ref, path, cwd) {
-  const r = run(['show', `${ref}:${path}`], cwd);
-  return r.status === 0 ? r.stdout : null;
 }
 
 function lines(text) {

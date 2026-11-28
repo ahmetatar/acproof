@@ -43,7 +43,7 @@ export function featureState(project, id, { strict = false } = {}) {
   const lock = readLock(project, id);
   if (!lock) return { state: 'draft', reasons: [] };
 
-  const broken = lockProblems(project, lock);
+  const broken = lockProblems(project, lock, { support: strict });
   if (broken.length) return { state: 'lock-broken', reasons: broken };
 
   const report = readReport(project, id);

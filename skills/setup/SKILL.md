@@ -11,4 +11,4 @@ description: 'Set up the feature workflow in a repository: install the fw CLI, r
 4. Fill `REFERENCES.md`: how to build, start (and tell it is ready), drive and stop the app, test accounts and seed data, and what cannot be checked here.
    Read it from the repo; try every command. Ask the human for anything you cannot find. Never invent a command.
    Name the tools the evaluator drives the app with (Playwright, XcodeBuildMCP, Maestro, curl). The `feature-workflow:evaluator` agent uses the session's tools minus the edit tools, so configure their MCP servers for the project (`.mcp.json`).
-5. Tell the human to add `fw check --against origin/<base>` to CI next to the normal test run (CI installs the CLI with `npm install -g github:ahmetatar/feature-workflow`), and to require it.
+5. Tell the human to add `fw check` to CI next to the normal test run (CI installs the CLI with `npm install -g github:ahmetatar/feature-workflow`), and to require it.

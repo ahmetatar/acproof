@@ -24,6 +24,8 @@ Report each problem you find:
 5. **Test does not prove the AC**: it mocks the behaviour, asserts less than the Then, takes another path
    than the When, or could pass without the feature.
 6. **Fragile**: an AC that a later feature in the plan would make false (it checks that something is absent).
+7. **Unlocked support**: a file the AC tests import, configure or seed from (runner config, helper, fixture)
+   that `## Test support` does not list under `- Locked:`.
 
 Answer with a list: `<AC-NN or section>: <problem> — <concrete fix>`. If you find nothing, say
 `No problems found` and name what you checked. Do not praise; do not rewrite the spec.

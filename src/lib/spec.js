@@ -4,13 +4,21 @@ export const AC_TYPES = ['e2e', 'integration', 'unit', 'manual'];
 const AC_HEADING = /^(AC-\d+):\s*(.*)$/;
 
 /**
- * spec.md: frontmatter (id, title), free sections, and one `## AC-NN: <behaviour>` section per
- * acceptance criterion with `- Type:`, `- Test:`, `- Run:` and Given / When / Then lines.
+ * spec.md: frontmatter (id, title), free sections, one `## AC-NN: <behaviour>` section per
+ * acceptance criterion with `- Type:`, `- Test:`, `- Run:` and Given / When / Then lines, and an
+ * optional `## Test support` section whose `- Locked:` field lists the files the tests rely on.
  */
 export function parseSpec(text) {
   const { data, body } = parseFrontmatter(text);
   const acs = [];
+  let support = [];
+  let supportField = null;
   for (const s of sections(body)) {
+    if (/^test support$/i.test(s.heading.trim())) {
+      supportField = field(s.content, 'Locked');
+      support = isPlaceholder(supportField) ? [] : listValue(supportField);
+      continue;
+    }
     const m = AC_HEADING.exec(s.heading);
     if (!m) continue;
     acs.push({
@@ -26,7 +34,7 @@ export function parseSpec(text) {
       },
     });
   }
-  return { frontmatter: data, acs };
+  return { frontmatter: data, acs, support, supportField };
 }
 
 /** ACs whose test the CLI runs (everything but `manual`). */
@@ -41,6 +49,9 @@ export function lintSpec(spec, { id, hasReferences }) {
   if (fm.id !== id) errors.push(`frontmatter id is "${fm.id ?? ''}", expected "${id}"`);
   if (isPlaceholder(fm.title)) errors.push('frontmatter title is not filled in');
   if (spec.acs.length === 0) errors.push('no acceptance criteria (## AC-01: ...)');
+  if (spec.supportField != null && isPlaceholder(spec.supportField)) {
+    errors.push('Test support: list the files the AC tests rely on (runner config, helpers, fixtures), or —');
+  }
 
   const seen = new Set();
   for (const ac of spec.acs) {

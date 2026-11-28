@@ -34,9 +34,11 @@ Then in a project: `fw init`, or ask Claude to "set up the feature workflow".
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
 | Merge | **human** | — | reviews the feature's PR and merges it |
 
-One run builds one feature, on its own branch, and ends with its PR: the human is there at the start (approve
-the spec) and at the end (review the PR), not in between. Done criteria change in their own PR (spec, tests, `lock.json`), never next to the code they judge:
-`fw check --against <base>` enforces that in CI.
+One run builds one feature on its own branch, `feature/<id>`, and ends with one PR (spec, tests, `lock.json`,
+code and report): the human is there at the start (approve the spec) and at the end (review the PR), not in between.
+After approval, `lock.json` makes any change to the done criteria visible: `fw status` and `fw verify` refuse it,
+and `fw check` fails it in CI. `fw check` also lists every `lock.json` changed after (or together with) code in the
+branch, for the reviewer: a re-approval mid-build is allowed, but it is never hidden.
 
 ## Files
 
@@ -48,7 +50,7 @@ docs/features/
   <id>/spec.md                  goal, scope, contracts, edge cases, ## AC-NN sections   (locked)
   <id>/tasks.md                 the agent's build plan; not locked
   <id>/progress.md              the agent's notes between sessions: did, state, next, blocked on; not locked
-  <id>/lock.json                sha256 of spec.md and every AC test                     (written by fw approve)
+  <id>/lock.json                sha256 of spec.md, every AC test and its support files  (written by fw approve)
   <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge)
 ```
 
@@ -123,13 +125,16 @@ Use auto mode for unattended runs.
 | `verify <id>` | gates and AC tests on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
-| `check [--against <ref>]` | CI: locks intact; approvals change only in spec-only branches |
+| `check [--base <ref>]` | CI: specs and AC tests match their approval; lists approvals changed after code |
 | `hook` | Claude Code PreToolUse and Stop hook |
 
 ## How the agent is kept honest
 
 - **Tests before code.** AC tests are written with the spec and must fail at approval, so they can fail.
-- **Locked criteria.** `lock.json` holds the hashes; `fw status`, `fw verify` and `fw check` refuse a changed file.
+- **Locked criteria.** `lock.json` holds the hashes of the spec, the AC tests and the files they rely on
+  (`## Test support`: runner config, helpers, fixtures); `fw status <id>` and `fw verify` refuse a changed file.
+  Support files can be shared, so they bind only the feature being built: once it is done, a later feature may change them,
+  and `fw check` looks only at specs and AC tests.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
   records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC.
 - **The hook** blocks edits to locked files, lock and report files, the human-only commands, and `fw judge`
@@ -140,6 +145,8 @@ Known limits: the hook matches paths in shell commands, so a path built at runti
 in CI catches a changed locked file, but not a fabricated report. A report is trustworthy because the agent cannot write it, not because CI re-checks it.
 The docs do not show the exact `agent_type` a plugin agent gets in hook input; the hook accepts `evaluator` and
 `feature-workflow:evaluator`.
+A support file the spec does not list is not locked; the spec reviewer looks for them. An agent that rewrites
+`lock.json` itself is not stopped, but `fw check` shows the changed approval in the PR.
 
 ## Development
 

@@ -4,7 +4,8 @@ import { FwError } from './errors.js';
 
 /**
  * lock.json freezes a feature's done criteria when a human approves them:
- * the sha256 of spec.md and of every AC test file.
+ * `files`: the sha256 of spec.md and of every AC test file;
+ * `support`: the sha256 of every file the tests rely on (spec.md, ## Test support).
  */
 
 export function sha256(data) {
@@ -20,6 +21,12 @@ export function hashFile(project, rel) {
 export function filesToLock(project, id, spec) {
   const tests = spec.acs.flatMap((ac) => ac.tests);
   return [project.feature(id).spec, ...[...new Set(tests)].sort()];
+}
+
+/** The Test support files, minus anything already in `files`. */
+export function supportToLock(spec, files) {
+  const core = new Set(files);
+  return [...new Set(spec.support)].filter((f) => !core.has(f)).sort();
 }
 
 export function readLock(project, id) {
@@ -42,10 +49,15 @@ export function lockHash(project, id) {
   return hashFile(project, project.feature(id).lock);
 }
 
-/** Locked files that are missing or no longer match their hash. */
-export function lockProblems(project, lock) {
+/**
+ * Locked files that are missing or no longer match their hash.
+ * `support: false` checks only spec.md and the AC tests: a support file (runner config, helper) may be shared,
+ * so a later feature changing it does not reopen a feature that is already done.
+ */
+export function lockProblems(project, lock, { support = true } = {}) {
   const problems = [];
-  for (const [file, hash] of Object.entries(lock.files || {})) {
+  const entries = Object.entries({ ...(lock.files || {}), ...(support ? lock.support || {} : {}) });
+  for (const [file, hash] of entries) {
     const now = hashFile(project, file);
     if (now == null) problems.push(`${file} is missing`);
     else if (now !== hash) problems.push(`${file} changed after approval`);
@@ -53,15 +65,20 @@ export function lockProblems(project, lock) {
   return problems;
 }
 
-/** Every repo-relative path an agent must not write: locked files, plus lock and report files. */
-export function protectedPaths(project) {
+/**
+ * Every repo-relative path an agent must not write: spec.md and AC tests of approved features, lock and report files,
+ * and the support files of every feature in `openIds` (not done yet).
+ */
+export function protectedPaths(project, openIds = new Set()) {
   const paths = new Set();
   for (const id of project.featureIds()) {
     const f = project.feature(id);
     paths.add(f.lock).add(f.report).add(f.reportMd);
     if (!project.exists(f.lock)) continue;
     try {
-      for (const file of Object.keys(readLock(project, id).files || {})) paths.add(file);
+      const lock = readLock(project, id);
+      for (const file of Object.keys(lock.files || {})) paths.add(file);
+      if (openIds.has(id)) for (const file of Object.keys(lock.support || {})) paths.add(file);
     } catch {
       // A broken lock still protects its own file; `fw check` reports the rest.
     }
