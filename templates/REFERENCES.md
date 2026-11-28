@@ -12,7 +12,7 @@ to learn how to check behaviour, so make every command copy-pasteable.
 ## Start
 
 ```sh
-<command that starts the app, and how to tell it is ready (URL, health check, log line)>
+<native command or evaluator tool call that starts the app, and how to tell it is ready (URL answers, screen element appears)>
 ```
 
 ## Drive

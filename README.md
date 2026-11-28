@@ -161,6 +161,7 @@ src/commands/*.js      one file per command
 src/lib/*.js           plan, spec, lock, report, state, evaluator, git, project, run
 templates/             PLAN.md, REFERENCES.md, feature/spec.md, feature/tasks.md, feature/progress.md
 skills/                setup, plan, spec, implement, verify
+skills/setup/stacks/   stack contracts: tools, layout, gates and REFERENCES per project type (ios, node-api)
 agents/                spec-reviewer.md, evaluator.md
 hooks/hooks.json
 ```
