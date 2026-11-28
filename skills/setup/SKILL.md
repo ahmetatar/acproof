@@ -9,7 +9,10 @@ Setup is done when every gate passes and every command in `REFERENCES.md` works.
 
 1. Inside Claude Code the plugin puts `fw` on your PATH. The human needs it in their own terminal for `fw approve`, `fw reopen` and `fw signoff`: if `command -v fw` fails there, they run `npm install -g github:ahmetatar/feature-workflow` (Node 20+).
 2. `fw init` in the repository root. It creates `.feature-workflow/config.json`, `PLAN.md` and `REFERENCES.md` in the features directory. The base branch is the checked-out one; in a repo with no commits yet, init makes the first commit.
-3. No app code yet: ask the human, in one round, what the repo cannot tell you: what the app is and where it runs (web, API, mobile, CLI), language and framework, data store, package manager. Give a recommended default for each; use only what they confirm.
+3. No app code yet: decide the stack with the human, one question at a time, each built on the answers so far.
+   - First: what the app is and where it runs (web, API, CLI, iOS, Android, both mobile platforms).
+   - Then ask only the choices still open, offering only options that fit every earlier answer, your recommended one first. What an answer settles is not a question: iOS means Swift, SwiftUI, Xcode and XCTest; the package manager follows the language.
+   - Before building, show the full stack in one line and use it only once the human confirms it.
    Then build the skeleton: the manifest, lint, a unit test runner, the data store, a start command with a ready signal (health endpoint or log line), a stop command, and the tool the evaluator drives the app with, each with one passing smoke test. No product behaviour: that is the features' work.
 4. Fill `gates` in `config.json` with the build, lint and unit test commands, read from the manifests, scripts and CI.
 5. Fill `REFERENCES.md`: how to build, start (and tell it is ready), drive and stop the app, test accounts and seed data, and what cannot be checked here. Ask the human for anything you cannot find. Never invent a command.
