@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path';
 const FW = new URL('../bin/fw.js', import.meta.url).pathname;
 
 /** A throwaway git repository with the workflow set up. */
-export function makeRepo() {
+export function makeRepo({ branch = 'main', setup = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'fw-test-'));
   const repo = {
     dir,
@@ -36,11 +36,11 @@ export function makeRepo() {
     },
     cleanup: () => rmSync(dir, { recursive: true, force: true }),
   };
-  repo.git('init', '-q', '-b', 'main');
+  repo.git('init', '-q', '-b', branch);
   repo.git('config', 'user.name', 'Tester');
   repo.git('config', 'user.email', 'tester@example.com');
+  if (!setup) return repo;
   repo.fw(['init']);
-  repo.commit('init');
   return repo;
 }
 

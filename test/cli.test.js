@@ -45,6 +45,55 @@ describe('help', () => {
   });
 });
 
+describe('init', () => {
+  it('in a repo with no commits, uses its branch as base and makes the first commit', () => {
+    const r = makeRepo({ branch: 'master', setup: false });
+    try {
+      assert.equal(r.fw(['init']).code, 0);
+      assert.equal(JSON.parse(r.read('.feature-workflow/config.json')).base, 'master');
+      assert.equal(r.git('log', '--format=%s'), 'Set up the feature workflow');
+      assert.equal(r.git('status', '--porcelain'), '');
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it('commits only its own files and leaves the rest of a fresh repo untouched', () => {
+    const r = makeRepo({ setup: false });
+    try {
+      r.write('notes.txt', 'mine');
+      r.fw(['init']);
+      assert.doesNotMatch(r.git('show', '--name-only', '--format=', 'HEAD'), /notes\.txt/);
+      assert.match(r.git('status', '--porcelain'), /\?\? notes\.txt/);
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it('does not commit in a repo that already has commits, and never takes a feature branch as base', () => {
+    const r = makeRepo({ branch: 'feature/x', setup: false });
+    try {
+      r.write('a.txt', 'a');
+      r.commit('first');
+      r.fw(['init']);
+      assert.equal(JSON.parse(r.read('.feature-workflow/config.json')).base, 'main');
+      assert.equal(r.git('rev-list', '--count', 'HEAD'), '1');
+    } finally {
+      r.cleanup();
+    }
+  });
+
+  it('--base wins over the checked-out branch', () => {
+    const r = makeRepo({ branch: 'master', setup: false });
+    try {
+      r.fw(['init', '--base', 'develop']);
+      assert.equal(JSON.parse(r.read('.feature-workflow/config.json')).base, 'develop');
+    } finally {
+      r.cleanup();
+    }
+  });
+});
+
 describe('plan', () => {
   it('orders features dependencies first', () => {
     repo.write('docs/features/PLAN.md', PLAN);

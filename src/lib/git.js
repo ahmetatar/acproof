@@ -22,6 +22,12 @@ export function repoRoot(cwd) {
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
+/** The checked-out branch (also before its first commit), or null when HEAD is detached. */
+export function currentBranch(cwd) {
+  const r = run(['symbolic-ref', '--short', '-q', 'HEAD'], cwd);
+  return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
+}
+
 export function head(cwd) {
   return git(['rev-parse', 'HEAD'], cwd);
 }

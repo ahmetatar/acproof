@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { FwError, EXIT } from '../lib/errors.js';
-import { repoRoot } from '../lib/git.js';
+import { currentBranch, git, refExists, repoRoot } from '../lib/git.js';
 import { print } from '../lib/output.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject } from '../lib/project.js';
 import { renderTemplate } from '../lib/templates.js';
@@ -13,9 +13,11 @@ export default {
   description: [
     `Creates ${CONFIG_FILE}, <features-dir>/PLAN.md and <features-dir>/REFERENCES.md.`,
     'Existing files are left alone, so it is safe to run again.',
+    'Without --base the base is the checked-out branch (unless it is a feature branch), else main.',
+    'In a repository with no commits yet it commits the files it created, so feature branches have a base to start from.',
   ],
   options: {
-    base: { type: 'string', description: `base branch (default: ${DEFAULT_CONFIG.base})` },
+    base: { type: 'string', description: `base branch (default: the checked-out branch, else ${DEFAULT_CONFIG.base})` },
     'features-dir': { type: 'string', description: `where plans and specs live (default: ${DEFAULT_CONFIG.featuresDir})` },
   },
   run({ values, cwd }) {
@@ -27,7 +29,7 @@ export default {
     const created = [];
     if (!existsSync(configAbs)) {
       const config = {
-        base: values.base || DEFAULT_CONFIG.base,
+        base: values.base || defaultBase(root),
         featuresDir,
         gates: [],
         featureBranch: DEFAULT_CONFIG.featureBranch,
@@ -49,6 +51,7 @@ export default {
     }
 
     print(created.length ? ['Created:', ...created.map((c) => `  ${c}`)].join('\n') : 'Already set up; nothing to create.');
+    if (!refExists('HEAD', root) && created.length) firstCommit(root, created);
     print(
       '',
       'Next:',
@@ -59,6 +62,23 @@ export default {
     return EXIT.OK;
   },
 };
+
+/** The checked-out branch, unless it is a feature branch or HEAD is detached. */
+function defaultBase(root) {
+  const branch = currentBranch(root);
+  return branch && !branch.startsWith(DEFAULT_CONFIG.featureBranch) ? branch : DEFAULT_CONFIG.base;
+}
+
+/** A repository with no commits has no base to branch from: commit the workflow's own files as the first commit. */
+function firstCommit(root, files) {
+  try {
+    git(['add', '--', ...files], root);
+    git(['commit', '-q', '-m', 'Set up the feature workflow', '--', ...files], root);
+    print(`Committed them as the first commit on ${currentBranch(root)}.`);
+  } catch (e) {
+    print(`No commits yet and the first commit failed (${e.message}). Commit these files yourself before starting a feature.`);
+  }
+}
 
 function write(abs, content) {
   mkdirSync(dirname(abs), { recursive: true });

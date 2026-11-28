@@ -6,7 +6,7 @@ description: 'Set up the feature workflow in a repository: install the fw CLI, r
 # Setup
 
 1. Inside Claude Code the plugin puts `fw` on your PATH. The human needs it in their own terminal for `fw approve`, `fw reopen` and `fw signoff`: if `command -v fw` fails there, they run `npm install -g github:ahmetatar/feature-workflow` (Node 20+).
-2. `fw init` in the repository root. It creates `.feature-workflow/config.json`, `PLAN.md` and `REFERENCES.md` in the features directory.
+2. `fw init` in the repository root. It creates `.feature-workflow/config.json`, `PLAN.md` and `REFERENCES.md` in the features directory. The base branch is the checked-out one; in a repo with no commits yet, init makes the first commit.
 3. Fill `gates` in `config.json` with the project's build, lint and unit test commands, read from its manifests, scripts and CI. No code yet: leave it empty until the foundation feature exists.
 4. Fill `REFERENCES.md`: how to build, start (and tell it is ready), drive and stop the app, test accounts and seed data, and what cannot be checked here.
    Read it from the repo; try every command. Ask the human for anything you cannot find. Never invent a command.
