@@ -10,7 +10,7 @@ The same commands work by hand, in a normal session, or as a `/goal` condition.
 
 ## Install
 
-Claude Code plugin (skills, hook, spec reviewer):
+Claude Code plugin (skills, hooks, spec reviewer and evaluator agents):
 
 ```
 /plugin marketplace add <path or git URL of this folder>
@@ -29,24 +29,27 @@ Then in a project: `fw init`, or ask Claude to "set up the feature workflow".
 | Spec | agent + human | `fw new <id>`, `fw lint <id>` | `spec.md` with ACs, and each AC's test written before the code |
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
 | Approve | **human** | `fw approve <id>` | every AC test must fail first; spec and tests locked in `lock.json` |
-| Build | agent | — | code until the locked tests pass |
-| Verify | `fw` + evaluator | `fw verify <id>` | gates, AC tests, then a fresh Claude session checks each AC and drives the app |
+| Build | agent, in a loop | — | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
+| Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit; then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
+| Merge | **human** | — | reviews the feature's PR and merges it |
 
-Done criteria change in their own PR (spec, tests, `lock.json`), never next to the code they judge:
+One run builds one feature, on its own branch, and ends with its PR: the human is there at the start (approve
+the spec) and at the end (review the PR), not in between. Done criteria change in their own PR (spec, tests, `lock.json`), never next to the code they judge:
 `fw check --against <base>` enforces that in CI.
 
 ## Files
 
 ```
-.feature-workflow/config.json   base branch, features dir, gates, evaluator settings
+.feature-workflow/config.json   base branch, features dir, gates, featureBranch, loop, maxIterations
 docs/features/
   PLAN.md                       intent and features (## <id>: <title>, - Depends on:, - Scope:)
   REFERENCES.md                 how to build, start, drive and stop the app; the evaluator reads it
   <id>/spec.md                  goal, scope, contracts, edge cases, ## AC-NN sections   (locked)
   <id>/tasks.md                 the agent's build plan; not locked
+  <id>/progress.md              the agent's notes between sessions: did, state, next, blocked on; not locked
   <id>/lock.json                sha256 of spec.md and every AC test                     (written by fw approve)
-  <id>/report.json, report.md   verdict per AC for one commit                           (written by fw verify)
+  <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge)
 ```
 
 An AC:
@@ -77,10 +80,22 @@ Nothing stores a feature's state; `fw` computes it from the files.
 | `lock-broken` | a locked file changed | 1 |
 | `stale` | report is for other code, or an older approval | 1 |
 | `failing` | a gate, test or evaluator verdict failed | 1 |
+| `unevaluated` | tests pass; the evaluator agent has not judged yet | 1 |
 | `needs-human` | a manual AC or an evaluator question is open | 2 |
 | `done` | every AC passed for this code and this approval | 0 |
 
 Exit 1: the agent can move it on. Exit 2: only a human can.
+
+## The loop
+
+One run is one feature on its branch, `feature/<id>` (`featureBranch` in `config.json`). On that branch the
+Stop hook keeps the agent working: while `fw status <id>` exits 1, it sends the agent back with what is left
+(and any uncommitted tracked changes) instead of letting it end its turn. It lets the agent stop when the feature
+is done or waits on a human (exit 2), when nothing changed since the last block (a stuck agent writes what it
+needs under "Blocked on" in `progress.md`), or after `maxIterations` blocks in one session (default 10).
+Other branches are not affected. Each session starts from `progress.md` and `git log`, and ends with an entry
+there and a commit; lessons for the whole project go into its `CLAUDE.md`.
+Off with `"loop": false` in `config.json`, or `FW_LOOP=0 claude` for one interactive session.
 
 ## With /goal
 
@@ -89,8 +104,7 @@ Exit 1: the agent can move it on. Exit 2: only a human can.
 ```
 
 The goal's evaluator only reads the transcript, so the condition is an exit code it can see.
-`fw verify` may run longer than a tool call's limit; the skills run it in the background, and the goal
-waits for background work. Use auto mode for unattended runs.
+Use auto mode for unattended runs.
 
 ## CLI
 
@@ -106,26 +120,31 @@ waits for background work. Use auto mode for unattended runs.
 | `approve <id>` | human: red check, then lock |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
-| `verify <id>` | gates, AC tests, evaluator; writes the report |
+| `verify <id>` | gates and AC tests on this commit; writes the report for the evaluator |
+| `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
 | `check [--against <ref>]` | CI: locks intact; approvals change only in spec-only branches |
-| `hook` | Claude Code PreToolUse hook |
+| `hook` | Claude Code PreToolUse and Stop hook |
 
 ## How the agent is kept honest
 
 - **Tests before code.** AC tests are written with the spec and must fail at approval, so they can fail.
 - **Locked criteria.** `lock.json` holds the hashes; `fw status`, `fw verify` and `fw check` refuse a changed file.
-- **No self-grading.** `fw verify` starts the evaluator itself (`claude -p`, fresh context, no edit tools) and writes
-  the report. The prompt is `prompts/evaluator.md`; it fails tests that mock the behaviour or assert less than the AC.
-- **The hook** blocks edits to locked files, lock and report files, and the human-only commands.
+- **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
+  records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC.
+- **The hook** blocks edits to locked files, lock and report files, the human-only commands, and `fw judge`
+  outside the evaluator agent (it reads `agent_type` from the hook input).
+- **The loop** (Stop hook) does not let the agent declare done early: it ends its turn only when `fw status` says done or a human is needed.
 
 Known limits: the hook matches paths in shell commands, so a path built at runtime gets past it; `fw check`
 in CI catches a changed locked file, but not a fabricated report. A report is trustworthy because the agent cannot write it, not because CI re-checks it.
+The docs do not show the exact `agent_type` a plugin agent gets in hook input; the hook accepts `evaluator` and
+`feature-workflow:evaluator`.
 
 ## Development
 
-`npm test` (Node's test runner; each CLI test builds a throwaway git repo). `FW_EVALUATOR_CMD` replaces
-the evaluator with a shell command that reads the prompt on stdin and prints `{"verdicts": [...]}`.
+`npm test` (Node's test runner; each CLI test builds a throwaway git repo). Tests play the evaluator by piping
+`{"verdicts": [...]}` into `fw judge`.
 
 ```
 bin/fw.js              entry point (npm)
@@ -133,9 +152,8 @@ bin/fw                 entry point on the agent's PATH (plugin bin/)
 src/cli.js             argument parsing, dispatch, help
 src/commands/*.js      one file per command
 src/lib/*.js           plan, spec, lock, report, state, evaluator, git, project, run
-prompts/evaluator.md   evaluator instructions
-templates/             PLAN.md, REFERENCES.md, feature/spec.md, feature/tasks.md
+templates/             PLAN.md, REFERENCES.md, feature/spec.md, feature/tasks.md, feature/progress.md
 skills/                setup, plan, spec, implement, verify
-agents/spec-reviewer.md
+agents/                spec-reviewer.md, evaluator.md
 hooks/hooks.json
 ```

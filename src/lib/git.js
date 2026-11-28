@@ -53,6 +53,12 @@ export function dirtyPaths(cwd) {
   });
 }
 
+/** Absolute path of a file inside the repository's git directory (per worktree). */
+export function gitPath(name, cwd) {
+  const p = git(['rev-parse', '--git-path', name], cwd);
+  return p.startsWith('/') ? p : `${cwd}/${p}`;
+}
+
 /** A file's content at `ref`, or null when it does not exist there. */
 export function showFile(ref, path, cwd) {
   const r = run(['show', `${ref}:${path}`], cwd);

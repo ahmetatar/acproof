@@ -7,14 +7,19 @@ description: 'Build an approved feature until fw status says it is done: impleme
 
 Done is `fw status <id>` exiting 0, nothing else. It means the evaluator, not you, judged every AC on the committed code.
 
-1. `fw status <id>`. Exit 2: stop and tell the human what it needs (approval, sign-off). Otherwise read `spec.md`, the AC tests, `tasks.md` and `REFERENCES.md`.
-2. Work through `tasks.md`, one slice at a time; revise the tasks as you learn. Make the locked AC tests pass by building the behaviour, plus unit tests of your own where they help.
-3. Commit, then `fw verify <id>` (in the background if the tool call has a time limit). Read `report.md`: fix every `fail`, commit, verify again. Commit `report.json` and `report.md` when it passes.
-4. Repeat until `fw status <id>` exits 0, or exits 2.
+One run builds one feature on its own branch, `feature/<id>` (config `featureBranch`), and ends with its PR.
+
+1. Switch to `feature/<id>`, or create it from the base branch. `fw status <id>`. Exit 2: stop and tell the human what it needs (approval, sign-off). Otherwise read `progress.md` and `git log` first (where the last session left off), then `spec.md`, the AC tests, `tasks.md` and `REFERENCES.md`.
+2. Before new work, run the gates and the AC tests that passed before. Fix anything already broken first.
+3. Work through `tasks.md`, one slice at a time; revise the tasks as you learn. Make the locked AC tests pass by building the behaviour, plus unit tests of your own where they help. Commit each slice.
+4. Commit, then verify (verify skill): `fw verify <id>`, then the `feature-workflow:evaluator` agent. Read `report.md`: fix every `fail`, commit, verify again. Commit `report.json` and `report.md`.
+5. Before you end a turn, add an entry to `progress.md` (Did, State, Next, Blocked on) and commit it. A lesson that holds for the whole project (a command, a pitfall, a convention) goes into the project's `CLAUDE.md` too, one line, only when a real failure taught it.
+6. Repeat until `fw status <id>` exits 0, or exits 2. On the feature branch the Stop hook sends you back with what is left while it exits 1, up to `maxIterations` times a session.
+7. Done: push the branch and open its PR. The human reviews and merges it.
 
 ## Rules
 
 - The spec, the AC tests, `lock.json` and the reports are not yours to change, also not through Bash. If one looks wrong, stop and tell the human why.
 - You decide how (structure, naming, internals). You never decide what: behaviour, data or scope the spec does not settle, or a "Stop and ask" case, is a stop.
-- Stop means: end your turn with what you tried, what you saw, and the decision you need. Do not route around a failing check or the hook.
+- Stop means: write what you tried, what you saw and the decision you need under "Blocked on" in `progress.md`, commit, and end your turn with the same. Do not route around a failing check or the hook.
 - Never skip, delete or weaken tests; never hide a flaky test with retries or sleeps. Find the cause.

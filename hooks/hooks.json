@@ -1,9 +1,19 @@
 {
-  "description": "Blocks the agent from editing locked specs, AC tests, lock files and reports, and from running the human-only fw commands. Does nothing in repos without .feature-workflow/config.json.",
+  "description": "Blocks the agent from editing locked specs, AC tests, lock files and reports, and from running the human-only fw commands. The Stop hook keeps the agent working while a feature it can move on is unfinished. Does nothing in repos without .feature-workflow/config.json.",
   "hooks": {
     "PreToolUse": [
       {
         "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
         "hooks": [
           {
             "type": "command",

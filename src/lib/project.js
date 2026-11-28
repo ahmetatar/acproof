@@ -10,13 +10,12 @@ export const DEFAULT_CONFIG = Object.freeze({
   featuresDir: 'docs/features',
   /** Project-wide commands every verification runs first (build, lint, unit tests). */
   gates: [],
-  evaluator: {
-    command: 'claude',
-    model: null,
-    /** Tools the evaluator may use. Add the MCP tools it drives the app with (Playwright, XcodeBuildMCP...). */
-    allowedTools: ['Read', 'Grep', 'Glob', 'Bash'],
-    timeoutMinutes: 30,
-  },
+  /** One feature per run, on the branch `<featureBranch><id>`. */
+  featureBranch: 'feature/',
+  /** Stop hook: on a feature branch the agent may not end its turn while the feature is unfinished. FW_LOOP=0 turns it off for one session. */
+  loop: true,
+  /** The run's cap: how many times the Stop hook sends the agent back in one session. */
+  maxIterations: 10,
 });
 
 /** The files of one feature, relative to the repository root. */
@@ -26,6 +25,7 @@ export function featurePaths(featuresDir, id) {
     dir,
     spec: `${dir}/spec.md`,
     tasks: `${dir}/tasks.md`,
+    progress: `${dir}/progress.md`,
     lock: `${dir}/lock.json`,
     report: `${dir}/report.json`,
     reportMd: `${dir}/report.md`,
@@ -101,7 +101,6 @@ function readConfig(root) {
   return {
     ...DEFAULT_CONFIG,
     ...raw,
-    evaluator: { ...DEFAULT_CONFIG.evaluator, ...(raw.evaluator || {}) },
   };
 }
 

@@ -39,7 +39,7 @@ export function renderReport(r) {
     '',
     `- Commit: \`${r.commit}\``,
     `- Created: ${r.createdAt}`,
-    `- Evaluator: ${r.evaluator?.ran ? 'ran' : `did not run (${r.evaluator?.skipped || 'unknown'})`}`,
+    `- Evaluator: ${r.evaluator?.ran ? `ran ${r.evaluator.at ?? ''}`.trim() : r.evaluator?.pending ? 'pending' : `did not run (${r.evaluator?.skipped || 'unknown'})`}`,
     '',
   ];
   if (r.gates.length) {

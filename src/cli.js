@@ -4,6 +4,7 @@ import approve from './commands/approve.js';
 import check from './commands/check.js';
 import hook from './commands/hook.js';
 import init from './commands/init.js';
+import judge from './commands/judge.js';
 import lint from './commands/lint.js';
 import newFeature from './commands/new.js';
 import next from './commands/next.js';
@@ -21,6 +22,7 @@ const GROUPS = [
   ['Spec', [newFeature, lint]],
   ['Human only', [approve, reopen, signoff]],
   ['Build and verify', [verify, status, check]],
+  ['Evaluator only', [judge]],
   ['Integration', [hook]],
 ];
 
@@ -91,7 +93,7 @@ function overview() {
     'Flow:',
     '  fw init → write PLAN.md → fw plan → fw next',
     '  fw new <id> → spec + AC tests → fw lint <id> → (human) fw approve <id> → commit',
-    '  implement → commit → fw verify <id> → fw status <id> (exit 0 = done)',
+    '  implement → commit → fw verify <id> → evaluator agent: fw judge <id> → fw status <id> (exit 0 = done)',
     '',
     'Exit codes: 0 ok/done, 1 not done or failed, 2 needs a human, 64 usage error.',
     'Run "fw help <command>" or "fw <command> --help" for details.',

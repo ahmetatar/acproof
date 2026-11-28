@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { addFeature, approvedFeature, hookInput, makeRepo } from './helpers.js';
+import { PASS, addFeature, approvedFeature, hookInput, judge, makeRepo, stopInput, verifyAndPass } from './helpers.js';
 
 let repo;
 beforeEach(() => {
@@ -31,7 +31,7 @@ describe('help', () => {
   it('lists every command and documents each one', () => {
     const r = repo.fw(['--help']);
     assert.equal(r.code, 0);
-    for (const c of ['init', 'plan', 'next', 'new', 'lint', 'approve', 'reopen', 'signoff', 'verify', 'status', 'check', 'hook']) {
+    for (const c of ['init', 'plan', 'next', 'new', 'lint', 'approve', 'reopen', 'signoff', 'verify', 'status', 'check', 'judge', 'hook']) {
       assert.match(r.out, new RegExp(`^  ${c}\\b`, 'm'));
       const h = repo.fw([c, '--help']);
       assert.equal(h.code, 0, c);
@@ -72,6 +72,7 @@ describe('plan', () => {
     assert.equal(repo.fw(['new', 'ghost']).code, 1);
     assert.equal(repo.fw(['new', 'core']).code, 0);
     assert.match(repo.read('docs/features/core/spec.md'), /^id: core$/m);
+    assert.match(repo.read('docs/features/core/progress.md'), /^# Progress — core$/m);
   });
 });
 
@@ -143,7 +144,12 @@ describe('verify and status', () => {
     repo.write('feature.txt', 'on\n');
     repo.commit();
     const v = repo.fw(['verify', 'search']);
-    assert.equal(v.code, 0, v.out + v.err);
+    assert.equal(v.code, 1, v.out + v.err);
+    assert.match(v.out, /search: unevaluated/);
+    assert.match(v.out, /start the feature-workflow:evaluator agent/);
+    assert.match(repo.fw(['status', 'search']).out, /UNEVALUATED/);
+    const j = judge(repo);
+    assert.equal(j.code, 0, j.out + j.err);
     assert.equal(repo.fw(['status', 'search']).code, 0);
     repo.commit('report');
     assert.equal(repo.fw(['status', 'search']).code, 0, 'committing the report keeps it done');
@@ -165,20 +171,20 @@ describe('verify and status', () => {
     approvedFeature(repo);
     repo.write('code.txt', 'not yet\n');
     repo.commit();
-    const marker = `${repo.dir}/evaluator-ran`;
-    const v = repo.fw(['verify', 'search'], { env: { FW_EVALUATOR_CMD: `touch ${marker}; echo '{"verdicts":[]}'` } });
+    const v = repo.fw(['verify', 'search']);
     assert.equal(v.code, 1);
     assert.match(repo.read('docs/features/search/report.md'), /test exited 1/);
-    assert.throws(() => repo.read('evaluator-ran'));
+    assert.match(repo.fw(['status', 'search']).out, /FAILING/);
+    const j = judge(repo);
+    assert.equal(j.code, 1);
+    assert.match(j.err, /not waiting for the evaluator/);
   });
 
   it('fails when the evaluator fails an AC, even though its test passed', () => {
     approvedFeature(repo);
     repo.write('feature.txt', 'on\n');
     repo.commit();
-    const v = repo.fw(['verify', 'search'], {
-      env: { FW_EVALUATOR_CMD: `cat >/dev/null; echo '{"verdicts":[{"ac":"AC-01","verdict":"fail","reason":"test only greps a file"}]}'` },
-    });
+    const v = verifyAndPass(repo, 'search', [{ ac: 'AC-01', verdict: 'fail', reason: 'test only greps a file' }]);
     assert.equal(v.code, 1);
     const s = repo.fw(['status', 'search', '--json']);
     assert.deepEqual(JSON.parse(s.out).reasons, ['AC-01: test only greps a file']);
@@ -188,9 +194,19 @@ describe('verify and status', () => {
     approvedFeature(repo);
     repo.write('feature.txt', 'on\n');
     repo.commit();
-    const v = repo.fw(['verify', 'search'], { env: { FW_EVALUATOR_CMD: `cat >/dev/null; echo '{"verdicts":[]}'` } });
+    const v = verifyAndPass(repo, 'search', []);
     assert.equal(v.code, 1);
     assert.match(repo.read('docs/features/search/report.md'), /gave no verdict/);
+  });
+
+  it('judge rejects a verdict without a reason or with an unknown value, and changes nothing', () => {
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit();
+    repo.fw(['verify', 'search']);
+    assert.match(judge(repo, 'search', [{ ac: 'AC-01', verdict: 'pass', reason: ' ' }]).err, /needs a reason/);
+    assert.match(judge(repo, 'search', [{ ac: 'AC-01', verdict: 'maybe', reason: 'x' }]).err, /unknown verdict/);
+    assert.match(repo.fw(['status', 'search']).out, /UNEVALUATED/);
   });
 
   it('fails when a gate fails', () => {
@@ -209,7 +225,8 @@ describe('verify and status', () => {
     });
     repo.write('feature.txt', 'on\n');
     repo.commit();
-    assert.equal(repo.fw(['verify', 'search']).code, 2);
+    const manualPass = [...PASS, { ac: 'AC-02', verdict: 'pass', reason: 'looked fine' }];
+    assert.equal(verifyAndPass(repo, 'search', manualPass).code, 2, 'the evaluator cannot pass a manual AC');
     assert.equal(repo.fw(['signoff', 'search', 'AC-02']).code, 64, '--note is required');
     const s = repo.fw(['signoff', 'search', 'AC-02', '--note', 'Opened it on an iPhone 15']);
     assert.equal(s.code, 0, s.err);
@@ -220,7 +237,7 @@ describe('verify and status', () => {
     approvedFeature(repo);
     repo.write('feature.txt', 'on\n');
     repo.commit();
-    repo.fw(['verify', 'search']);
+    verifyAndPass(repo);
     repo.commit('report');
     repo.fw(['reopen', 'search']);
     assert.equal(repo.fw(['status', 'search']).code, 2);
@@ -235,7 +252,7 @@ describe('verify and status', () => {
     assert.equal(repo.fw(['status']).code, 1);
     repo.write('feature.txt', 'on\n');
     repo.commit();
-    repo.fw(['verify', 'search']);
+    verifyAndPass(repo);
     assert.equal(repo.fw(['status']).code, 0);
   });
 });
@@ -301,11 +318,109 @@ describe('hook', () => {
     assert.equal(hook('Bash', { command: "sed -i '' s/a/b/ docs/features/search/report.json" }).code, 2);
     assert.equal(hook('Bash', { command: 'cat docs/features/search/report.md' }).code, 0);
     assert.equal(hook('Bash', { command: 'fw verify search' }).code, 0);
-    assert.equal(hook('Bash', { command: 'fw verify search' }, { FW_EVALUATOR: '1' }).code, 2);
+  });
+
+  it('lets only the evaluator agent judge, and keeps it from verifying', () => {
+    approvedFeature(repo);
+    const asAgent = (command, agentType) =>
+      repo.fw(['hook'], { input: hookInput(repo, 'Bash', { command }, agentType ? { agent_id: 'a1', agent_type: agentType } : {}) }).code;
+    const judging = `fw judge search <<'JSON'\n{"verdicts":[{"ac":"AC-01","verdict":"fail","reason":"tests/search.sh only checks x > 0"}]}\nJSON`;
+    assert.equal(asAgent(judging), 2, 'the builder');
+    assert.equal(asAgent(judging, 'Explore'), 2, 'another subagent');
+    assert.equal(asAgent(judging, 'feature-workflow:evaluator'), 0);
+    assert.equal(asAgent(judging, 'evaluator'), 0);
+    assert.equal(asAgent('fw verify search', 'feature-workflow:evaluator'), 2);
   });
 
   it('does nothing outside a workflow project', () => {
     repo.rm('.feature-workflow/config.json');
     assert.equal(repo.fw(['hook'], { input: hookInput(repo, 'Bash', { command: 'fw approve x' }) }).code, 0);
+  });
+});
+
+describe('stop hook (the loop)', () => {
+  const stop = (env, session) => repo.fw(['hook'], { input: stopInput(repo, session), env });
+  const onBranch = (id = 'search') => repo.git('switch', '-q', '-c', `feature/${id}`);
+
+  it('lets the agent stop off a feature branch, and when the feature waits on a human', () => {
+    approvedFeature(repo);
+    assert.equal(stop().code, 0, 'main is not a feature run');
+    addFeature(repo, 'draft');
+    repo.commit('draft');
+    onBranch('draft');
+    assert.equal(stop().code, 0, 'a draft waits on the human');
+  });
+
+  it('keeps the agent going while the branch feature is not done, and says what is next', () => {
+    approvedFeature(repo);
+    onBranch();
+    const r = stop();
+    assert.equal(r.code, 2);
+    assert.match(r.err, /NOT FINISHED: search is approved\./);
+    assert.match(r.err, /Next: implement, then fw verify search/);
+    assert.match(r.err, /iteration 1 of 10/);
+  });
+
+  it('looks only at the branch feature', () => {
+    approvedFeature(repo, 'search');
+    approvedFeature(repo, 'other');
+    onBranch('search');
+    const r = stop();
+    assert.equal(r.code, 2);
+    assert.doesNotMatch(r.err, /other/);
+  });
+
+  it('lets a second stop with nothing changed through, and blocks again after a change', () => {
+    approvedFeature(repo);
+    onBranch();
+    assert.equal(stop().code, 2);
+    assert.equal(stop().code, 0);
+    assert.equal(stop(undefined, 's2').code, 2, 'a new session is told again');
+    repo.write('src/app.js', 'x\n');
+    repo.commit('work');
+    assert.equal(stop(undefined, 's2').code, 2);
+  });
+
+  it('lets the agent stop after maxIterations blocks in one session', () => {
+    approvedFeature(repo);
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, maxIterations: 2 }));
+    repo.commit('cap');
+    onBranch();
+    for (const [i, want] of [[1, 2], [2, 2], [3, 0]]) {
+      repo.write('src/app.js', `${i}\n`);
+      repo.commit(`work ${i}`);
+      assert.equal(stop().code, want, `stop ${i}`);
+    }
+  });
+
+  it('asks for uncommitted tracked changes to be committed', () => {
+    approvedFeature(repo);
+    repo.write('tests/other.sh', 'true\n');
+    repo.commit('other');
+    onBranch();
+    repo.write('tests/other.sh', 'false\n');
+    const r = stop();
+    assert.equal(r.code, 2);
+    assert.match(r.err, /Uncommitted changes; commit them:\n  - tests\/other\.sh/);
+  });
+
+  it('lets the agent stop once the feature is done', () => {
+    approvedFeature(repo);
+    onBranch();
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    assert.equal(verifyAndPass(repo).code, 0);
+    repo.commit('report');
+    assert.equal(stop().code, 0);
+  });
+
+  it('is off with FW_LOOP=0 and with "loop": false', () => {
+    approvedFeature(repo);
+    onBranch();
+    assert.equal(stop({ FW_LOOP: '0' }).code, 0);
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, loop: false }));
+    assert.equal(stop(undefined, 'other-session').code, 0);
   });
 });

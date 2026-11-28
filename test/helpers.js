@@ -5,8 +5,6 @@ import { dirname, join } from 'node:path';
 
 const FW = new URL('../bin/fw.js', import.meta.url).pathname;
 
-export const PASS_EVALUATOR = `cat > /dev/null; echo '{"verdicts":[{"ac":"AC-01","verdict":"pass","reason":"checked"}]}'`;
-
 /** A throwaway git repository with the workflow set up. */
 export function makeRepo() {
   const dir = mkdtempSync(join(tmpdir(), 'fw-test-'));
@@ -28,7 +26,7 @@ export function makeRepo() {
         cwd: dir,
         encoding: 'utf8',
         input,
-        env: { ...process.env, FW_EVALUATOR: '', FW_EVALUATOR_CMD: PASS_EVALUATOR, ...env },
+        env: { ...process.env, FW_LOOP: '', ...env },
       });
       return { code: r.status, out: r.stdout, err: r.stderr };
     },
@@ -82,6 +80,24 @@ export function approvedFeature(repo, id = 'search', options) {
   repo.commit(`approve ${id}`);
 }
 
-export function hookInput(repo, tool, toolInput) {
-  return JSON.stringify({ cwd: repo.dir, tool_name: tool, tool_input: toolInput });
+export const PASS = [{ ac: 'AC-01', verdict: 'pass', reason: 'checked' }];
+
+/** The evaluator's step: fw judge with the verdicts on stdin. */
+export function judge(repo, id = 'search', verdicts = PASS) {
+  return repo.fw(['judge', id], { input: JSON.stringify({ verdicts }) });
+}
+
+/** fw verify, then the evaluator passes every AC. */
+export function verifyAndPass(repo, id = 'search', verdicts = PASS) {
+  const v = repo.fw(['verify', id]);
+  if (v.code !== 1) throw new Error(`verify: expected unevaluated (exit 1), got ${v.code}: ${v.out}${v.err}`);
+  return judge(repo, id, verdicts);
+}
+
+export function hookInput(repo, tool, toolInput, extra = {}) {
+  return JSON.stringify({ cwd: repo.dir, tool_name: tool, tool_input: toolInput, ...extra });
+}
+
+export function stopInput(repo, session = 's1') {
+  return JSON.stringify({ cwd: repo.dir, hook_event_name: 'Stop', session_id: session, stop_hook_active: false });
 }

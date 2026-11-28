@@ -30,7 +30,9 @@ export default {
         base: values.base || DEFAULT_CONFIG.base,
         featuresDir,
         gates: [],
-        evaluator: DEFAULT_CONFIG.evaluator,
+        featureBranch: DEFAULT_CONFIG.featureBranch,
+        loop: DEFAULT_CONFIG.loop,
+        maxIterations: DEFAULT_CONFIG.maxIterations,
       };
       write(configAbs, `${JSON.stringify(config, null, 2)}\n`);
       created.push(CONFIG_FILE);

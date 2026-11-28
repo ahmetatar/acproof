@@ -12,10 +12,11 @@ import { effectiveVerdict, readReport } from './report.js';
  *   lock-broken  a locked file changed or is missing       → agent restores it
  *   stale        the report is for other code or another approval → fw verify again
  *   failing      the report has a failed check             → agent fixes, then fw verify
+ *   unevaluated  tests pass, the evaluator has not judged  → the evaluator agent runs fw judge
  *   needs-human  a manual AC or an evaluator question      → human signs off (fw signoff)
  *   done         every AC passes for this approval
  */
-export const STATES = ['no-spec', 'draft', 'approved', 'lock-broken', 'stale', 'failing', 'needs-human', 'done'];
+export const STATES = ['no-spec', 'draft', 'approved', 'lock-broken', 'stale', 'failing', 'unevaluated', 'needs-human', 'done'];
 
 /** What moves each state on, and who does it. */
 export const NEXT_ACTION = {
@@ -25,6 +26,7 @@ export const NEXT_ACTION = {
   'lock-broken': 'restore the locked files (git checkout), or a human reopens the spec',
   stale: 'fw verify <id>',
   failing: 'fix what failed, commit, then fw verify <id>',
+  unevaluated: 'start the feature-workflow:evaluator agent with "Evaluate <id>"',
   'needs-human': 'human: check the listed ACs, then fw signoff <id> <AC>',
   done: '—',
 };
@@ -67,6 +69,10 @@ export function featureState(project, id, { strict = false } = {}) {
     .filter((ac) => effectiveVerdict(report, ac) === 'fail')
     .map((ac) => `${ac.id}: ${ac.reason}`);
   if (gateFailures.length || failures.length) return { state: 'failing', reasons: [...gateFailures, ...failures] };
+
+  if (report.acs.some((ac) => ac.verdict === 'pending')) {
+    return { state: 'unevaluated', reasons: ['the tests pass; the evaluator has not judged the ACs yet'] };
+  }
 
   const open = report.acs
     .filter((ac) => effectiveVerdict(report, ac) === 'needs-human')

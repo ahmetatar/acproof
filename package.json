@@ -1,13 +1,13 @@
 {
   "name": "feature-workflow",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Plan, spec, implement and verify features with an AI agent that never grades its own work.",
   "type": "module",
   "bin": {
     "fw": "bin/fw.js",
     "feature-workflow": "bin/fw.js"
   },
-  "files": ["bin", "src", "prompts", "templates"],
+  "files": ["bin", "src", "templates"],
   "scripts": {
     "test": "node --test test/"
   },

@@ -1,16 +1,17 @@
 ---
 name: verify
-description: 'Verify a feature: fw verify runs the gates and AC tests on the committed code, then an independent evaluator checks the app against the spec and writes the report. Use when a feature looks finished, before opening its PR, or when the user asks whether it is done. Triggers: "verify", "is it done", "prove it works", "run the evaluator", "check the feature".'
+description: 'Verify a feature: fw verify runs the gates and AC tests on the committed code, then the independent evaluator agent checks the app against the spec and records its verdicts. Use when a feature looks finished, before opening its PR, or when the user asks whether it is done. Triggers: "verify", "is it done", "prove it works", "run the evaluator", "check the feature".'
 ---
 
 # Verify
 
-You do not judge your own work: `fw verify` does it, and its report is the only verdict.
+You do not judge your own work: the `feature-workflow:evaluator` agent does, and the report is the only verdict.
 
 1. Commit everything. `fw verify <id>` refuses an uncommitted tree, since it verifies a commit.
-2. Run it in the background when the tool call has a time limit: the evaluator builds, starts and drives the app.
-3. Read `<features-dir>/<id>/report.md`. Each `fail` says what the evaluator saw: fix the code (implement skill), commit, verify again.
+2. `fw verify <id>` runs the gates and AC tests and writes the report. A failed gate or test: fix the code (implement skill), commit, verify again.
+3. When it says `unevaluated`, start the `feature-workflow:evaluator` agent with the prompt `Evaluate <id>` and nothing else. It builds, starts and drives the app, then records its verdicts with `fw judge`.
+4. Read `<features-dir>/<id>/report.md`. Each `fail` says what the evaluator saw: fix the code, commit, verify again.
    A `needs-human` AC: tell the human exactly what to check; they run `fw signoff <id> <AC> --note "..."`.
-4. Commit `report.json` and `report.md`. `fw status <id>` exiting 0 is done; open the PR then.
+5. Commit `report.json` and `report.md`. `fw status <id>` exiting 0 is done; open the PR then.
 
-Never edit, copy or summarise a verdict into the report yourself, and never claim done while `fw status <id>` exits non-zero.
+Never run `fw judge` yourself, never edit, copy or summarise a verdict into the report, never tell the evaluator what to conclude, and never claim done while `fw status <id>` exits non-zero.

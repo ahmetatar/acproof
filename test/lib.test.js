@@ -36,22 +36,16 @@ describe('spec', () => {
   });
 });
 
-describe('evaluator output', () => {
-  const verdicts = { verdicts: [{ ac: 'AC-01', verdict: 'pass', reason: 'ok' }] };
-
-  it('reads structured_output, a fenced result and a bare object', () => {
-    for (const out of [
-      { type: 'result', structured_output: verdicts },
-      { type: 'result', result: `Done.\n\`\`\`json\n${JSON.stringify(verdicts)}\n\`\`\`` },
-      verdicts,
-    ]) {
-      assert.equal(parseVerdicts(JSON.stringify(out)).get('AC-01').verdict, 'pass');
-    }
+describe('evaluator verdicts', () => {
+  it('reads { verdicts } and keeps the reason', () => {
+    const v = parseVerdicts(JSON.stringify({ verdicts: [{ ac: 'AC-01', verdict: 'pass', reason: ' ok ' }] }));
+    assert.deepEqual(v.get('AC-01'), { verdict: 'pass', reason: 'ok' });
   });
 
-  it('rejects errors and unknown verdicts', () => {
-    assert.throws(() => parseVerdicts(JSON.stringify({ is_error: true, result: 'boom' })), /boom/);
-    assert.throws(() => parseVerdicts(JSON.stringify({ verdicts: [{ ac: 'AC-01', verdict: 'maybe' }] })), /unknown verdict/);
+  it('rejects other shapes, unknown verdicts and missing reasons', () => {
     assert.throws(() => parseVerdicts('not json'), /not JSON/);
+    assert.throws(() => parseVerdicts('{"result":"x"}'), /expected/);
+    assert.throws(() => parseVerdicts(JSON.stringify({ verdicts: [{ ac: 'AC-01', verdict: 'maybe', reason: 'x' }] })), /unknown verdict/);
+    assert.throws(() => parseVerdicts(JSON.stringify({ verdicts: [{ ac: 'AC-01', verdict: 'pass' }] })), /needs a reason/);
   });
 });
