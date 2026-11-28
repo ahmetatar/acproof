@@ -11,7 +11,11 @@ You do not judge your own work: the `feature-workflow:evaluator` agent does, and
 2. `fw verify <id>` runs the gates and AC tests and writes the report. A failed gate or test: fix the code (implement skill), commit, verify again.
 3. When it says `unevaluated`, start the `feature-workflow:evaluator` agent with the prompt `Evaluate <id>` and nothing else. It builds, starts and drives the app, then records its verdicts with `fw judge`.
 4. Read `<features-dir>/<id>/report.md`. Each `fail` says what the evaluator saw: fix the code, commit, verify again.
-   A `needs-human` AC: tell the human exactly what to check; they run `fw signoff <id> <AC> --note "..."`.
+   A `needs-human` AC: end your turn with, for each one, exactly what to check (from its reason in the report) on the verified commit, and its ready command, the note left for the human to fill in:
+   ```
+   ! fw signoff <id> <AC> --note "<what you checked and saw>"
+   ```
+   The `!` prefix runs it in this session as the human's own command. Never write the note yourself and never run `fw signoff`. Once they have signed off, commit the changed report.
 5. Commit `report.json` and `report.md`. `fw status <id>` exiting 0 is done; open the PR then.
 
 Never run `fw judge` yourself, never edit, copy or summarise a verdict into the report, never tell the evaluator what to conclude, and never claim done while `fw status <id>` exits non-zero.
