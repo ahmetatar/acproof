@@ -18,7 +18,7 @@ to learn how to check behaviour, so make every command copy-pasteable.
 ## Drive
 
 <How to reach a screen or endpoint: base URL, simulator or device, test accounts, seed data.
-Name the tools: Playwright, XcodeBuildMCP, Maestro, curl, adb. Prefer reading the accessibility
+Name the tools: XcodeBuildMCP, Playwright, curl, adb. Prefer reading the accessibility
 tree or response bodies over screenshots.>
 
 ## Stop

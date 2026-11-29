@@ -1,6 +1,6 @@
 # Stack contract: Node HTTP API
 
-Applies when the app is an HTTP API on Node with no UI of its own. Everything here is settled; do not ask about it.
+Applies when the app is an HTTP API on Node with no UI of its own. Everything here is settled; ask only the Ask list.
 
 ## Ask
 

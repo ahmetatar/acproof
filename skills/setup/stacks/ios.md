@@ -1,14 +1,16 @@
 # Stack contract: iOS app
 
-Applies when the app runs on iOS only. Everything here is settled; do not ask about it.
+Applies when the app runs on iOS only. Everything here is settled; ask only the Ask list.
 
 ## Ask
 
-App name, bundle id prefix, minimum iOS version, data store (SwiftData or none).
+App name, bundle id prefix, minimum iOS version, data store (SwiftData or none), and how the evaluator drives the UI:
+- Native only (recommended): every e2e AC is an XCUITest; the evaluator runs it and looks at screenshots.
+- Native plus XcodeBuildMCP: the evaluator can also read the screen and tap and type through the app without a test. A third-party npm package, simulator only.
 
 ## Tools
 
-Only what ships with Xcode, plus one MCP server for the evaluator.
+Only what ships with Xcode; the evaluator uses the same tools, plus XcodeBuildMCP if the human chose it.
 
 | Job | Tool |
 |---|---|
@@ -20,9 +22,10 @@ Only what ships with Xcode, plus one MCP server for the evaluator.
 | Unit tests | Swift Testing (`import Testing`) |
 | UI tests | XCUITest |
 | Data | SwiftData, if chosen |
-| Evaluator drives the app | XcodeBuildMCP (`.mcp.json`: `{"mcpServers": {"XcodeBuildMCP": {"command": "npx", "args": ["-y", "xcodebuildmcp@latest"]}}}`) |
+| Evaluator drives the app | `xcodebuild test` runs the XCUITest of an AC; `xcrun simctl` launches, screenshots, opens deep links, reads logs |
+| UI exploration, if chosen | XcodeBuildMCP, for the evaluator only (`.mcp.json`: `{"mcpServers": {"XcodeBuildMCP": {"command": "npx", "args": ["-y", "xcodebuildmcp@latest"]}}}`). Gates, build and tests stay on `xcodebuild` |
 
-Never add: wrapper scripts or a `scripts/` folder, a custom DerivedData path, SwiftLint, XcodeGen, Tuist, CocoaPods, Fastlane, or app code that only serves tooling (launch-argument switches, "ready" log lines). Add a Swift package only when a feature needs it.
+Never add: other MCP servers or drivers (Maestro, Appium), wrapper scripts or a `scripts/` folder, a custom DerivedData path, SwiftLint, XcodeGen, Tuist, CocoaPods, Fastlane, or app code that only serves tooling (launch-argument switches, "ready" log lines). Add a Swift package only when a feature needs it.
 
 ## Layout
 
@@ -53,8 +56,26 @@ xcodebuild test -project <App>.xcodeproj -scheme <App> -destination 'platform=iO
 
 ## REFERENCES.md
 
-- Build: `xcodebuild build -project <App>.xcodeproj -scheme <App> -destination 'platform=iOS Simulator,name=<sim>' -quiet`
-- Start: XcodeBuildMCP builds, installs and launches the app on `<sim>`; it is ready when the UI hierarchy shows the root screen's identifier.
-- Drive: XcodeBuildMCP: read the UI hierarchy, tap and type by accessibility identifier. UI tests: `xcodebuild test ... -only-testing:<App>UITests`.
-- Stop: XcodeBuildMCP stops the app, or `xcrun simctl terminate booted <bundle id>`.
-- Limits: real-device hardware (camera, push, biometrics, in-app purchase) cannot be checked on the simulator; ACs that need it are Type: manual.
+```
+# Build
+xcodebuild build -project <App>.xcodeproj -scheme <App> -destination 'platform=iOS Simulator,name=<sim>' -quiet
+
+# Start: ready when launch prints "<bundle id>: <pid>"
+xcrun simctl boot '<sim>' 2>/dev/null; xcrun simctl bootstatus '<sim>' -b
+APP="$(xcodebuild -project <App>.xcodeproj -scheme <App> -destination 'platform=iOS Simulator,name=<sim>' -showBuildSettings \
+  | awk -F' = ' '/ BUILT_PRODUCTS_DIR /{d=$2} / FULL_PRODUCT_NAME /{n=$2} END{print d"/"n}')"
+xcrun simctl install '<sim>' "$APP" && xcrun simctl launch --terminate-running-process '<sim>' <bundle id>
+
+# Drive
+xcodebuild test -project <App>.xcodeproj -scheme <App> -destination 'platform=iOS Simulator,name=<sim>' -only-testing:<App>UITests/<TestClass>/<testMethod>
+xcrun simctl io '<sim>' screenshot <file>.png
+xcrun simctl openurl '<sim>' '<scheme>://<path>'
+xcrun simctl spawn '<sim>' log show --last 5m --predicate 'subsystem == "<bundle id>"'
+
+# Stop
+xcrun simctl terminate '<sim>' <bundle id>
+```
+
+With XcodeBuildMCP, add to Drive: read the UI hierarchy, tap and type by accessibility identifier, on `<sim>`.
+
+Limits: every e2e AC is an XCUITest (its Test line names it), with or without XcodeBuildMCP: the locked test is the repeatable proof, XcodeBuildMCP only lets the evaluator look further. Without it the evaluator cannot tap or read the screen outside a test. Real-device hardware (camera, push, biometrics, in-app purchase) cannot be checked on the simulator; ACs that need it are Type: manual.
