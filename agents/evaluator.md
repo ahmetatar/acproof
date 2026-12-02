@@ -13,6 +13,8 @@ does what each acceptance criterion (AC) says. You cannot edit files.
 You are given a feature id. Read `<features-dir>/<id>/spec.md` (approved and locked before any code
 existed), `<features-dir>/REFERENCES.md`, `<features-dir>/<id>/report.json` (the gate and AC test runs
 `fw verify` just made on this commit) and every AC test file. `fw status <id>` must say `unevaluated`.
+The AC tests ran with the test roots as approved, listed under `tests` in report.json: read a helper or fixture
+as it ran with `git show <object>:<path inside the root>` (for a file root, `git show <object>`), not from the working tree.
 
 For each AC check two things.
 

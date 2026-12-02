@@ -18,6 +18,7 @@ import status from './commands/status.js';
 import verify from './commands/verify.js';
 import { EXIT, FwError } from './lib/errors.js';
 import { print, warn } from './lib/output.js';
+import { interruptedExit } from './lib/testroots.js';
 
 /** Grouped as they appear in `fw help`. */
 const GROUPS = [
@@ -66,15 +67,18 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
   }
   if (parsed.values.help) return commandHelp(command.name);
 
+  let code;
   try {
-    return await command.run({ positionals: parsed.positionals, values: parsed.values, cwd });
+    code = await command.run({ positionals: parsed.positionals, values: parsed.values, cwd });
   } catch (e) {
-    if (e instanceof FwError) {
-      warn(`fw ${command.name}: ${e.message}`);
-      return e.code;
-    }
-    throw e;
+    if (!(e instanceof FwError)) throw e;
+    warn(`fw ${command.name}: ${e.message}`);
+    code = e.code;
   }
+  const signal = await interruptedExit();
+  if (signal == null) return code;
+  warn(`fw ${command.name}: interrupted; the test roots are back as they were.`);
+  return signal;
 }
 
 function toParseOptions(options) {

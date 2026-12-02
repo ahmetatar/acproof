@@ -45,14 +45,14 @@ branch, for the reviewer: a re-approval mid-build is allowed, but it is never hi
 ## Files
 
 ```
-.feature-workflow/config.json   base branch, features dir, gates, featureBranch, loop, maxIterations
+.feature-workflow/config.json   base branch, features dir, gates, testRoots, featureBranch, loop, maxIterations
 docs/features/
   PLAN.md                       intent and features (## <id>: <title>, - Depends on:, - Scope:)
   REFERENCES.md                 how to build, start, drive and stop the app; the evaluator reads it
   <id>/spec.md                  goal, scope, contracts, edge cases, ## AC-NN sections   (locked)
   <id>/tasks.md                 the agent's build plan; not locked
   <id>/progress.md              the agent's notes between sessions: did, state, next, blocked on; not locked
-  <id>/lock.json                sha256 of spec.md, every AC test and its support files  (written by fw approve)
+  <id>/lock.json                sha256 of spec.md and every AC test; one git object per test root  (written by fw approve)
   <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge)
 ```
 
@@ -171,10 +171,20 @@ Use auto mode for unattended runs.
 ## How the agent is kept honest
 
 - **Tests before code.** AC tests are written with the spec and must fail at approval, so they can fail.
-- **Locked criteria.** `lock.json` holds the hashes of the spec, the AC tests and the files they rely on
-  (`## Test support`: runner config, helpers, fixtures); `fw status <id>` and `fw verify` refuse a changed file.
-  Support files can be shared, so they bind only the feature being built: once it is done, a later feature may change them,
-  and `fw check` looks only at specs and AC tests.
+- **Locked criteria.** `lock.json` holds the hashes of the spec and the AC tests; `fw status <id>` and `fw verify`
+  refuse a changed one, and `fw check` fails it in CI.
+- **Approved test code.** `testRoots` in `config.json` names the folders (or files) that hold the tests and what they
+  rely on: helpers, fixtures, runner config. Roots must not overlap. `fw approve` records each root as one git object
+  (a tree for a folder) and stages the roots, the spec and `lock.json`, so the commit holds exactly what was approved;
+  it refuses AC tests that write into a root. `fw verify` and `fw gates <id>` put the approved objects in place of the
+  working tree's roots, run the AC tests, and put the working tree back (uncommitted work included), so weakening
+  a tracked helper after approval changes no verdict. Nothing else is locked: the agent and later features change
+  helpers freely.
+- **Interrupted runs.** Ctrl-C or SIGTERM during the AC tests stops them, puts the roots back, then exits (130/143).
+  A run killed outright leaves a marker in `.git`: the next `fw verify` or `fw gates` puts the roots back, unless they
+  changed since, in which case it stops (exit 2) and prints how to recover the pre-run roots. While the marker is
+  there, the hook blocks `git add`, `git commit` and `git stash`, and the Stop hook tells the agent to run `fw gates`.
+  A second fw run waits for the first: it will not swap roots another live run has in place.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
   records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC.
 - **The hook** blocks edits to locked files (the approved design system too), lock and report files, the human-only commands, and `fw judge`
@@ -185,7 +195,15 @@ Known limits: the hook matches paths in shell commands, so a path built at runti
 in CI catches a changed locked file, but not a fabricated report. A report is trustworthy because the agent cannot write it, not because CI re-checks it.
 The docs do not show the exact `agent_type` a plugin agent gets in hook input; the hook accepts `evaluator` and
 `feature-workflow:evaluator`.
-A support file the spec does not list is not locked; the spec reviewer looks for them. An agent that rewrites
+Test code outside `testRoots` runs as the working tree has it, and so do files the roots' `.gitignore` excludes
+(a git object holds only tracked content): the stack's layout keeps all test code in the roots and out of
+`.gitignore`, and the spec reviewer flags an AC test that relies on anything outside them. Runner config at the repo
+root (`package.json`, `tsconfig.json`, an `.xcodeproj`) is outside the roots unless listed.
+`fw verify` needs the approved objects in the repository. They live in the branch's history, so CI needs the full
+history (`fetch-depth: 0`): `fw check` fails a branch whose new approval records roots it does not contain, and
+`fw status <id>` turns `needs-human`. A deleted, squash-merged branch cannot re-verify an old approval.
+A lock from before test roots (no `"tests"` in `lock.json`) makes `fw verify` and `fw gates <id>` ask for a new
+approval; features already done stay done. An agent that rewrites
 `lock.json` itself is not stopped, but `fw check` shows the changed approval in the PR.
 
 ## Development
@@ -198,7 +216,7 @@ bin/fw.js              entry point (npm)
 bin/fw                 entry point on the agent's PATH (plugin bin/)
 src/cli.js             argument parsing, dispatch, help
 src/commands/*.js      one file per command
-src/lib/*.js           plan, spec, lock, report, state, evaluator, git, project, run, gates, design, tokens
+src/lib/*.js           plan, spec, lock, testroots, report, state, evaluator, git, project, run, gates, design, tokens
 src/lib/gen/*.js       design system code generators: swiftui, css, specimen
 templates/             PLAN.md, REFERENCES.md, feature/*, design/DESIGN.md, design/tokens.json
 skills/                setup, design, plan, spec, implement, verify

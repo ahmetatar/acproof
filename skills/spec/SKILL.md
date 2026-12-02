@@ -14,9 +14,9 @@ The ACs in `spec.md` are the only definition of done. After `fw approve` they an
    Never write an AC that a later feature would make false (that something does not exist yet).
    With a design system, Contracts names the semantic tokens a visible result depends on ("the error text uses `color.feedback.danger`"), never a raw value; a token that does not exist is a question for the human (design skill).
 4. Write each AC's test now, before the code, using only what the Contracts section names (routes, accessibility identifiers, data-testid). The test performs the When and asserts the full Then. `Run` runs just that test.
-   Under `## Test support`, `- Locked:` lists every file the tests rely on besides their own: runner config, helpers, fixtures, seed data. They are locked with the tests, so the build cannot weaken a test through them. `—` when there are none.
+   Put the tests and everything they rely on (helpers, fixtures, seed data, runner config) under the `testRoots` in `config.json`. `fw approve` records the roots; `fw verify` always runs the AC tests with them as approved.
 5. `fw lint <id>` until clean. Then start the `feature-workflow:spec-reviewer` agent with the feature id; fix what it finds, or show the human why not.
 6. Tell the human the spec is ready for them: they read the ACs and run `fw approve <id>` (it checks every test fails before the feature exists). End your turn there.
-7. Once approved, commit the spec, the AC tests and `lock.json` on the branch. Building it is the implement skill, on the same branch.
+7. Once approved, commit what `fw approve` staged (the spec, `lock.json` and the test roots) as it is, on the branch: `fw verify` runs the AC tests with the roots from that commit. Building it is the implement skill, on the same branch.
 
 Changing an approved spec: only the human runs `fw reopen <id>`; then steps 2–6 again.

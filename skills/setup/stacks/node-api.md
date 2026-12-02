@@ -33,9 +33,11 @@ src/
   modules/<name>/
     <name>.routes.ts      routes and request validation
     <name>.service.ts     the logic, no Express types
-    <name>.test.ts        tests for this module
   db/                     connection and migrations, if there is a store
   shared/                 error handler, helpers used by more than one module
+test/
+  <name>.test.ts          tests for one module (imports src/app.ts, never a test helper from src/)
+  helpers/                test helpers and fixtures
 package.json
 tsconfig.json
 eslint.config.js
@@ -47,13 +49,15 @@ eslint.config.js
 
 ## Scripts and gates
 
-`package.json` scripts: `start` (`node src/server.ts`), `dev` (`node --watch src/server.ts`), `typecheck`, `lint`, `test` (`node --test "src/**/*.test.ts"`).
+`package.json` scripts: `start` (`node src/server.ts`), `dev` (`node --watch src/server.ts`), `typecheck`, `lint`, `test` (`node --test "test/**/*.test.ts"`).
 
 ```
 npm run typecheck
 npm run lint
 npm test
 ```
+
+`testRoots`: `["test"]`.
 
 ## REFERENCES.md
 

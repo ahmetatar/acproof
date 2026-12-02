@@ -1,12 +1,13 @@
 import { EXIT, FwError } from '../lib/errors.js';
-import { userName } from '../lib/git.js';
+import { git, userName } from '../lib/git.js';
 import { loadSpec, requireCleanSpec, requireFeatureId } from '../lib/load.js';
 import { designState } from '../lib/design.js';
-import { filesToLock, hashFile, readLock, supportToLock, writeLock } from '../lib/lock.js';
+import { filesToLock, hashFile, readLock, writeLock } from '../lib/lock.js';
 import { print, warn } from '../lib/output.js';
 import { loadProject } from '../lib/project.js';
 import { runShell, tail } from '../lib/run.js';
 import { automatedAcs } from '../lib/spec.js';
+import { requireRoots, snapshotRoots, stageRoots } from '../lib/testroots.js';
 
 export default {
   name: 'approve',
@@ -17,9 +18,11 @@ export default {
     'before the feature exists does not prove the feature. Read the failure output: it should',
     'fail because the behaviour is missing, not because of a typo.',
     'With a design system (fw design), it must be approved first.',
-    'Then writes lock.json with the sha256 of spec.md, every AC test file and every file',
-    'listed under ## Test support (runner config, helpers, fixtures the tests rely on).',
-    'Commit lock.json together with the spec and the tests.',
+    'Then writes lock.json with the sha256 of spec.md and every AC test file, and the git',
+    'object of each test root in config.json ("testRoots": tests, helpers, fixtures, runner',
+    'config). fw verify always runs the AC tests with those roots as approved here.',
+    'Stages spec.md, lock.json and the test roots: commit them as they are, so the approved',
+    'roots are in the history (fw verify reads them from there; fw check fails a PR without them).',
     'The agent cannot run this command (the hook blocks it).',
   ],
   options: {
@@ -37,9 +40,10 @@ export default {
 
     const allowGreen = parseAllowGreen(values['allow-green'], spec);
     const files = filesToLock(project, id, spec);
-    const support = supportToLock(spec, files);
-    const missing = [...files, ...support].filter((f) => !project.exists(f));
+    const missing = files.filter((f) => !project.exists(f));
     if (missing.length) throw new FwError(`files to lock do not exist yet: ${missing.join(', ')}`);
+    const roots = requireRoots(project, spec);
+    const tests = snapshotRoots(project, roots);
 
     const red = {};
     const unexpectedGreen = [];
@@ -59,18 +63,26 @@ export default {
       return EXIT.NOT_DONE;
     }
 
+    const after = snapshotRoots(project, roots);
+    const touched = roots.filter((r) => JSON.stringify(after[r]) !== JSON.stringify(tests[r]));
+    if (touched.length) {
+      throw new FwError(`running the AC tests changed files under ${touched.join(', ')}: put test output in an ignored folder (.gitignore), so the approved roots are what gets committed.`);
+    }
+
     const previous = readLock(project, id);
     writeLock(project, id, {
       feature: id,
       approvedBy: userName(project.root),
       approvedAt: new Date().toISOString(),
       files: Object.fromEntries(files.map((f) => [f, hashFile(project, f)])),
-      support: Object.fromEntries(support.map((f) => [f, hashFile(project, f)])),
+      tests,
       redExitCodes: red,
     });
+    stageRoots(project, roots);
+    git(['add', '--', project.feature(id).spec, project.feature(id).lock], project.root);
     print(
-      `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length + support.length} files locked in ${project.feature(id).lock}.`,
-      'Commit the spec, the AC tests and lock.json together.',
+      `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length} files locked in ${project.feature(id).lock}; test roots recorded: ${Object.keys(tests).join(', ')}.`,
+      'Staged the spec, lock.json and the test roots as approved: commit them together, as they are.',
     );
     return EXIT.OK;
   },

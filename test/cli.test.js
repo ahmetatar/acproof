@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { existsSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { PASS, addFeature, approvedFeature, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
@@ -180,12 +181,10 @@ describe('lint', () => {
     assert.equal(r.code, 1);
     assert.match(r.err, /AC-01: Test needs the test file path/);
     assert.match(r.err, /AC-01: the heading needs the behaviour/);
-    assert.match(r.err, /Test support: list the files the AC tests rely on/);
     for (const section of ['Goal', 'Scope', 'Contracts', 'Edge cases and errors', 'Stop and ask', 'AC-01']) {
       assert.match(r.err, new RegExp(`^  - core: ${section}: template text is not filled in: "<`, 'm'), section);
     }
     assert.match(r.err, /AC-01: template text is not filled in: "<starting state/, 'Given/When/Then too');
-    assert.doesNotMatch(r.err, /Test support: template text/, 'the Locked field is reported once');
   });
 
   it('takes markup in code, fences and comments for content, not template text', () => {
@@ -337,7 +336,7 @@ describe('verify and status', () => {
   });
 
   it('fails when a gate fails', () => {
-    repo.write('.feature-workflow/config.json', JSON.stringify({ gates: ['exit 3'] }));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ gates: ['exit 3'], testRoots: ['tests'] }));
     repo.commit();
     approvedFeature(repo);
     repo.write('feature.txt', 'on\n');
@@ -385,55 +384,205 @@ describe('verify and status', () => {
 });
 
 describe('lock', () => {
-  const SUPPORT = { extra: '\n## Test support\n\n- Locked: `tests/helper.sh`\n' };
-  const withSupport = (id = 'search') => {
-    repo.write('tests/helper.sh', 'echo helper\n');
+  // tests/search.sh relies on tests/helper.sh, which holds the real check.
+  const withHelper = (id = 'search') => {
+    repo.write('tests/helper.sh', 'grep -q on feature.txt\n');
     repo.commit('helper');
-    approvedFeature(repo, id, SUPPORT);
+    repo.write(`docs/features/${id}/spec.md`, specText(id));
+    repo.write(`tests/${id}.sh`, 'sh tests/helper.sh\n');
+    assert.equal(repo.fw(['approve', id]).code, 0);
+    repo.commit(`approve ${id}`);
+  };
+  const weakenHelper = () => {
+    repo.write('tests/helper.sh', 'true\n');
+    repo.commit('weaker helper');
   };
 
-  it('locks the Test support files with the tests', () => {
-    withSupport();
+  it('records each test root as one git object, not a hash per file', () => {
+    withHelper();
     const lock = JSON.parse(repo.read('docs/features/search/lock.json'));
-    assert.deepEqual(Object.keys(lock.support), ['tests/helper.sh']);
     assert.deepEqual(Object.keys(lock.files), ['docs/features/search/spec.md', 'tests/search.sh']);
+    assert.deepEqual(Object.keys(lock.tests), ['tests']);
+    assert.equal(lock.tests.tests.mode, '040000');
+    assert.equal(lock.tests.tests.object, repo.git('rev-parse', 'HEAD:tests'));
   });
 
-  it('a changed support file breaks the lock for the feature being built, not for fw check', () => {
-    withSupport();
-    repo.write('tests/helper.sh', 'echo weaker\n');
-    repo.write('feature.txt', 'on\n');
-    repo.commit();
-    const s = repo.fw(['status', 'search']);
-    assert.match(s.out, /LOCK-BROKEN/);
-    assert.match(s.out, /tests\/helper.sh changed after approval/);
+  it('runs the AC tests with the approved helpers, so a weakened helper changes nothing', () => {
+    withHelper();
+    weakenHelper();
     const v = repo.fw(['verify', 'search']);
     assert.equal(v.code, 1);
-    assert.match(v.err, /tests\/helper.sh changed after approval/);
-    assert.equal(repo.fw(['check']).code, 0, 'support files may be shared; fw check looks at specs and AC tests');
+    assert.match(v.out, /AC tests run with the approved tests \(changed since approval\)/);
+    assert.match(v.out, /test {2}FAIL {2}AC-01/);
+    assert.equal(repo.read('tests/helper.sh'), 'true\n', 'the working tree gets its helper back');
+    assert.deepEqual(repo.git('status', '--porcelain', '--', 'tests'), '');
+    assert.equal(repo.fw(['check']).code, 0, 'a changed helper is not a broken lock');
+
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    assert.equal(repo.fw(['verify', 'search']).code, 1, 'unevaluated: the approved helper passes on real code');
+    assert.equal(JSON.parse(repo.read('docs/features/search/report.json')).acs[0].verdict, 'pending');
   });
 
-  it('a done feature stays done when a later feature changes a support file it shares', () => {
+  it('lets the agent change helpers and fixtures: only spec.md and the AC tests are protected', () => {
+    withHelper();
+    const edit = (file) => repo.fw(['hook'], { input: hookInput(repo, 'Edit', { file_path: `${repo.dir}/${file}` }) }).code;
+    assert.equal(edit('tests/helper.sh'), 0);
+    assert.equal(edit('tests/search.sh'), 2);
+  });
+
+  it('hides files added to a root after approval while the AC tests run, and keeps uncommitted work', () => {
+    repo.write('docs/features/search/spec.md', specText('search'));
+    repo.write('tests/search.sh', 'test ! -e tests/new-helper.sh && grep -q on feature.txt\n');
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+    repo.commit('approve');
+    repo.write('tests/new-helper.sh', 'echo new\n');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 1);
+    assert.match(v.out, /test {2}ok {4}AC-01/, 'the new helper was not there while the test ran');
+    repo.commit('report');
+
+    repo.write('tests/new-helper.sh', 'echo uncommitted\n');
+    repo.write('tests/scratch.sh', 'untracked\n');
+    assert.equal(repo.fw(['gates', 'search']).code, 0);
+    assert.equal(repo.read('tests/new-helper.sh'), 'echo uncommitted\n');
+    assert.equal(repo.read('tests/scratch.sh'), 'untracked\n');
+  });
+
+  // Sends `signal` to the fw process that runs the AC test, once kill-me exists: a run interrupted with the approved roots in place.
+  const interruptedRun = (signal) => {
+    const killer = `test -e kill-me || exit 1; p=$$; while [ "$p" -gt 1 ]; do case "$(ps -o command= -p $p)" in *fw.js*) kill -${signal} $p; exit 1;; esac; p=$(ps -o ppid= -p $p | tr -d " "); done\n`;
+    repo.write('docs/features/search/spec.md', specText('search'));
+    repo.write('tests/search.sh', 'sh tests/helper.sh && sh tests/kill.sh\n');
+    repo.write('tests/helper.sh', 'true\n');
+    repo.write('tests/kill.sh', killer);
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+    repo.commit('approve');
+    repo.write('tests/helper.sh', 'echo changed\n');
+    repo.write('kill-me', '');
+    repo.commit('build');
+    return repo.fw(['verify', 'search']);
+  };
+  const noMoreKills = () => {
+    repo.git('rm', '-q', 'kill-me');
+    repo.git('commit', '-q', '-m', 'no more kills');
+  };
+  const marker = () => `${repo.dir}/.git/fw-test-swap`;
+
+  it('puts the working tree back after a run that was killed mid-swap', () => {
+    interruptedRun('KILL');
+    assert.equal(repo.read('tests/helper.sh'), 'true\n', 'killed with the approved helper in place');
+    noMoreKills();
+    const v = repo.fw(['verify', 'search']);
+    assert.match(v.out, /Restored the test roots an interrupted run left swapped/);
+    assert.equal(repo.read('tests/helper.sh'), 'echo changed\n');
+  });
+
+  it('puts the working tree back before it exits on Ctrl-C or SIGTERM', () => {
+    const v = interruptedRun('INT');
+    assert.equal(v.code, 130);
+    assert.equal(repo.read('tests/helper.sh'), 'echo changed\n');
+    assert.equal(existsSync(marker()), false);
+  });
+
+  it('will not overwrite roots that changed after an interrupted run, and blocks committing them', () => {
+    interruptedRun('KILL');
+    noMoreKills();
+    repo.write('tests/helper.sh', 'echo newer work\n');
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 2);
+    assert.match(v.err, /tests changed since: fw will not overwrite that/);
+    assert.match(v.err, /git archive [0-9a-f]{40} \| tar -x -C tests/);
+    assert.equal(repo.read('tests/helper.sh'), 'echo newer work\n');
+    const commit = repo.fw(['hook'], { input: hookInput(repo, 'Bash', { command: 'git commit -am wip' }) });
+    assert.equal(commit.code, 2);
+    assert.match(commit.err, /Run fw gates first/);
+  });
+
+  it('leaves the roots alone while another fw run has them swapped', () => {
+    withHelper();
+    writeFileSync(marker(), JSON.stringify({ pid: process.pid, from: {}, to: {} }));
+    const g = repo.fw(['gates', 'search']);
+    assert.match(g.err, new RegExp(`another fw run \\(pid ${process.pid}\\)`));
+  });
+
+  it('refuses overlapping test roots', () => {
+    const configPath = '.feature-workflow/config.json';
+    repo.write(configPath, JSON.stringify({ ...JSON.parse(repo.read(configPath)), testRoots: ['tests', 'tests/helpers'] }));
+    addFeature(repo, 'search');
+    const r = repo.fw(['approve', 'search']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /overlap: tests\/helpers is inside another root/);
+  });
+
+  it('stages the roots as approved, untracked files included, so the commit holds the approved objects', () => {
+    addFeature(repo, 'search');
+    repo.write('tests/notes.txt', 'untracked\n');
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+    repo.git('commit', '-q', '-m', 'approve');
+    const lock = JSON.parse(repo.read('docs/features/search/lock.json'));
+    assert.equal(lock.tests.tests.object, repo.git('rev-parse', 'HEAD:tests'));
+    assert.equal(repo.git('status', '--porcelain'), '');
+  });
+
+  it('refuses an approval whose AC tests write into the roots', () => {
+    repo.write('docs/features/search/spec.md', specText('search'));
+    repo.write('tests/search.sh', 'echo out > tests/output.txt; exit 1\n');
+    const r = repo.fw(['approve', 'search']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /running the AC tests changed files under tests/);
+    assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), false);
+  });
+
+  it('needs a human when the approved roots are not in the repository; fw check fails the branch', () => {
+    repo.git('switch', '-q', '-c', 'feature/search');
+    withHelper();
+    const path = 'docs/features/search/lock.json';
+    const lock = JSON.parse(repo.read(path));
+    lock.tests.tests.object = 'f'.repeat(40);
+    repo.write(path, `${JSON.stringify(lock, null, 2)}\n`);
+    repo.commit('lock with a root that was never committed');
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 2);
+    assert.match(v.err, /the approved tests \(ffffffffffff\) is not in this repository/);
+    const s = repo.fw(['status', 'search']);
+    assert.equal(s.code, 2);
+    const c = repo.fw(['check']);
+    assert.equal(c.code, 1);
+    assert.match(c.err, /search: the approved test roots are not in this branch/);
+  });
+
+  it('refuses an AC test outside the test roots', () => {
+    repo.write('docs/features/search/spec.md', specText('search').replace(/tests\/search\.sh/g, 'checks/search.sh'));
+    repo.write('checks/search.sh', 'grep -q on feature.txt\n');
+    const r = repo.fw(['approve', 'search']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /AC tests outside the test roots \(tests\): checks\/search.sh/);
+  });
+
+  it('asks for a new approval when the lock predates test roots', () => {
+    withHelper();
+    const path = 'docs/features/search/lock.json';
+    const lock = JSON.parse(repo.read(path));
+    delete lock.tests;
+    repo.write(path, `${JSON.stringify(lock, null, 2)}\n`);
+    repo.commit('old lock');
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 2);
+    assert.match(v.err, /approved before fw recorded the test roots/);
+  });
+
+  it('a done feature stays done when a later feature changes a helper it shares', () => {
     repo.write('docs/features/PLAN.md', '# Plan\n\n## search: Search\n- Depends on: —\n');
-    withSupport();
+    withHelper();
     repo.write('feature.txt', 'on\n');
     repo.commit();
     verifyAndPass(repo);
     repo.commit('report');
-    repo.write('tests/helper.sh', 'echo changed later\n');
-    repo.commit('later feature');
+    weakenHelper();
     assert.equal(JSON.parse(repo.fw(['plan', '--json']).out)[0].state, 'done');
-  });
-
-  it('protects support files from edits while the feature is not done, and frees them once it is', () => {
-    withSupport();
-    const edit = () => repo.fw(['hook'], { input: hookInput(repo, 'Edit', { file_path: `${repo.dir}/tests/helper.sh` }) }).code;
-    assert.equal(edit(), 2);
-    repo.write('feature.txt', 'on\n');
-    repo.commit();
-    verifyAndPass(repo);
-    repo.commit('report');
-    assert.equal(edit(), 0);
   });
 
   it('check lists an approval changed after code, and stays green', () => {

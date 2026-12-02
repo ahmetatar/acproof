@@ -9,25 +9,14 @@ const DOTTED = /`([A-Za-z][\w-]*(?:\.[\w-]+)+)`/g;
 
 /**
  * spec.md: frontmatter (id, title), free sections, one `## AC-NN: <behaviour>` section per
- * acceptance criterion with `- Type:`, `- Test:`, `- Run:` and Given / When / Then lines, and an
- * optional `## Test support` section whose `- Locked:` field lists the files the tests rely on.
+ * acceptance criterion with `- Type:`, `- Test:`, `- Run:` and Given / When / Then lines.
  */
 export function parseSpec(text) {
   const { data, body } = parseFrontmatter(text);
   const acs = [];
   const unfilled = [];
-  let support = [];
-  let supportField = null;
   for (const s of sections(body)) {
     const prose = stripCode(s.content);
-    if (/^test support$/i.test(s.heading.trim())) {
-      supportField = field(s.content, 'Locked');
-      support = isPlaceholder(supportField) ? [] : listValue(supportField);
-      // the Locked field has its own check
-      const left = TEMPLATE_TEXT.exec(prose.replace(/^\s*[-*]\s+(?:\*\*)?Locked\b.*$/im, ''));
-      if (left) unfilled.push({ section: s.heading.trim(), text: left[0] });
-      continue;
-    }
     const m = AC_HEADING.exec(s.heading);
     const left = TEMPLATE_TEXT.exec(prose);
     if (left) unfilled.push({ section: m ? m[1] : s.heading.trim(), text: left[0] });
@@ -46,7 +35,7 @@ export function parseSpec(text) {
     });
   }
   const tokenRefs = [...new Set([...body.replace(/<!--[\s\S]*?-->/g, '').matchAll(DOTTED)].map((m) => m[1]))];
-  return { frontmatter: data, acs, support, supportField, unfilled, tokenRefs };
+  return { frontmatter: data, acs, unfilled, tokenRefs };
 }
 
 /** ACs whose test the CLI runs (everything but `manual`). */
@@ -64,9 +53,6 @@ export function lintSpec(spec, { id, hasReferences, tokens = null }) {
   if (fm.id !== id) errors.push(`frontmatter id is "${fm.id ?? ''}", expected "${id}"`);
   if (isPlaceholder(fm.title)) errors.push('frontmatter title is not filled in');
   if (spec.acs.length === 0) errors.push('no acceptance criteria (## AC-01: ...)');
-  if (spec.supportField != null && isPlaceholder(spec.supportField)) {
-    errors.push('Test support: list the files the AC tests rely on (runner config, helpers, fixtures), or —');
-  }
   for (const u of spec.unfilled) {
     errors.push(`${u.section}: template text is not filled in: "${oneLine(u.text)}" (write — when it does not apply)`);
   }

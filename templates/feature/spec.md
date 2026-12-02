@@ -20,12 +20,6 @@ title: {{title}}
 their accessibility identifiers / data-testid, data model, events. Tests are written before the
 code, so a test may only use what this section names.>
 
-## Test support
-
-- Locked: <every file the AC tests rely on besides their own: runner config, helpers, fixtures, seed data; or —>
-
-<!-- Locked with the tests at approval, so the build cannot weaken a test by changing what it imports. -->
-
 ## Edge cases and errors
 
 - <empty or invalid input, no permission, offline, timeout ...>

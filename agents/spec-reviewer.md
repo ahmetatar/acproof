@@ -24,8 +24,8 @@ Report each problem you find:
 5. **Test does not prove the AC**: it mocks the behaviour, asserts less than the Then, takes another path
    than the When, or could pass without the feature.
 6. **Fragile**: an AC that a later feature in the plan would make false (it checks that something is absent).
-7. **Unlocked support**: a file the AC tests import, configure or seed from (runner config, helper, fixture)
-   that `## Test support` does not list under `- Locked:`.
+7. **Test code outside the roots**: a file the AC tests import, configure or seed from (runner config, helper,
+   fixture) that is not under a `testRoots` entry in `.feature-workflow/config.json`.
 8. **Design**: with a design system (`docs/design/DESIGN.md`), a visible result that depends on a color, font,
    spacing or radius but names a raw value, or no token.
 

@@ -59,6 +59,8 @@ xcrun swift-format lint --strict --recursive <App> <App>Tests <App>UITests
 xcodebuild test -project <App>.xcodeproj -scheme <App> -destination 'platform=iOS Simulator,name=<sim>' -only-testing:<App>Tests -quiet
 ```
 
+`testRoots`: `["<App>Tests", "<App>UITests"]`.
+
 ## REFERENCES.md
 
 ```

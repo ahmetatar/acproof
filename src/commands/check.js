@@ -4,6 +4,7 @@ import { commitsSince, git, refExists } from '../lib/git.js';
 import { lockProblems, readLock } from '../lib/lock.js';
 import { bullets, print, warn } from '../lib/output.js';
 import { CONFIG_FILE, loadProject } from '../lib/project.js';
+import { missingObjects } from '../lib/testroots.js';
 
 export default {
   name: 'check',
@@ -11,9 +12,11 @@ export default {
   usage: 'fw check [<id>...] [--base <ref>]',
   description: [
     'Fails when spec.md or an AC test of an approved feature no longer matches lock.json.',
-    'Run it in CI on every pull request. Test support files are checked by fw verify and',
-    'fw status <id> instead: they can be shared, so a later feature may change them.',
+    'Run it in CI on every pull request. Helpers and fixtures may change: fw verify runs the',
+    'AC tests with the test roots as they were approved.',
     '',
+    'Fails when a lock.json changed in this branch records test roots the branch does not',
+    'contain: fw verify could not run its AC tests as approved. Needs the full history.',
     'Also lists every lock.json changed in this branch after (or together with) code:',
     'a re-approval the reviewer should look at. It does not fail the check, since a human',
     'may reopen and re-approve a spec mid-build. Base: --base, else origin/<base>, else <base>.',
@@ -35,7 +38,7 @@ export default {
       const lock = readLock(project, id);
       if (!lock) continue;
       locks.set(id, lock);
-      problems.push(...lockProblems(project, lock, { support: false }).map((p) => `${id}: ${p}`));
+      problems.push(...lockProblems(project, lock).map((p) => `${id}: ${p}`));
     }
 
     let design = null;
@@ -47,7 +50,14 @@ export default {
 
     const base = values.base || [`origin/${project.config.base}`, project.config.base].find((r) => refExists(r, project.root));
     if (base && refExists(base, project.root)) {
-      const late = lateApprovals(project, commitsSince(base, project.root), locks, design);
+      const commits = commitsSince(base, project.root);
+      const touched = new Set(commits.flatMap((c) => c.files));
+      for (const [id, lock] of locks) {
+        if (!touched.has(project.feature(id).lock) || !lock.tests) continue;
+        const missing = missingObjects(project, lock.tests);
+        if (missing.length) problems.push(`${id}: the approved test roots are not in this branch: ${missing.join(', ')} (commit the roots exactly as fw approve staged them; CI needs the full history)`);
+      }
+      const late = lateApprovals(project, commits, locks, design);
       if (late.length) print(`Approvals changed after code in this branch (review them in the PR):`, ...bullets(late));
       const moved = designSettingChange(project, base);
       if (moved) print(`The design system setting changed in this branch (review it in the PR):`, ...bullets([moved]));
@@ -69,7 +79,7 @@ export default {
  * and locked files. `designLock`: the design system's lock, when it is approved.
  */
 export function lateApprovals(project, commits, locks, designLock = null) {
-  const locked = new Set([...locks.values(), ...(designLock ? [designLock] : [])].flatMap((l) => [...Object.keys(l.files || {}), ...Object.keys(l.support || {})]));
+  const locked = new Set([...locks.values(), ...(designLock ? [designLock] : [])].flatMap((l) => Object.keys(l.files || {})));
   const designDir = project.designDir && `${project.designDir}/`;
   const isCode = (p) => !p.startsWith(`${project.featuresDir}/`) && !(designDir && p.startsWith(designDir)) && !locked.has(p);
   const designLockPath = designLock && designPaths(project.designDir).lock;

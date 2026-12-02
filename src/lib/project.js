@@ -10,6 +10,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   featuresDir: 'docs/features',
   /** Project-wide commands every verification runs first (build, lint, unit tests). */
   gates: [],
+  /** Folders (or files) holding the tests and what they rely on: helpers, fixtures, runner config. fw approve records them; fw verify runs the AC tests with them as approved. */
+  testRoots: [],
   /** One feature per run, on the branch `<featureBranch><id>`. */
   featureBranch: 'feature/',
   /** Stop hook: on a feature branch the agent may not end its turn while the feature is unfinished. FW_LOOP=0 turns it off for one session. */

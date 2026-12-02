@@ -3,6 +3,7 @@ import { designState } from './design.js';
 import { changedSince } from './git.js';
 import { lockHash, lockProblems, readLock } from './lock.js';
 import { effectiveVerdict, readReport } from './report.js';
+import { missingObjects } from './testroots.js';
 
 /**
  * A feature's state, computed from its files. Nothing stores it.
@@ -45,12 +46,18 @@ export function featureState(project, id, { strict = false } = {}) {
   const lock = readLock(project, id);
   if (!lock) return { state: 'draft', reasons: [] };
 
-  const broken = lockProblems(project, lock, { support: strict });
+  const broken = lockProblems(project, lock);
   if (strict) {
     const design = designState(project);
     if (design?.state === 'lock-broken') broken.push(...design.reasons);
   }
   if (broken.length) return { state: 'lock-broken', reasons: broken };
+  if (strict && lock.tests) {
+    const missing = missingObjects(project, lock.tests);
+    if (missing.length) {
+      return { state: 'needs-human', reasons: [`the approved test roots are not in this repository: ${missing.join(', ')}. Fetch the full history, or re-approve.`] };
+    }
+  }
 
   const report = readReport(project, id);
   if (!report) return { state: 'approved', reasons: [] };

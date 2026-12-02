@@ -41,6 +41,9 @@ export function makeRepo({ branch = 'main', setup = true } = {}) {
   repo.git('config', 'user.email', 'tester@example.com');
   if (!setup) return repo;
   repo.fw(['init']);
+  const configPath = '.feature-workflow/config.json';
+  repo.write(configPath, `${JSON.stringify({ ...JSON.parse(repo.read(configPath)), testRoots: ['tests'] }, null, 2)}\n`);
+  repo.git('commit', '-q', '-a', '--amend', '--no-edit');
   return repo;
 }
 

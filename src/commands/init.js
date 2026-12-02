@@ -32,6 +32,7 @@ export default {
         base: values.base || defaultBase(root),
         featuresDir,
         gates: [],
+        testRoots: [],
         featureBranch: DEFAULT_CONFIG.featureBranch,
         loop: DEFAULT_CONFIG.loop,
         maxIterations: DEFAULT_CONFIG.maxIterations,
@@ -55,7 +56,7 @@ export default {
     print(
       '',
       'Next:',
-      `  1. Put your build, lint and unit test commands in "gates" in ${CONFIG_FILE}.`,
+      `  1. Put your build, lint and unit test commands in "gates" in ${CONFIG_FILE}, and the folders holding the tests in "testRoots".`,
       `  2. Fill ${featuresDir}/REFERENCES.md (how to build, start, drive and stop the app).`,
       `  3. Add "fw check" to CI (install: npm install -g github:ahmetatar/feature-workflow).`,
     );

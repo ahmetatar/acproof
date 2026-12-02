@@ -9,6 +9,7 @@ import { loadProject } from '../lib/project.js';
 import { writeReport } from '../lib/report.js';
 import { runShell, tail } from '../lib/run.js';
 import { exitCodeFor, featureState } from '../lib/state.js';
+import { approvedTests, restoreTests, withApprovedTests } from '../lib/testroots.js';
 
 export default {
   name: 'verify',
@@ -17,7 +18,8 @@ export default {
   description: [
     'Needs an approved spec, intact locked files and a clean working tree (commit first).',
     '  1. runs the gates from config.json (and fw design lint, with a design system) and every',
-    '     automated AC test, on this commit;',
+    '     automated AC test, on this commit; the AC tests run with the test roots as approved',
+    '     (lock.json): a helper or fixture changed since approval does not change the result;',
     '  2. writes report.json and report.md for this commit;',
     '  3. if they pass, the feature is unevaluated: start the feature-workflow:evaluator agent.',
     '     It checks each test against its Given/When/Then, drives the app as REFERENCES.md says,',
@@ -34,6 +36,8 @@ export default {
     requireCleanSpec(project, id, spec);
     const lock = readLock(project, id);
     if (!lock) throw new FwError(`${id} is not approved yet (no lock.json). A human runs: fw approve ${id}`, EXIT.NEEDS_HUMAN);
+    const tests = approvedTests(project, id, lock);
+    if (restoreTests(project)) print('Restored the test roots an interrupted run left swapped.');
     const broken = lockProblems(project, lock);
     const design = designState(project);
     if (design?.state === 'lock-broken') broken.push(...design.reasons);
@@ -48,11 +52,14 @@ export default {
 
     const gates = runGates(project);
 
-    const results = spec.acs.map((ac) => {
-      if (ac.type === 'manual') return { ...pick(ac), run: null, code: null, output: '' };
-      const r = runShell(ac.run, { cwd: project.root });
-      print(`  test  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${ac.id}  ${ac.run}`);
-      return { ...pick(ac), run: ac.run, code: r.code, output: tail(r.output) };
+    const results = withApprovedTests(project, id, lock, (swapped) => {
+      if (swapped.length) print(`  AC tests run with the approved ${swapped.join(', ')} (changed since approval)`);
+      return spec.acs.map((ac) => {
+        if (ac.type === 'manual') return { ...pick(ac), run: null, code: null, output: '' };
+        const r = runShell(ac.run, { cwd: project.root });
+        print(`  test  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${ac.id}  ${ac.run}`);
+        return { ...pick(ac), run: ac.run, code: r.code, output: tail(r.output) };
+      });
     });
 
     const testsPass = gates.every((g) => g.code === 0) && results.every((r) => r.code === null || r.code === 0);
@@ -63,6 +70,7 @@ export default {
       lockHash: lockHash(project, id),
       createdAt: new Date().toISOString(),
       gates,
+      tests,
       acs,
       signoffs: {},
       evaluator: testsPass ? { ran: false, pending: true } : { ran: false, skipped: 'gates or AC tests failed' },

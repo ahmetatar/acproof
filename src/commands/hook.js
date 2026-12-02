@@ -7,6 +7,7 @@ import { warn } from '../lib/output.js';
 import { CONFIG_FILE, findProject } from '../lib/project.js';
 import { designProtectedPaths } from '../lib/design.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
+import { swapPending } from '../lib/testroots.js';
 
 /** Exit code that makes Claude Code block the tool call and show stderr to the agent. */
 const BLOCK = 2;
@@ -15,6 +16,7 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const HUMAN_ONLY = /\b(?:fw|feature-workflow|fw\.js)\s+(approve|reopen|signoff|design\s+approve|design\s+reopen)\b/;
 const RUNS_VERIFY = /\b(?:fw|feature-workflow|fw\.js)\s+verify\b/;
 const RUNS_JUDGE = /\b(?:fw|feature-workflow|fw\.js)\s+judge\b/;
+const STAGES = /\bgit\s+(?:commit|add|stash)\b/;
 /** The evaluator agent, as Claude Code names it in hook input: `evaluator` or `feature-workflow:evaluator`. */
 const EVALUATOR = /^(?:feature-workflow:)?evaluator$/;
 /** Shell constructs that can write a file named in the same command. */
@@ -72,14 +74,7 @@ export default {
 export function blockReason(project, input, cwd) {
   const tool = input.tool_name;
   const args = input.tool_input || {};
-  const open = new Set(project.featureIds().filter((id) => {
-    try {
-      return featureState(project, id).state !== 'done';
-    } catch {
-      return true;
-    }
-  }));
-  const locked = protectedPaths(project, open);
+  const locked = protectedPaths(project);
 
   if (EDIT_TOOLS.has(tool)) {
     const target = args.file_path || args.notebook_path;
@@ -92,6 +87,9 @@ export function blockReason(project, input, cwd) {
     const command = String(args.command || '');
     const human = HUMAN_ONLY.exec(command);
     if (human) return `fw ${human[1]} is for the human. Stop and ask them to run it.`;
+    if (STAGES.test(command) && swapPending(project)) {
+      return 'an interrupted fw run left the approved test roots in place of yours. Run fw gates first: it puts yours back. Do not commit the approved copies.';
+    }
     const isEvaluator = EVALUATOR.test(input.agent_type || '');
     if (isEvaluator && RUNS_VERIFY.test(command)) return 'the evaluator does not run fw verify.';
     if (RUNS_JUDGE.test(command)) {
@@ -151,7 +149,8 @@ function loopReason(project, input, id) {
     `Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`,
     ...reasons.map((r) => `  - ${r}`),
   ];
-  if (uncommitted) lines.push('Uncommitted changes; commit them:', ...uncommitted.split('\n').map((p) => `  - ${p}`));
+  if (swapPending(project)) lines.push('An interrupted fw run left the approved test roots in place of yours: run fw gates first, it puts yours back.');
+  else if (uncommitted) lines.push('Uncommitted changes; commit them:', ...uncommitted.split('\n').map((p) => `  - ${p}`));
   lines.push(
     `If only a human can decide what comes next, write it under "Blocked on" in ${project.feature(id).progress},`,
     'commit, and stop again.',

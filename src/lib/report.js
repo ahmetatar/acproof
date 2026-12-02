@@ -47,6 +47,11 @@ export function renderReport(r) {
     for (const g of r.gates) out.push(`| \`${g.command}\` | ${g.code} |`);
     out.push('');
   }
+  if (r.tests) {
+    out.push('## Test roots (as approved; the AC tests ran with these)', '', '| Root | Object |', '|---|---|');
+    for (const [root, entry] of Object.entries(r.tests)) out.push(`| \`${root}\` | ${entry ? `\`${entry.object}\`` : 'absent'} |`);
+    out.push('');
+  }
   out.push('## Acceptance criteria', '', '| AC | Type | Test exit | Verdict |', '|---|---|---|---|');
   for (const ac of r.acs) {
     out.push(`| ${ac.id} | ${ac.type} | ${ac.code ?? '—'} | ${effectiveVerdict(r, ac)} |`);
