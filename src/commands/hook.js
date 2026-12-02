@@ -4,14 +4,15 @@ import { EXIT } from '../lib/errors.js';
 import { git, gitPath } from '../lib/git.js';
 import { protectedPaths } from '../lib/lock.js';
 import { warn } from '../lib/output.js';
-import { findProject } from '../lib/project.js';
+import { CONFIG_FILE, findProject } from '../lib/project.js';
+import { designProtectedPaths } from '../lib/design.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
 /** Exit code that makes Claude Code block the tool call and show stderr to the agent. */
 const BLOCK = 2;
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
-const HUMAN_ONLY = /\b(?:fw|feature-workflow|fw\.js)\s+(approve|reopen|signoff)\b/;
+const HUMAN_ONLY = /\b(?:fw|feature-workflow|fw\.js)\s+(approve|reopen|signoff|design\s+approve|design\s+reopen)\b/;
 const RUNS_VERIFY = /\b(?:fw|feature-workflow|fw\.js)\s+verify\b/;
 const RUNS_JUDGE = /\b(?:fw|feature-workflow|fw\.js)\s+judge\b/;
 /** The evaluator agent, as Claude Code names it in hook input: `evaluator` or `feature-workflow:evaluator`. */
@@ -25,7 +26,9 @@ export default {
   usage: 'fw hook',
   description: [
     'Blocks (exit 2) an agent that edits a locked file, lock.json or a report, or that runs',
-    'fw approve, fw reopen or fw signoff; fw judge outside the evaluator agent; fw verify inside it.',
+    'fw approve, fw reopen, fw signoff, fw design approve or fw design reopen; fw judge outside the',
+    'evaluator agent; fw verify inside it. Once the design system is approved, also its locked files',
+    'and config.json.',
     'Does nothing outside a project that uses the workflow.',
     'A brake, not a wall: fw check in CI catches what gets past it.',
     '',
@@ -74,7 +77,7 @@ export function blockReason(project, input, cwd) {
   if (EDIT_TOOLS.has(tool)) {
     const target = args.file_path || args.notebook_path;
     const rel = target && project.toRel(target, cwd);
-    if (rel && locked.has(rel)) return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
+    if (rel && locked.has(rel)) return lockedMessage(project, rel);
     return null;
   }
 
@@ -93,6 +96,14 @@ export function blockReason(project, input, cwd) {
     }
   }
   return null;
+}
+
+function lockedMessage(project, rel) {
+  if (project.designDir && (rel.startsWith(`${project.designDir}/`) || designProtectedPaths(project).includes(rel))) {
+    return `${rel} is part of the approved design system: tokens and generated code change only through a human (fw design reopen). Need a token that does not exist? Stop and ask for it.`;
+  }
+  if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked while the design system is approved: ask the human to change it.`;
+  return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
 }
 
 function isReportOrLock(p) {

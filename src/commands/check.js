@@ -1,8 +1,9 @@
+import { designLint, designPaths, readDesignLock } from '../lib/design.js';
 import { EXIT } from '../lib/errors.js';
-import { commitsSince, refExists } from '../lib/git.js';
+import { commitsSince, git, refExists } from '../lib/git.js';
 import { lockProblems, readLock } from '../lib/lock.js';
 import { bullets, print, warn } from '../lib/output.js';
-import { loadProject } from '../lib/project.js';
+import { CONFIG_FILE, loadProject } from '../lib/project.js';
 
 export default {
   name: 'check',
@@ -16,6 +17,10 @@ export default {
     'Also lists every lock.json changed in this branch after (or together with) code:',
     'a re-approval the reviewer should look at. It does not fail the check, since a human',
     'may reopen and re-approve a spec mid-build. Base: --base, else origin/<base>, else <base>.',
+    '',
+    'With an approved design system: fails when its locked files changed, the generated code',
+    'does not match tokens.json, or code uses a raw value DESIGN.md forbids (fw design lint).',
+    'Lists a design re-approval after code, and a "design" setting that differs from the base.',
   ],
   options: {
     base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
@@ -33,10 +38,19 @@ export default {
       problems.push(...lockProblems(project, lock, { support: false }).map((p) => `${id}: ${p}`));
     }
 
+    let design = null;
+    if (project.designDir && !positionals.length) {
+      design = readDesignLock(project);
+      if (design) problems.push(...designLint(project).problems.map((p) => `design: ${p}`));
+      else print(`fw check: the design system in ${project.designDir} is not approved yet.`);
+    }
+
     const base = values.base || [`origin/${project.config.base}`, project.config.base].find((r) => refExists(r, project.root));
     if (base && refExists(base, project.root)) {
-      const late = lateApprovals(project, commitsSince(base, project.root), locks);
+      const late = lateApprovals(project, commitsSince(base, project.root), locks, design);
       if (late.length) print(`Approvals changed after code in this branch (review them in the PR):`, ...bullets(late));
+      const moved = designSettingChange(project, base);
+      if (moved) print(`The design system setting changed in this branch (review it in the PR):`, ...bullets([moved]));
     } else {
       print(`fw check: no base branch to compare with (${values.base || `origin/${project.config.base}`}); approval history not checked.`);
     }
@@ -50,10 +64,15 @@ export default {
   },
 };
 
-/** lock.json changes in commits that come after, or carry, a change outside the feature folders and locked files. */
-export function lateApprovals(project, commits, locks) {
-  const locked = new Set([...locks.values()].flatMap((l) => [...Object.keys(l.files || {}), ...Object.keys(l.support || {})]));
-  const isCode = (p) => !p.startsWith(`${project.featuresDir}/`) && !locked.has(p);
+/**
+ * lock.json changes in commits that come after, or carry, a change outside the feature folders, the design system
+ * and locked files. `designLock`: the design system's lock, when it is approved.
+ */
+export function lateApprovals(project, commits, locks, designLock = null) {
+  const locked = new Set([...locks.values(), ...(designLock ? [designLock] : [])].flatMap((l) => [...Object.keys(l.files || {}), ...Object.keys(l.support || {})]));
+  const designDir = project.designDir && `${project.designDir}/`;
+  const isCode = (p) => !p.startsWith(`${project.featuresDir}/`) && !(designDir && p.startsWith(designDir)) && !locked.has(p);
+  const designLockPath = designLock && designPaths(project.designDir).lock;
   const late = [];
   let codeSeen = false;
   for (const c of commits) {
@@ -63,7 +82,22 @@ export function lateApprovals(project, commits, locks) {
         late.push(`${id}: ${project.feature(id).lock} changed in ${c.sha.slice(0, 12)} "${c.subject}" ${hasCode && !codeSeen ? 'together with code' : 'after code was committed'}`);
       }
     }
+    if (designLockPath && c.files.includes(designLockPath) && (codeSeen || hasCode)) {
+      late.push(`design: ${designLockPath} changed in ${c.sha.slice(0, 12)} "${c.subject}" ${hasCode && !codeSeen ? 'together with code' : 'after code was committed'}`);
+    }
     codeSeen ||= hasCode;
   }
   return late;
+}
+
+/** The "design" setting in config.json, when it differs from the base's (turning the design system off or moving it). */
+function designSettingChange(project, base) {
+  let before = null;
+  try {
+    before = JSON.parse(git(['show', `${base}:${CONFIG_FILE}`], project.root)).design ?? null;
+  } catch {
+    return null;
+  }
+  const now = project.config.design ?? null;
+  return before === now ? null : `${CONFIG_FILE}: "design" was ${JSON.stringify(before)} on ${base}, is ${JSON.stringify(now)} here`;
 }

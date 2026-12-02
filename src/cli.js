@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import approve from './commands/approve.js';
 import check from './commands/check.js';
+import design from './commands/design.js';
 import hook from './commands/hook.js';
 import init from './commands/init.js';
 import judge from './commands/judge.js';
@@ -19,6 +20,7 @@ import { print, warn } from './lib/output.js';
 /** Grouped as they appear in `fw help`. */
 const GROUPS = [
   ['Plan', [init, plan, next]],
+  ['Design system', [design]],
   ['Spec', [newFeature, lint]],
   ['Human only', [approve, reopen, signoff]],
   ['Build and verify', [verify, status, check]],
@@ -91,7 +93,8 @@ function overview() {
   lines.push(
     '',
     'Flow:',
-    '  fw init → write PLAN.md → fw plan → fw next',
+    '  fw init → (UI) fw design init → tokens → fw design build → (human) fw design approve',
+    '  write PLAN.md → fw plan → fw next',
     '  fw new <id> → spec + AC tests → fw lint <id> → (human) fw approve <id> → commit',
     '  implement → commit → fw verify <id> → evaluator agent: fw judge <id> → fw status <id> (exit 0 = done)',
     '',

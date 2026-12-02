@@ -1,3 +1,4 @@
+import { designState } from '../lib/design.js';
 import { EXIT } from '../lib/errors.js';
 import { loadPlan } from '../lib/load.js';
 import { bullets, print, printJson, table } from '../lib/output.js';
@@ -12,7 +13,8 @@ export default {
   description: [
     'With an id: done only when every AC passed in a report for exactly the code in the',
     'working tree (only report files may differ), made against the current approval.',
-    'Without an id: every feature in the plan (or every spec) and whether all are done.',
+    'Without an id: every feature in the plan (or every spec) and whether all are done,',
+    'and the design system\'s state when there is one (fw design status).',
     '',
     'Exit codes:',
     '  0  done',
@@ -44,13 +46,15 @@ function all(project, json) {
   const plan = loadPlan(project);
   const ids = plan ? buildOrder(plan).map((f) => f.id) : project.featureIds();
   const rows = ids.map((id) => ({ id, ...featureState(project, id) }));
+  const design = designState(project);
   const code = rows.every((r) => r.state === 'done')
     ? EXIT.OK
     : rows.some((r) => exitCodeFor(r.state) === EXIT.NOT_DONE) ? EXIT.NOT_DONE : EXIT.NEEDS_HUMAN;
   if (json) {
-    printJson({ done: code === EXIT.OK, features: rows });
+    printJson({ done: code === EXIT.OK, ...(design ? { design: design.state } : {}), features: rows });
     return code;
   }
+  if (design) print(`Design system: ${design.state}`, '');
   if (rows.length === 0) {
     print('No features yet.');
     return EXIT.OK;

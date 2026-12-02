@@ -1,3 +1,4 @@
+import { designLint, designState } from '../lib/design.js';
 import { EXIT, FwError } from '../lib/errors.js';
 import { dirtyPaths, head } from '../lib/git.js';
 import { loadSpec, requireCleanSpec, requireFeatureId } from '../lib/load.js';
@@ -14,7 +15,8 @@ export default {
   usage: 'fw verify <id>',
   description: [
     'Needs an approved spec, intact locked files and a clean working tree (commit first).',
-    '  1. runs the gates from config.json and every automated AC test, on this commit;',
+    '  1. runs the gates from config.json (and fw design lint, with a design system) and every',
+    '     automated AC test, on this commit;',
     '  2. writes report.json and report.md for this commit;',
     '  3. if they pass, the feature is unevaluated: start the feature-workflow:evaluator agent.',
     '     It checks each test against its Given/When/Then, drives the app as REFERENCES.md says,',
@@ -32,6 +34,8 @@ export default {
     const lock = readLock(project, id);
     if (!lock) throw new FwError(`${id} is not approved yet (no lock.json). A human runs: fw approve ${id}`, EXIT.NEEDS_HUMAN);
     const broken = lockProblems(project, lock);
+    const design = designState(project);
+    if (design?.state === 'lock-broken') broken.push(...design.reasons);
     if (broken.length) throw new FwError(`locked files changed:\n${bullets(broken).join('\n')}\nRestore them; only a human can change the spec (fw reopen).`);
 
     const reportFiles = new Set([f.report, f.reportMd]);
@@ -46,6 +50,11 @@ export default {
       print(`  gate  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${command}`);
       return { command, code: r.code, output: r.code === 0 ? '' : tail(r.output) };
     });
+    if (project.designDir) {
+      const { problems } = designLint(project);
+      print(`  gate  ${problems.length ? 'FAIL' : 'ok  '}  fw design lint`);
+      gates.push({ command: 'fw design lint', code: problems.length ? 1 : 0, output: tail(problems.join('\n')) });
+    }
 
     const results = spec.acs.map((ac) => {
       if (ac.type === 'manual') return { ...pick(ac), run: null, code: null, output: '' };

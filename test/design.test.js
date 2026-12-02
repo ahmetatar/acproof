@@ -1,0 +1,262 @@
+import assert from 'node:assert/strict';
+import { afterEach, beforeEach, describe, it } from 'node:test';
+import { globRegex, parseDesign } from '../src/lib/design.js';
+import { contrastRatio, loadTokens } from '../src/lib/tokens.js';
+import { addFeature, hookInput, makeRepo } from './helpers.js';
+
+describe('tokens', () => {
+  const load = (obj) => loadTokens(JSON.stringify(obj));
+
+  it('resolves aliases, inherited types and light/dark colors', () => {
+    const { tokens, errors } = load({
+      color: {
+        $type: 'color',
+        gray: { 900: { $value: '#111111' }, 50: { $value: '#FAFAFA' } },
+        text: { $value: { light: '{color.gray.900}', dark: '{color.gray.50}' } },
+      },
+      typography: { body: { $type: 'typography', $value: { fontFamily: 'system', fontSize: '17px', fontWeight: 'bold', lineHeight: 1.4 } } },
+    });
+    assert.deepEqual(errors, []);
+    const text = tokens.find((t) => t.path === 'color.text');
+    assert.deepEqual(text.value, { light: '#111111ff', dark: '#fafafaff' });
+    const body = tokens.find((t) => t.path === 'typography.body').value.light;
+    assert.equal(body.fontSize, 17);
+    assert.equal(body.fontWeight, 700);
+    assert.equal(body.textStyle, 'body');
+  });
+
+  it('reports cycles, unknown aliases, type mismatches and bad values by token path', () => {
+    const { errors } = load({
+      color: {
+        $type: 'color',
+        a: { $value: '{color.b}' },
+        b: { $value: '{color.a}' },
+        c: { $value: '{color.nope}' },
+        d: { $value: '{spacing.md}' },
+        e: { $value: 'red' },
+        f: { $value: { light: '#000000' } },
+      },
+      spacing: { $type: 'dimension', md: { $value: '1rem' } },
+      typography: { $type: 'typography', body: { $value: { fontFamily: 'system', fontSize: 17, fontWeight: 400, lineHeight: 22 } } },
+    });
+    const has = (re) => assert.ok(errors.some((e) => re.test(e)), `${re} in ${errors.join(' | ')}`);
+    has(/^color\.a: alias cycle: color\.a → color\.b → color\.a/);
+    has(/^color\.c: alias \{color\.nope\} names no token/);
+    has(/^color\.d: alias \{spacing\.md\} is a dimension, expected a color/);
+    has(/^color\.e: color must be #rrggbb/);
+    has(/^color\.f: a color by mode needs exactly "light" and "dark"/);
+    has(/^spacing\.md: dimension must be a number of points/);
+    has(/^typography\.body: lineHeight is a multiple of fontSize/);
+  });
+
+  it('computes WCAG contrast, compositing translucent colors', () => {
+    assert.equal(contrastRatio('#000000ff', '#ffffffff').toFixed(2), '21.00');
+    assert.equal(contrastRatio('#767676ff', '#ffffffff').toFixed(2), '4.54');
+    assert.equal(contrastRatio('#00000000', '#ffffffff').toFixed(2), '1.00', 'a transparent text color is invisible');
+  });
+});
+
+describe('DESIGN.md', () => {
+  it('reads outputs, contrast pairs, forbidden patterns and allowed paths', () => {
+    const doc = parseDesign(`## Intent\n\nCalm.\n\n## Outputs\n\n- swiftui: \`App/DS\`\n\n## Contrast\n\n- \`color.a\` on \`color.b\`: 4.5\n\n## Forbidden\n\n- \`**/*.swift\` \`UIColor\\(\`: use DS\n\n## Allowed\n\n- \`Vendor/**\`: third party\n`);
+    assert.deepEqual(doc.errors, []);
+    assert.deepEqual(doc.outputs, [{ target: 'swiftui', dir: 'App/DS' }]);
+    assert.deepEqual(doc.contrast, [{ fg: 'color.a', bg: 'color.b', min: 4.5 }]);
+    assert.ok(doc.forbidden[0].pattern.test('let c = UIColor(red: 1)'));
+    assert.ok(doc.allowed[0].files.test('Vendor/x/y.swift'));
+  });
+
+  it('flags an unfilled template, unknown targets, bad regexes and exceptions without a reason', () => {
+    const doc = parseDesign(`## Intent\n\n<What it feels like>\n\n## Outputs\n\n- android: \`app\`\n\n## Contrast\n\n## Forbidden\n\n- \`*.swift\` \`(\`: x\n\n## Allowed\n\n- \`Vendor/**\`\n`);
+    for (const re of [/Intent is not filled in/, /unknown target android/, /Contrast: list at least/, /not a valid regular expression/, /Allowed: `Vendor\/\*\*` needs a reason/]) {
+      assert.ok(doc.errors.some((e) => re.test(e)), `${re} in ${doc.errors.join(' | ')}`);
+    }
+  });
+
+  it('matches globs with **, * and {a,b}', () => {
+    const re = globRegex('**/*.{css,scss}');
+    assert.ok(re.test('a.css') && re.test('web/src/a.scss'));
+    assert.ok(!re.test('a.cssx') && !re.test('a.js'));
+    assert.ok(globRegex('src/*.js').test('src/a.js') && !globRegex('src/*.js').test('src/x/a.js'));
+  });
+});
+
+describe('fw design', () => {
+  let repo;
+  beforeEach(() => {
+    repo = makeRepo();
+  });
+  afterEach(() => repo.cleanup());
+
+  const fillIntent = () => repo.write('docs/design/DESIGN.md', repo.read('docs/design/DESIGN.md').replace(/<What the product[\s\S]*?words\.>/, 'Calm and dense.'));
+  const ready = () => {
+    assert.equal(repo.fw(['design', 'init', '--targets', 'swiftui:App/DS,css:web/styles']).code, 0);
+    fillIntent();
+    const b = repo.fw(['design', 'build']);
+    assert.equal(b.code, 0, b.out + b.err);
+  };
+  const approved = () => {
+    ready();
+    const a = repo.fw(['design', 'approve']);
+    assert.equal(a.code, 0, a.out + a.err);
+    repo.commit('design system');
+  };
+  const hook = (tool, input) => repo.fw(['hook'], { input: hookInput(repo, tool, input) });
+
+  it('init sets the folder in config.json and writes the defaults for each target', () => {
+    repo.fw(['design', 'init', '--targets', 'swiftui:App/DS']);
+    assert.equal(JSON.parse(repo.read('.feature-workflow/config.json')).design, 'docs/design');
+    const doc = repo.read('docs/design/DESIGN.md');
+    assert.match(doc, /^- swiftui: `App\/DS`$/m);
+    assert.match(doc, /^- `\*\*\/\*\.swift` `.*UIColor/m);
+    assert.doesNotMatch(doc, /\*\*\/\*\.\{css/, 'only the chosen targets');
+    assert.equal(repo.fw(['design', 'status']).code, 2);
+  });
+
+  it('build generates the code for every target and the specimen; lint is clean on the starter tokens', () => {
+    ready();
+    assert.match(repo.read('App/DS/DesignTokens.swift'), /public static let textPrimary: SwiftUI\.Color = DSColor\.make\(light: 0x111318FF, dark: 0xF5F6F8FF\)/);
+    assert.match(repo.read('web/styles/tokens.css'), /--color-text-primary: #111318;[\s\S]*prefers-color-scheme: dark[\s\S]*--color-text-primary: #f5f6f8;/);
+    assert.match(repo.read('docs/design/specimen.html'), /color\.text\.primary/);
+    assert.equal(repo.fw(['design', 'lint']).code, 0);
+  });
+
+  it('lint fails a contrast pair below its minimum, in the mode where it fails', () => {
+    ready();
+    const tokens = JSON.parse(repo.read('docs/design/tokens.json'));
+    tokens.color.text.secondary.$value.dark = '{color.palette.gray.800}';
+    repo.write('docs/design/tokens.json', JSON.stringify(tokens));
+    repo.fw(['design', 'build']);
+    const l = repo.fw(['design', 'lint']);
+    assert.equal(l.code, 1);
+    assert.match(l.err, /color\.text\.secondary on color\.surface\.base is 1\.\d\d:1 in dark mode, needs 4\.5:1/);
+    assert.doesNotMatch(l.err, /in light mode/);
+  });
+
+  it('lint fails generated code edited by hand, and raw values in the code, with file and line', () => {
+    ready();
+    repo.write('App/DS/DesignTokens.swift', `${repo.read('App/DS/DesignTokens.swift')}// tweak\n`);
+    repo.write('App/Home.swift', 'VStack(spacing: DS.Spacing.md) {\n  Text("a").foregroundStyle(.red)\n  Text("b").padding(16)\n  Text("c").padding()\n}\n');
+    repo.write('web/a.css', '.a { color: var(--color-text-primary); }\n.b { margin: 12px; }\n');
+    const l = repo.fw(['design', 'lint']);
+    assert.equal(l.code, 1);
+    assert.match(l.err, /App\/DS\/DesignTokens\.swift does not match docs\/design\/tokens\.json: run fw design build/);
+    assert.match(l.err, /App\/Home\.swift:2: .* a system color/);
+    assert.match(l.err, /App\/Home\.swift:3: .* a raw spacing/);
+    assert.match(l.err, /web\/a\.css:2: /);
+    assert.doesNotMatch(l.err, /App\/Home\.swift:[14]:|web\/a\.css:1:/);
+  });
+
+  it('an Allowed path is skipped', () => {
+    ready();
+    repo.write('Vendor/lib.swift', 'let c = UIColor(red: 1, green: 0, blue: 0, alpha: 1)\n');
+    assert.equal(repo.fw(['design', 'lint']).code, 1);
+    repo.write('docs/design/DESIGN.md', repo.read('docs/design/DESIGN.md').replace(/^## Allowed[\s\S]*$/m, '## Allowed\n\n- `Vendor/**`: third-party code\n'));
+    assert.equal(repo.fw(['design', 'lint']).code, 0);
+  });
+
+  it('approve refuses while lint fails; once approved, build is refused and status exits 0', () => {
+    repo.fw(['design', 'init', '--targets', 'swiftui:App/DS']);
+    repo.fw(['design', 'build']);
+    const a = repo.fw(['design', 'approve']);
+    assert.equal(a.code, 1);
+    assert.match(a.err, /Intent is not filled in/);
+    fillIntent();
+    repo.fw(['design', 'build']);
+    assert.equal(repo.fw(['design', 'approve']).code, 0);
+    assert.deepEqual(Object.keys(JSON.parse(repo.read('docs/design/lock.json')).files), ['App/DS/DesignTokens.swift', 'docs/design/DESIGN.md', 'docs/design/specimen.html', 'docs/design/tokens.json']);
+    assert.equal(repo.fw(['design', 'status']).code, 0);
+    assert.equal(repo.fw(['design', 'build']).code, 2);
+  });
+
+  it('features are approved only on top of an approved design system', () => {
+    ready();
+    addFeature(repo, 'search');
+    const a = repo.fw(['approve', 'search']);
+    assert.equal(a.code, 2);
+    assert.match(a.err, /design system is draft: approve it first/);
+    assert.match(repo.fw(['next']).out, /Design system: draft/);
+    repo.fw(['design', 'approve']);
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+  });
+
+  it('a changed token breaks the lock of the feature being built, and reopen lets it change', () => {
+    approved();
+    addFeature(repo, 'search');
+    repo.fw(['approve', 'search']);
+    repo.commit('approve search');
+    repo.write('docs/design/tokens.json', repo.read('docs/design/tokens.json').replace('#2457D6', '#2457D7'));
+    const s = repo.fw(['status', 'search']);
+    assert.equal(s.code, 1);
+    assert.match(s.out, /LOCK-BROKEN[\s\S]*design system: docs\/design\/tokens\.json changed after approval/);
+    assert.equal(repo.fw(['design', 'status']).code, 1);
+
+    assert.equal(repo.fw(['design', 'reopen']).code, 0);
+    assert.equal(repo.fw(['design', 'build']).code, 0);
+    assert.equal(repo.fw(['design', 'approve']).code, 0);
+    assert.doesNotMatch(repo.fw(['status', 'search']).out, /LOCK-BROKEN/);
+  });
+
+  it('verify runs fw design lint as a gate', () => {
+    approved();
+    addFeature(repo, 'search');
+    repo.fw(['approve', 'search']);
+    repo.write('feature.txt', 'on\n');
+    repo.write('App/Home.swift', 'Text("a").foregroundStyle(.red)\n');
+    repo.commit('build');
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 1);
+    assert.match(v.out, /gate {2}FAIL {2}fw design lint/);
+    assert.match(JSON.parse(repo.read('docs/features/search/report.json')).gates.at(-1).output, /App\/Home\.swift:1/);
+  });
+
+  it('the hook protects the approved design system, its generated code and config.json, and its human commands', () => {
+    ready();
+    assert.equal(hook('Edit', { file_path: `${repo.dir}/docs/design/tokens.json` }).code, 0, 'a draft is the agent\'s to edit');
+    assert.equal(hook('Write', { file_path: `${repo.dir}/docs/design/lock.json` }).code, 2);
+    repo.fw(['design', 'approve']);
+    for (const p of ['docs/design/tokens.json', 'docs/design/DESIGN.md', 'App/DS/DesignTokens.swift', 'web/styles/tokens.css', '.feature-workflow/config.json']) {
+      const r = hook('Edit', { file_path: `${repo.dir}/${p}` });
+      assert.equal(r.code, 2, p);
+    }
+    assert.match(hook('Edit', { file_path: `${repo.dir}/docs/design/tokens.json` }).err, /approved design system[\s\S]*Stop and ask/);
+    assert.equal(hook('Bash', { command: 'sed -i "" s/16/12/ docs/design/tokens.json' }).code, 2);
+    assert.equal(hook('Bash', { command: 'fw design approve' }).code, 2);
+    assert.equal(hook('Bash', { command: 'fw design reopen' }).code, 2);
+    assert.equal(hook('Bash', { command: 'fw design lint' }).code, 0);
+    assert.equal(hook('Edit', { file_path: `${repo.dir}/App/Home.swift` }).code, 0);
+  });
+
+  it('check fails on a raw value or a changed design file, and lists a design re-approval after code', () => {
+    approved();
+    repo.git('switch', '-q', '-c', 'feature/x');
+    repo.write('App/Home.swift', 'Text("a")\n');
+    repo.commit('code');
+    assert.equal(repo.fw(['check']).code, 0);
+
+    repo.write('App/Home.swift', 'Text("a").padding(16)\n');
+    const c = repo.fw(['check']);
+    assert.equal(c.code, 1);
+    assert.match(c.err, /design: App\/Home\.swift:1/);
+    repo.write('App/Home.swift', 'Text("a")\n');
+
+    repo.fw(['design', 'reopen']);
+    repo.write('docs/design/tokens.json', repo.read('docs/design/tokens.json').replace('#2457D6', '#2457D7'));
+    repo.fw(['design', 'build']);
+    repo.fw(['design', 'approve']);
+    repo.commit('re-approve design');
+    const late = repo.fw(['check']);
+    assert.equal(late.code, 0, late.err);
+    assert.match(late.out, /design: docs\/design\/lock\.json changed in [0-9a-f]{12} "re-approve design" after code was committed/);
+  });
+
+  it('check lists a design setting that differs from the base', () => {
+    approved();
+    repo.git('switch', '-q', '-c', 'feature/x');
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    delete config.design;
+    repo.write('.feature-workflow/config.json', JSON.stringify(config));
+    repo.commit('drop design');
+    assert.match(repo.fw(['check']).out, /"design" was "docs\/design" on main, is null here/);
+  });
+});

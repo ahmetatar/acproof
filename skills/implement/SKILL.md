@@ -23,3 +23,4 @@ One run builds one feature on its own branch, `feature/<id>` (config `featureBra
 - You decide how (structure, naming, internals). You never decide what: behaviour, data or scope the spec does not settle, or a "Stop and ask" case, is a stop.
 - Stop means: write what you tried, what you saw and the decision you need under "Blocked on" in `progress.md`, commit, and end your turn with the same. Do not route around a failing check or the hook.
 - Never skip, delete or weaken tests; never hide a flaky test with retries or sleeps. Find the cause.
+- With a design system, every color, font, spacing and radius comes from its tokens; `fw design lint` must stay clean. A token that does not exist is a stop (design skill), never a raw value or an edit to `docs/design`.

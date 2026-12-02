@@ -1,4 +1,5 @@
 import { EXIT } from './errors.js';
+import { designState } from './design.js';
 import { changedSince } from './git.js';
 import { lockHash, lockProblems, readLock } from './lock.js';
 import { effectiveVerdict, readReport } from './report.js';
@@ -10,6 +11,7 @@ import { effectiveVerdict, readReport } from './report.js';
  *   draft        spec.md, not approved                     → human approves (fw approve)
  *   approved     locked, not verified yet                  → agent implements, then fw verify
  *   lock-broken  a locked file changed or is missing       → agent restores it
+ *                (strict: also a locked file of the design system)
  *   stale        the report is for other code or another approval → fw verify again
  *   failing      the report has a failed check             → agent fixes, then fw verify
  *   unevaluated  tests pass, the evaluator has not judged  → the evaluator agent runs fw judge
@@ -44,6 +46,10 @@ export function featureState(project, id, { strict = false } = {}) {
   if (!lock) return { state: 'draft', reasons: [] };
 
   const broken = lockProblems(project, lock, { support: strict });
+  if (strict) {
+    const design = designState(project);
+    if (design?.state === 'lock-broken') broken.push(...design.reasons);
+  }
   if (broken.length) return { state: 'lock-broken', reasons: broken };
 
   const report = readReport(project, id);

@@ -1,6 +1,7 @@
+import { DESIGN_NEXT, designState } from '../lib/design.js';
 import { EXIT } from '../lib/errors.js';
 import { loadPlan } from '../lib/load.js';
-import { print, printJson, table } from '../lib/output.js';
+import { bullets, print, printJson, table } from '../lib/output.js';
 import { buildOrder } from '../lib/plan.js';
 import { loadProject } from '../lib/project.js';
 import { NEXT_ACTION, featureState } from '../lib/state.js';
@@ -22,6 +23,7 @@ export default {
   description: [
     'A feature is ready when every feature it depends on is done.',
     'Features listed together do not depend on each other and can be built in parallel.',
+    'With a design system that is not approved yet, it says so first: features wait for it.',
   ],
   options: {
     json: { type: 'boolean', description: 'print machine-readable output' },
@@ -29,9 +31,13 @@ export default {
   run({ values, cwd }) {
     const project = loadProject(cwd);
     const next = nextFeatures(project);
+    const design = designState(project);
     if (values.json) {
       printJson(next);
       return EXIT.OK;
+    }
+    if (design && design.state !== 'approved') {
+      print(`Design system: ${design.state}. ${DESIGN_NEXT[design.state]}`, ...bullets(design.reasons), 'Features are approved only on top of an approved design system.', '');
     }
     if (next.length === 0) {
       print(loadPlan(project) ? 'Nothing to do: every feature in the plan is done.' : `No features in ${project.planPath} yet.`);

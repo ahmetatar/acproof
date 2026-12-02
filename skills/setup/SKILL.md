@@ -20,4 +20,5 @@ Setup is done when every gate passes and every command in `REFERENCES.md` works.
 5. Fill `REFERENCES.md`: how to build, start (and tell it is ready), drive and stop the app, as native commands or the evaluator's tool calls (a tool call is a valid Start), test accounts and seed data, and what cannot be checked here. Ask the human for anything you cannot find. Never invent a command.
    Name the tools the evaluator drives the app with (`xcodebuild` and `simctl`, Playwright, curl). The `feature-workflow:evaluator` agent uses the session's tools minus the edit tools; a tool that is an MCP server goes in the project's `.mcp.json`, and only when the stack contract or the human asks for it.
 6. Run every gate and every `REFERENCES.md` command from a clean checkout; fix until all work. Commit the setup on the base branch.
+   A project with a UI gets its design system now, on the base branch, before any feature: the design skill. Setup is done when the human has run `fw design approve`.
 7. Tell the human to add `fw check` to CI next to the normal test run (CI installs the CLI with `npm install -g github:ahmetatar/feature-workflow`), and to require it.

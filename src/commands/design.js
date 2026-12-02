@@ -1,0 +1,166 @@
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { EXIT, FwError, UsageError } from '../lib/errors.js';
+import { userName } from '../lib/git.js';
+import {
+  DESIGN_NEXT, TARGETS, contrastProblems, defaultForbidden, designLint, designPaths, designState, loadDesign, readDesignLock,
+  writeDesignLock,
+} from '../lib/design.js';
+import { bullets, print, printJson, warn } from '../lib/output.js';
+import { CONFIG_FILE, loadProject } from '../lib/project.js';
+import { renderTemplate } from '../lib/templates.js';
+
+const DEFAULT_DIR = 'docs/design';
+const SUBCOMMANDS = ['init', 'build', 'lint', 'status', 'approve', 'reopen'];
+
+export default {
+  name: 'design',
+  summary: 'The design system: tokens locked by a human, code generated from them, raw values refused',
+  usage: 'fw design <init|build|lint|status|approve|reopen> [--targets <target:folder,...>] [--dir <dir>] [--json]',
+  description: [
+    'One design system per project, in docs/design: DESIGN.md (intent, outputs, contrast pairs,',
+    'forbidden raw values) and tokens.json (W3C design tokens). Once a human approves it, both and',
+    'the generated code are locked, and every feature builds on them.',
+    '',
+    '  init      create DESIGN.md and tokens.json, and set "design" in config.json.',
+    `            --targets ${Object.keys(TARGETS).map((t) => `${t}:<folder>`).join(',')} fills ## Outputs and the default ## Forbidden.`,
+    '  build     check the tokens, then generate the code for every target and specimen.html.',
+    '            Refused once approved.',
+    '  lint      tokens and DESIGN.md are valid, contrast pairs pass in light and dark mode,',
+    '            generated code matches tokens.json, the lock is intact, and no code outside the',
+    '            design system uses a raw value ## Forbidden names. fw verify runs it as a gate.',
+    '  status    no-design, draft, lock-broken or approved (exit 0 only when approved).',
+    '  approve   human only: lint must pass; writes lock.json. Features can be approved after it.',
+    '  reopen    human only: removes lock.json so the design system can change; approve it again after.',
+  ],
+  options: {
+    targets: { type: 'string', description: 'init: comma-separated <target>:<folder> (targets: swiftui, css)' },
+    dir: { type: 'string', description: `init: the design system's folder (default: ${DEFAULT_DIR})` },
+    json: { type: 'boolean', description: 'status: print machine-readable output' },
+  },
+  run({ positionals, values, cwd }) {
+    const [sub] = positionals;
+    if (!SUBCOMMANDS.includes(sub)) throw new UsageError(`a subcommand is needed (${SUBCOMMANDS.join(', ')}). Usage: ${this.usage}`);
+    const project = loadProject(cwd);
+    if (sub === 'init') return init(project, values);
+    if (!project.designDir) throw new FwError(`no design system here ("design" is not set in ${CONFIG_FILE}). Start one with: fw design init`);
+    return { build, lint, status, approve, reopen }[sub](project, values);
+  },
+};
+
+function init(project, values) {
+  const targets = parseTargets(values.targets);
+  const dir = project.designDir || (values.dir || DEFAULT_DIR).replace(/\/+$/, '');
+  if (project.designDir && values.dir && values.dir.replace(/\/+$/, '') !== project.designDir) {
+    throw new FwError(`the design system is already in ${project.designDir} (${CONFIG_FILE}).`);
+  }
+  const created = [];
+  if (!project.designDir) {
+    const configAbs = project.abs(CONFIG_FILE);
+    const config = JSON.parse(readFileSync(configAbs, 'utf8'));
+    config.design = dir;
+    writeFileSync(configAbs, `${JSON.stringify(config, null, 2)}\n`);
+    created.push(`${CONFIG_FILE} ("design": "${dir}")`);
+  }
+  const paths = designPaths(dir);
+  const outputs = targets.length ? targets.map((t) => `- ${t.target}: \`${t.dir}\``).join('\n') : '- <target>: `<folder>`';
+  const files = {
+    [paths.doc]: renderTemplate('design/DESIGN.md', { outputs, forbidden: defaultForbidden(targets.map((t) => t.target)).join('\n') }),
+    [paths.tokens]: renderTemplate('design/tokens.json'),
+  };
+  for (const [rel, content] of Object.entries(files)) {
+    if (project.exists(rel)) continue;
+    mkdirSync(dirname(project.abs(rel)), { recursive: true });
+    writeFileSync(project.abs(rel), content);
+    created.push(rel);
+  }
+  print(created.length ? ['Created:', ...bullets(created)].join('\n') : 'The design system exists; nothing to create.');
+  print(
+    '',
+    'Next:',
+    `  1. With the human: fill ## Intent, then replace the starter tokens in ${paths.tokens} with their choices.`,
+    '  2. fw design build, then fw design lint until clean.',
+    `  3. The human reads ${paths.specimen} and runs fw design approve.`,
+  );
+  return EXIT.OK;
+}
+
+function build(project) {
+  const state = designState(project).state;
+  if (state === 'approved' || state === 'lock-broken') {
+    throw new FwError('the design system is approved and locked. Only a human changes it: fw design reopen, then build again.', EXIT.NEEDS_HUMAN);
+  }
+  const design = loadDesign(project);
+  if (!design.buildable) {
+    warn('fw design build: nothing generated:', ...bullets(design.problems));
+    return EXIT.NOT_DONE;
+  }
+  for (const [rel, content] of design.generated) {
+    mkdirSync(dirname(project.abs(rel)), { recursive: true });
+    writeFileSync(project.abs(rel), content);
+  }
+  print('Generated:', ...bullets([...design.generated.keys()]));
+  const left = [...design.problems, ...contrastProblems(design.doc, design.tokens)];
+  if (left.length) {
+    warn('Still to fix before approval:', ...bullets(left));
+    return EXIT.NOT_DONE;
+  }
+  print(`Next: fw design lint, then the human reads ${design.paths.specimen} and runs fw design approve.`);
+  return EXIT.OK;
+}
+
+function lint(project) {
+  const { problems } = designLint(project);
+  if (problems.length) {
+    warn(`fw design lint: ${problems.length} problem${problems.length === 1 ? '' : 's'}:`, ...bullets(problems));
+    warn('Generated code: fw design build. Raw values: use the tokens. A token that does not exist yet is a question for the human, not a new value.');
+    return EXIT.NOT_DONE;
+  }
+  print('fw design lint: clean.');
+  return EXIT.OK;
+}
+
+function status(project, values) {
+  const { state, reasons } = designState(project);
+  const code = state === 'approved' ? EXIT.OK : state === 'lock-broken' ? EXIT.NOT_DONE : EXIT.NEEDS_HUMAN;
+  if (values.json) {
+    printJson({ state, approved: state === 'approved', reasons, next: DESIGN_NEXT[state] });
+    return code;
+  }
+  print(`design system: ${state.toUpperCase()}`, ...bullets(reasons));
+  if (state !== 'approved') print(`Next: ${DESIGN_NEXT[state]}`);
+  return code;
+}
+
+function approve(project) {
+  if (!project.exists(designPaths(project.designDir).doc)) throw new FwError('there is no DESIGN.md to approve yet (fw design init).');
+  const lock = readDesignLock(project);
+  const result = designLint(project, { checkLock: false });
+  if (result.problems.length) {
+    warn('Not approved:', ...bullets(result.problems));
+    return EXIT.NOT_DONE;
+  }
+  const files = writeDesignLock(project, result.design, userName(project.root));
+  print(
+    `${lock ? 'Re-approved' : 'Approved'} the design system: ${files.length} files locked in ${result.design.paths.lock}.`,
+    'Commit them with lock.json. Features can now be approved on top of it.',
+  );
+  return EXIT.OK;
+}
+
+function reopen(project) {
+  const { lock } = designPaths(project.designDir);
+  if (!project.exists(lock)) throw new FwError('the design system is not approved; nothing to reopen.');
+  rmSync(project.abs(lock));
+  print('Reopened the design system: change DESIGN.md or tokens.json, fw design build, then fw design approve.');
+  return EXIT.OK;
+}
+
+function parseTargets(value) {
+  if (!value) return [];
+  return value.split(',').map((s) => s.trim()).filter(Boolean).map((pair) => {
+    const m = /^([a-z]+):(.+)$/.exec(pair);
+    if (!m || !TARGETS[m[1]]) throw new UsageError(`--targets: "${pair}" is not <target>:<folder> with target ${Object.keys(TARGETS).join(' or ')}`);
+    return { target: m[1], dir: m[2].trim().replace(/\/+$/, '') };
+  });
+}

@@ -12,6 +12,7 @@ The ACs in `spec.md` are the only definition of done. After `fw approve` they an
 3. One `## AC-NN: <behaviour>` per observable behaviour, with Type, Test, Run and Given / When / Then. Then is something you can see from outside: text on screen, status and body, a stored record.
    Cover every scope item and every edge case listed. Prefer `e2e` for anything a user sees; `manual` only for what no tool here can drive.
    Never write an AC that a later feature would make false (that something does not exist yet).
+   With a design system, Contracts names the semantic tokens a visible result depends on ("the error text uses `color.feedback.danger`"), never a raw value; a token that does not exist is a question for the human (design skill).
 4. Write each AC's test now, before the code, using only what the Contracts section names (routes, accessibility identifiers, data-testid). The test performs the When and asserts the full Then. `Run` runs just that test.
    Under `## Test support`, `- Locked:` lists every file the tests rely on besides their own: runner config, helpers, fixtures, seed data. They are locked with the tests, so the build cannot weaken a test through them. `—` when there are none.
 5. `fw lint <id>` until clean. Then start the `feature-workflow:spec-reviewer` agent with the feature id; fix what it finds, or show the human why not.

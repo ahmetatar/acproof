@@ -25,6 +25,8 @@ Then in a project: `fw init`, or ask Claude to "set up the feature workflow".
 
 | Step | Who | Command | Result |
 |---|---|---|---|
+| Design (UI) | agent + human | `fw design init`, `fw design build`, `fw design lint` | `docs/design`: tokens chosen with the human, code generated from them |
+| Approve design | **human** | `fw design approve` | tokens, `DESIGN.md` and generated code locked; features can be approved now |
 | Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends on`, build order |
 | Spec | agent + human | `fw new <id>`, `fw lint <id>` | `spec.md` with ACs, and each AC's test written before the code |
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
@@ -69,6 +71,38 @@ Then the row for order 1001 is shown with status "Shipped"
 
 `manual` ACs (real device, real payment) are never passed by the evaluator: a human checks them and
 runs `fw signoff <id> <AC> --note "..."`.
+
+## Design system
+
+A UI project settles its design system once, with the human, before any feature (design skill), and the agent
+cannot change it afterwards.
+
+```
+docs/design/
+  DESIGN.md       intent, ## Outputs, ## Contrast, ## Forbidden, ## Allowed             (locked)
+  tokens.json     W3C design tokens: palette, semantic colors (light/dark), typography,
+                  spacing, radius, motion; the only source of these values               (locked)
+  specimen.html   every token and contrast check on one page, for the human              (generated, locked)
+  lock.json       sha256 of all of the above and the generated code   (written by fw design approve)
+```
+
+- **One source, generated code.** `fw design build` writes each target's code from `tokens.json`:
+  `swiftui` (`DesignTokens.swift`: `DS.Color`, `DS.Typography`, `DS.Spacing` …) and `css` (`tokens.css`, custom
+  properties with a dark-mode block). `fw design lint` fails generated code that no longer matches.
+- **Checked, not trusted.** Aliases resolve, types match, no cycles; every `## Contrast` pair meets its WCAG ratio
+  in light and dark mode.
+- **Locked.** `fw design approve` (human only) locks it; `fw approve <id>` refuses features until then. The hook
+  blocks edits to the locked files and to `config.json` (so `"design"` cannot be switched off); a changed file makes
+  the feature being built `lock-broken`. `fw design reopen` (human only) unlocks it.
+- **Used, not bypassed.** `## Forbidden` lists raw values as `glob` + regex (defaults per target: `Color(red:`,
+  `.foregroundStyle(.red)`, `.font(.system(`, `.padding(16)`, `#ff0000`, `margin: 12px`, Tailwind `bg-[#…]`).
+  `fw design lint` fails each match outside the design system and `## Allowed`, by file and line. `fw verify` runs it
+  as a gate; `fw check` runs it in CI and lists a design re-approval after code, or a changed `"design"` setting.
+- **A new token is a human's decision.** The agent stops and asks; the human reopens, the design skill changes the
+  tokens on the feature's branch, the human approves again, and the PR shows it.
+
+Limits: the regexes see one line at a time, so a value assembled at runtime gets past them; that a feature used the
+right semantic token (`danger`, not `success`) is for the spec's Contracts and the evaluator.
 
 ## State
 
@@ -126,6 +160,7 @@ Use auto mode for unattended runs.
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
 | `check [--base <ref>]` | CI: specs and AC tests match their approval; lists approvals changed after code |
+| `design <sub>` | design system: `init`, `build`, `lint`, `status`; human: `approve`, `reopen` |
 | `hook` | Claude Code PreToolUse and Stop hook |
 
 ## How the agent is kept honest
@@ -137,7 +172,7 @@ Use auto mode for unattended runs.
   and `fw check` looks only at specs and AC tests.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
   records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC.
-- **The hook** blocks edits to locked files, lock and report files, the human-only commands, and `fw judge`
+- **The hook** blocks edits to locked files (the approved design system too), lock and report files, the human-only commands, and `fw judge`
   outside the evaluator agent (it reads `agent_type` from the hook input).
 - **The loop** (Stop hook) does not let the agent declare done early: it ends its turn only when `fw status` says done or a human is needed.
 
@@ -158,9 +193,10 @@ bin/fw.js              entry point (npm)
 bin/fw                 entry point on the agent's PATH (plugin bin/)
 src/cli.js             argument parsing, dispatch, help
 src/commands/*.js      one file per command
-src/lib/*.js           plan, spec, lock, report, state, evaluator, git, project, run
-templates/             PLAN.md, REFERENCES.md, feature/spec.md, feature/tasks.md, feature/progress.md
-skills/                setup, plan, spec, implement, verify
+src/lib/*.js           plan, spec, lock, report, state, evaluator, git, project, run, design, tokens
+src/lib/gen/*.js       design system code generators: swiftui, css, specimen
+templates/             PLAN.md, REFERENCES.md, feature/*, design/DESIGN.md, design/tokens.json
+skills/                setup, design, plan, spec, implement, verify
 skills/setup/stacks/   stack contracts: tools, layout, gates and REFERENCES per project type (ios, node-api)
 agents/                spec-reviewer.md, evaluator.md
 hooks/hooks.json

@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { designProtectedPaths } from './design.js';
 import { FwError } from './errors.js';
+import { CONFIG_FILE } from './project.js';
 
 /**
  * lock.json freezes a feature's done criteria when a human approves them:
@@ -67,10 +69,12 @@ export function lockProblems(project, lock, { support = true } = {}) {
 
 /**
  * Every repo-relative path an agent must not write: spec.md and AC tests of approved features, lock and report files,
- * and the support files of every feature in `openIds` (not done yet).
+ * the support files of every feature in `openIds` (not done yet), and the design system's lock;
+ * once the design system is approved, its locked files and config.json too (removing "design" would switch it off).
  */
 export function protectedPaths(project, openIds = new Set()) {
-  const paths = new Set();
+  const paths = new Set(designProtectedPaths(project));
+  if (paths.size > 1) paths.add(CONFIG_FILE);
   for (const id of project.featureIds()) {
     const f = project.feature(id);
     paths.add(f.lock).add(f.report).add(f.reportMd);

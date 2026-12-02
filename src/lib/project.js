@@ -16,6 +16,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   loop: true,
   /** The run's cap: how many times the Stop hook sends the agent back in one session. */
   maxIterations: 10,
+  /** The design system's folder (fw design init sets it), or null for a project without one. */
+  design: null,
 });
 
 /** The files of one feature, relative to the repository root. */
@@ -39,6 +41,7 @@ class Project {
     this.featuresDir = config.featuresDir.replace(/\/+$/, '');
     this.planPath = `${this.featuresDir}/PLAN.md`;
     this.referencesPath = `${this.featuresDir}/REFERENCES.md`;
+    this.designDir = typeof config.design === 'string' && config.design.trim() ? config.design.trim().replace(/\/+$/, '') : null;
   }
 
   abs(rel) {
