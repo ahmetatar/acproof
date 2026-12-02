@@ -46,8 +46,7 @@ export function stageRoots(project, roots) {
 /**
  * Runs `fn(swapped)` with the approved test roots of `lock` in the working tree, then puts the working tree's back
  * (uncommitted changes in them included). `swapped`: the roots that differed. Ignored files are left alone.
- * Ctrl-C or SIGTERM during the run stops the test, puts the roots back, then exits. A run killed outright (SIGKILL)
- * leaves a marker; the next run puts the roots back, if nothing touched them since.
+ * A run killed before it puts them back leaves a marker; the next run puts them back, if nothing touched them since.
  */
 export function withApprovedTests(project, id, lock, fn) {
   restoreTests(project);
@@ -66,8 +65,7 @@ export function withApprovedTests(project, id, lock, fn) {
   }
   const from = pick(now, swapped);
   const to = pick(approved, swapped);
-  holdSignals();
-  writeFileSync(markerPath(project), `${JSON.stringify({ pid: process.pid, from, to })}\n`);
+  writeFileSync(markerPath(project), `${JSON.stringify({ from, to })}\n`);
   try {
     swap(project, from, to);
     return fn(swapped);
@@ -79,15 +77,12 @@ export function withApprovedTests(project, id, lock, fn) {
 
 /**
  * Puts the working tree's test roots back after a run that was killed mid-swap. True when it did.
- * Refuses while that run is still going, and when the swapped roots changed since: putting them back would overwrite that work.
+ * Refuses when the swapped roots changed since: putting them back would overwrite that work.
  */
 export function restoreTests(project) {
   const marker = readMarker(project);
   if (!marker) return false;
   const file = markerPath(project);
-  if (marker.pid !== process.pid && alive(marker.pid)) {
-    throw new FwError(`another fw run (pid ${marker.pid}) has the approved test roots in place; wait until it ends.`);
-  }
   const roots = Object.keys(marker.to);
   const now = snapshotRoots(project, roots);
   const changed = roots.filter((r) => !same(now[r], marker.to[r]));
@@ -143,30 +138,6 @@ export function requireRoots(project, spec) {
   return roots;
 }
 
-let signalsHeld = false;
-let signalCode = null;
-
-/**
- * Keeps Ctrl-C and SIGTERM from killing fw while the approved roots are in place: the finally block puts them back
- * first. Node delivers a signal that came during a running test only after the event loop turns: interruptedExit.
- */
-function holdSignals() {
-  if (signalsHeld) return;
-  signalsHeld = true;
-  for (const [signal, code] of [['SIGINT', 130], ['SIGTERM', 143], ['SIGHUP', 129]]) {
-    process.on(signal, () => {
-      signalCode ??= code;
-    });
-  }
-}
-
-/** The exit code of a stop signal fw held back while the roots were swapped, or null. Call once the command ends. */
-export async function interruptedExit() {
-  if (!signalsHeld) return null;
-  await new Promise((resolve) => setImmediate(resolve));
-  return signalCode;
-}
-
 function readMarker(project) {
   const file = markerPath(project);
   if (!existsSync(file)) return null;
@@ -174,16 +145,6 @@ function readMarker(project) {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     throw new FwError(`${file} is not valid JSON: put the test roots back by hand (git status), then delete it.`, EXIT.NEEDS_HUMAN);
-  }
-}
-
-function alive(pid) {
-  if (!Number.isInteger(pid)) return false;
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (e) {
-    return e.code === 'EPERM';
   }
 }
 

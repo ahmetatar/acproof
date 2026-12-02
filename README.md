@@ -180,11 +180,9 @@ Use auto mode for unattended runs.
   working tree's roots, run the AC tests, and put the working tree back (uncommitted work included), so weakening
   a tracked helper after approval changes no verdict. Nothing else is locked: the agent and later features change
   helpers freely.
-- **Interrupted runs.** Ctrl-C or SIGTERM during the AC tests stops them, puts the roots back, then exits (130/143).
-  A run killed outright leaves a marker in `.git`: the next `fw verify` or `fw gates` puts the roots back, unless they
-  changed since, in which case it stops (exit 2) and prints how to recover the pre-run roots. While the marker is
-  there, the hook blocks `git add`, `git commit` and `git stash`, and the Stop hook tells the agent to run `fw gates`.
-  A second fw run waits for the first: it will not swap roots another live run has in place.
+- **Interrupted runs.** A run stopped mid-test (Ctrl-C, a timeout) leaves a marker in `.git`: the next `fw verify`
+  or `fw gates` puts the roots back, unless they changed since, in which case it stops (exit 2) and prints how to
+  recover the pre-run roots. Until then the Stop hook tells the agent to run `fw gates`.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
   records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC.
 - **The hook** blocks edits to locked files (the approved design system too), lock and report files, the human-only commands, and `fw judge`
@@ -201,7 +199,7 @@ Test code outside `testRoots` runs as the working tree has it, and so do files t
 root (`package.json`, `tsconfig.json`, an `.xcodeproj`) is outside the roots unless listed.
 `fw verify` needs the approved objects in the repository. They live in the branch's history, so CI needs the full
 history (`fetch-depth: 0`): `fw check` fails a branch whose new approval records roots it does not contain, and
-`fw status <id>` turns `needs-human`. A deleted, squash-merged branch cannot re-verify an old approval.
+`fw verify` asks a human (exit 2). A deleted, squash-merged branch cannot re-verify an old approval.
 A lock from before test roots (no `"tests"` in `lock.json`) makes `fw verify` and `fw gates <id>` ask for a new
 approval; features already done stay done. An agent that rewrites
 `lock.json` itself is not stopped, but `fw check` shows the changed approval in the PR.

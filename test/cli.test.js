@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { existsSync, writeFileSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { PASS, addFeature, approvedFeature, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
@@ -469,7 +469,6 @@ describe('lock', () => {
     repo.git('rm', '-q', 'kill-me');
     repo.git('commit', '-q', '-m', 'no more kills');
   };
-  const marker = () => `${repo.dir}/.git/fw-test-swap`;
 
   it('puts the working tree back after a run that was killed mid-swap', () => {
     interruptedRun('KILL');
@@ -480,14 +479,7 @@ describe('lock', () => {
     assert.equal(repo.read('tests/helper.sh'), 'echo changed\n');
   });
 
-  it('puts the working tree back before it exits on Ctrl-C or SIGTERM', () => {
-    const v = interruptedRun('INT');
-    assert.equal(v.code, 130);
-    assert.equal(repo.read('tests/helper.sh'), 'echo changed\n');
-    assert.equal(existsSync(marker()), false);
-  });
-
-  it('will not overwrite roots that changed after an interrupted run, and blocks committing them', () => {
+  it('will not overwrite roots that changed after an interrupted run', () => {
     interruptedRun('KILL');
     noMoreKills();
     repo.write('tests/helper.sh', 'echo newer work\n');
@@ -496,16 +488,6 @@ describe('lock', () => {
     assert.match(v.err, /tests changed since: fw will not overwrite that/);
     assert.match(v.err, /git archive [0-9a-f]{40} \| tar -x -C tests/);
     assert.equal(repo.read('tests/helper.sh'), 'echo newer work\n');
-    const commit = repo.fw(['hook'], { input: hookInput(repo, 'Bash', { command: 'git commit -am wip' }) });
-    assert.equal(commit.code, 2);
-    assert.match(commit.err, /Run fw gates first/);
-  });
-
-  it('leaves the roots alone while another fw run has them swapped', () => {
-    withHelper();
-    writeFileSync(marker(), JSON.stringify({ pid: process.pid, from: {}, to: {} }));
-    const g = repo.fw(['gates', 'search']);
-    assert.match(g.err, new RegExp(`another fw run \\(pid ${process.pid}\\)`));
   });
 
   it('refuses overlapping test roots', () => {
@@ -536,7 +518,7 @@ describe('lock', () => {
     assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), false);
   });
 
-  it('needs a human when the approved roots are not in the repository; fw check fails the branch', () => {
+  it('verify needs a human when the approved roots are not in the repository; fw check fails the branch', () => {
     repo.git('switch', '-q', '-c', 'feature/search');
     withHelper();
     const path = 'docs/features/search/lock.json';
@@ -547,8 +529,6 @@ describe('lock', () => {
     const v = repo.fw(['verify', 'search']);
     assert.equal(v.code, 2);
     assert.match(v.err, /the approved tests \(ffffffffffff\) is not in this repository/);
-    const s = repo.fw(['status', 'search']);
-    assert.equal(s.code, 2);
     const c = repo.fw(['check']);
     assert.equal(c.code, 1);
     assert.match(c.err, /search: the approved test roots are not in this branch/);

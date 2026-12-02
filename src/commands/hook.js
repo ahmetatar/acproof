@@ -16,7 +16,6 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const HUMAN_ONLY = /\b(?:fw|feature-workflow|fw\.js)\s+(approve|reopen|signoff|design\s+approve|design\s+reopen)\b/;
 const RUNS_VERIFY = /\b(?:fw|feature-workflow|fw\.js)\s+verify\b/;
 const RUNS_JUDGE = /\b(?:fw|feature-workflow|fw\.js)\s+judge\b/;
-const STAGES = /\bgit\s+(?:commit|add|stash)\b/;
 /** The evaluator agent, as Claude Code names it in hook input: `evaluator` or `feature-workflow:evaluator`. */
 const EVALUATOR = /^(?:feature-workflow:)?evaluator$/;
 /** Shell constructs that can write a file named in the same command. */
@@ -87,9 +86,6 @@ export function blockReason(project, input, cwd) {
     const command = String(args.command || '');
     const human = HUMAN_ONLY.exec(command);
     if (human) return `fw ${human[1]} is for the human. Stop and ask them to run it.`;
-    if (STAGES.test(command) && swapPending(project)) {
-      return 'an interrupted fw run left the approved test roots in place of yours. Run fw gates first: it puts yours back. Do not commit the approved copies.';
-    }
     const isEvaluator = EVALUATOR.test(input.agent_type || '');
     if (isEvaluator && RUNS_VERIFY.test(command)) return 'the evaluator does not run fw verify.';
     if (RUNS_JUDGE.test(command)) {
