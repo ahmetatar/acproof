@@ -1,4 +1,5 @@
-import { designLint, designState } from '../lib/design.js';
+import { designState } from '../lib/design.js';
+import { runGates } from '../lib/gates.js';
 import { EXIT, FwError } from '../lib/errors.js';
 import { dirtyPaths, head } from '../lib/git.js';
 import { loadSpec, requireCleanSpec, requireFeatureId } from '../lib/load.js';
@@ -45,16 +46,7 @@ export default {
     const commit = head(project.root);
     print(`Verifying ${id} at ${commit.slice(0, 12)}`);
 
-    const gates = project.config.gates.map((command) => {
-      const r = runShell(command, { cwd: project.root });
-      print(`  gate  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${command}`);
-      return { command, code: r.code, output: r.code === 0 ? '' : tail(r.output) };
-    });
-    if (project.designDir) {
-      const { problems } = designLint(project);
-      print(`  gate  ${problems.length ? 'FAIL' : 'ok  '}  fw design lint`);
-      gates.push({ command: 'fw design lint', code: problems.length ? 1 : 0, output: tail(problems.join('\n')) });
-    }
+    const gates = runGates(project);
 
     const results = spec.acs.map((ac) => {
       if (ac.type === 'manual') return { ...pick(ac), run: null, code: null, output: '' };

@@ -1,5 +1,6 @@
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { EXIT, FwError } from '../lib/errors.js';
+import { BRANCH_ACTION, switchToFeature } from '../lib/git.js';
 import { loadPlan, requireFeatureId } from '../lib/load.js';
 import { print } from '../lib/output.js';
 import { ID_PATTERN } from '../lib/plan.js';
@@ -8,10 +9,12 @@ import { renderTemplate } from '../lib/templates.js';
 
 export default {
   name: 'new',
-  summary: 'Create a feature folder with spec.md, tasks.md and progress.md',
+  summary: 'Switch to the feature branch and create spec.md, tasks.md and progress.md',
   usage: 'fw new <id> [--title <title>]',
   description: [
     'With a PLAN.md, the id must be a feature in it; the title comes from the plan.',
+    'First switches to the feature\'s branch, feature/<id>, creating it from the base (as fw start):',
+    'the spec, the build and the PR share that branch.',
   ],
   options: {
     title: { type: 'string', description: 'feature title (default: from the plan, else the id)' },
@@ -27,6 +30,10 @@ export default {
 
     const f = project.feature(id);
     if (project.exists(f.spec)) throw new FwError(`${f.spec} already exists.`);
+
+    const { branch, action } = switchToFeature(project, id);
+    print(`${BRANCH_ACTION[action]} ${branch}.`);
+    if (project.exists(f.spec)) throw new FwError(`${f.spec} already exists on ${branch}.`);
 
     const vars = { id, title: values.title || planned?.title || id, scope: planned?.scope || '' };
     mkdirSync(project.abs(f.dir), { recursive: true });

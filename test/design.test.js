@@ -197,6 +197,34 @@ describe('fw design', () => {
     assert.doesNotMatch(repo.fw(['status', 'search']).out, /LOCK-BROKEN/);
   });
 
+  it('tokens prints each token resolved in light and dark mode, for a token or a group', () => {
+    ready();
+    let r = repo.fw(['design', 'tokens', 'color.feedback.danger']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^color\.feedback\.danger +color +#c62828 +#ff8a80$/m);
+    assert.deepEqual(JSON.parse(repo.fw(['design', 'tokens', 'color.text.primary', '--json']).out), [
+      { path: 'color.text.primary', type: 'color', light: '#111318ff', dark: '#f5f6f8ff' },
+    ]);
+    r = repo.fw(['design', 'tokens', 'color.feedback', '--json']);
+    assert.deepEqual(JSON.parse(r.out).map((t) => t.path), ['color.feedback.danger', 'color.feedback.success']);
+    assert.equal(repo.fw(['design', 'tokens', 'color.feed']).code, 1, 'a group is a whole name, not a prefix');
+    repo.write('docs/design/tokens.json', '{ "color": { "x": { "y": { "$value": "{color.nope}", "$type": "color" } } } }');
+    r = repo.fw(['design', 'tokens']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /does not load:[\s\S]*color\.x\.y: alias \{color\.nope\} names no token/);
+  });
+
+  it('lint fails a spec that names a token the design system does not have', () => {
+    ready();
+    addFeature(repo, 'search', {
+      extra: '\nUses `color.feedback.danger`, the `color.feedback` group, `spacing.md`, `order.status` and `tokens.json`;\nalso `color.feedback.warning` and `spacing.huge`.\n',
+    });
+    const r = repo.fw(['lint', 'search']);
+    assert.equal(r.code, 1);
+    const named = [...r.err.matchAll(/names the token `([^`]+)`/g)].map((m) => m[1]);
+    assert.deepEqual(named, ['color.feedback.warning', 'spacing.huge']);
+  });
+
   it('verify runs fw design lint as a gate', () => {
     approved();
     addFeature(repo, 'search');

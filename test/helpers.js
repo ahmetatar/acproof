@@ -101,3 +101,7 @@ export function hookInput(repo, tool, toolInput, extra = {}) {
 export function stopInput(repo, session = 's1') {
   return JSON.stringify({ cwd: repo.dir, hook_event_name: 'Stop', session_id: session, stop_hook_active: false });
 }
+
+export function sessionStartInput(repo, session = 's1') {
+  return JSON.stringify({ cwd: repo.dir, hook_event_name: 'SessionStart', session_id: session, source: 'startup' });
+}

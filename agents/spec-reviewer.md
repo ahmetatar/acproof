@@ -27,7 +27,7 @@ Report each problem you find:
 7. **Unlocked support**: a file the AC tests import, configure or seed from (runner config, helper, fixture)
    that `## Test support` does not list under `- Locked:`.
 8. **Design**: with a design system (`docs/design/DESIGN.md`), a visible result that depends on a color, font,
-   spacing or radius but names a raw value, or no token; or a token `docs/design/tokens.json` does not have.
+   spacing or radius but names a raw value, or no token.
 
 Answer with a list: `<AC-NN or section>: <problem> — <concrete fix>`. If you find nothing, say
 `No problems found` and name what you checked. Do not praise; do not rewrite the spec.

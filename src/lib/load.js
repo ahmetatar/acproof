@@ -1,4 +1,6 @@
+import { designPaths } from './design.js';
 import { FwError, UsageError } from './errors.js';
+import { loadTokens } from './tokens.js';
 import { parsePlan, validatePlan } from './plan.js';
 import { lintSpec, parseSpec } from './spec.js';
 
@@ -22,7 +24,16 @@ export function loadSpec(project, id) {
 
 /** Lint problems of a feature's spec. */
 export function specErrors(project, id, spec) {
-  return lintSpec(spec, { id, hasReferences: project.exists(project.referencesPath) });
+  return lintSpec(spec, { id, hasReferences: project.exists(project.referencesPath), tokens: tokenPaths(project) });
+}
+
+/** The design system's token paths, or null without one (or when tokens.json does not load: fw design lint says why). */
+function tokenPaths(project) {
+  if (!project.designDir) return null;
+  const text = project.read(designPaths(project.designDir).tokens);
+  if (text == null) return null;
+  const { tokens, errors } = loadTokens(text);
+  return errors.length ? null : new Set(tokens.map((t) => t.path));
 }
 
 /** Throws unless the feature's spec lints clean. */

@@ -6,17 +6,18 @@ import {
   DESIGN_NEXT, TARGETS, contrastProblems, defaultForbidden, designLint, designPaths, designState, loadDesign, readDesignLock,
   writeDesignLock,
 } from '../lib/design.js';
-import { bullets, print, printJson, warn } from '../lib/output.js';
+import { bullets, print, printJson, table, warn } from '../lib/output.js';
 import { CONFIG_FILE, loadProject } from '../lib/project.js';
+import { loadTokens } from '../lib/tokens.js';
 import { renderTemplate } from '../lib/templates.js';
 
 const DEFAULT_DIR = 'docs/design';
-const SUBCOMMANDS = ['init', 'build', 'lint', 'status', 'approve', 'reopen'];
+const SUBCOMMANDS = ['init', 'build', 'lint', 'status', 'tokens', 'approve', 'reopen'];
 
 export default {
   name: 'design',
   summary: 'The design system: tokens locked by a human, code generated from them, raw values refused',
-  usage: 'fw design <init|build|lint|status|approve|reopen> [--targets <target:folder,...>] [--dir <dir>] [--json]',
+  usage: 'fw design <init|build|lint|status|tokens|approve|reopen> [<token>] [--targets <target:folder,...>] [--dir <dir>] [--json]',
   description: [
     'One design system per project, in docs/design: DESIGN.md (intent, outputs, contrast pairs,',
     'forbidden raw values) and tokens.json (W3C design tokens). Once a human approves it, both and',
@@ -30,13 +31,15 @@ export default {
     '            generated code matches tokens.json, the lock is intact, and no code outside the',
     '            design system uses a raw value ## Forbidden names. fw verify runs it as a gate.',
     '  status    no-design, draft, lock-broken or approved (exit 0 only when approved).',
+    '  tokens    every token with its value resolved (aliases followed) in light and dark mode;',
+    '            with a token or group name (color.feedback), only those. What the app must show.',
     '  approve   human only: lint must pass; writes lock.json. Features can be approved after it.',
     '  reopen    human only: removes lock.json so the design system can change; approve it again after.',
   ],
   options: {
     targets: { type: 'string', description: 'init: comma-separated <target>:<folder> (targets: swiftui, css)' },
     dir: { type: 'string', description: `init: the design system's folder (default: ${DEFAULT_DIR})` },
-    json: { type: 'boolean', description: 'status: print machine-readable output' },
+    json: { type: 'boolean', description: 'status, tokens: print machine-readable output' },
   },
   run({ positionals, values, cwd }) {
     const [sub] = positionals;
@@ -44,7 +47,7 @@ export default {
     const project = loadProject(cwd);
     if (sub === 'init') return init(project, values);
     if (!project.designDir) throw new FwError(`no design system here ("design" is not set in ${CONFIG_FILE}). Start one with: fw design init`);
-    return { build, lint, status, approve, reopen }[sub](project, values);
+    return { build, lint, status, tokens, approve, reopen }[sub](project, values, positionals.slice(1));
   },
 };
 
@@ -130,6 +133,29 @@ function status(project, values) {
   print(`design system: ${state.toUpperCase()}`, ...bullets(reasons));
   if (state !== 'approved') print(`Next: ${DESIGN_NEXT[state]}`);
   return code;
+}
+
+function tokens(project, values, [name]) {
+  const file = designPaths(project.designDir).tokens;
+  const text = project.read(file);
+  if (text == null) throw new FwError(`${file} is missing (fw design init).`);
+  const { tokens: all, errors } = loadTokens(text);
+  if (errors.length) {
+    warn(`fw design tokens: ${file} does not load:`, ...bullets(errors));
+    return EXIT.NOT_DONE;
+  }
+  const picked = name ? all.filter((t) => t.path === name || t.path.startsWith(`${name}.`)) : all;
+  if (!picked.length) {
+    warn(`fw design tokens: no token or group ${name} in ${file}.`);
+    return EXIT.NOT_DONE;
+  }
+  if (values.json) {
+    printJson(picked.map((t) => ({ path: t.path, type: t.type, light: t.value.light, dark: t.value.dark, ...(t.description ? { description: t.description } : {}) })));
+    return EXIT.OK;
+  }
+  const show = (v) => (typeof v === 'string' && /^#[0-9a-f]{8}$/.test(v) && v.endsWith('ff') ? v.slice(0, 7) : typeof v === 'object' ? JSON.stringify(v) : String(v));
+  print(...table([['TOKEN', 'TYPE', 'LIGHT', 'DARK'], ...picked.map((t) => [t.path, t.type, show(t.value.light), show(t.value.dark)])]));
+  return EXIT.OK;
 }
 
 function approve(project) {

@@ -2,6 +2,10 @@ import { field, isPlaceholder, listValue, parseFrontmatter, sections } from './m
 
 export const AC_TYPES = ['e2e', 'integration', 'unit', 'manual'];
 const AC_HEADING = /^(AC-\d+):\s*(.*)$/;
+/** Template text left in a section: `<...>`, or `<words with spaces>` (may span lines). */
+const TEMPLATE_TEXT = /<(?:\.\.\.|[^\s!/<>`][^<>`]*\s[^<>`]*)>/;
+/** A dotted name in backticks, such as `color.feedback.danger`: a design token when its first part is a token group. */
+const DOTTED = /`([A-Za-z][\w-]*(?:\.[\w-]+)+)`/g;
 
 /**
  * spec.md: frontmatter (id, title), free sections, one `## AC-NN: <behaviour>` section per
@@ -11,15 +15,22 @@ const AC_HEADING = /^(AC-\d+):\s*(.*)$/;
 export function parseSpec(text) {
   const { data, body } = parseFrontmatter(text);
   const acs = [];
+  const unfilled = [];
   let support = [];
   let supportField = null;
   for (const s of sections(body)) {
+    const prose = stripCode(s.content);
     if (/^test support$/i.test(s.heading.trim())) {
       supportField = field(s.content, 'Locked');
       support = isPlaceholder(supportField) ? [] : listValue(supportField);
+      // the Locked field has its own check
+      const left = TEMPLATE_TEXT.exec(prose.replace(/^\s*[-*]\s+(?:\*\*)?Locked\b.*$/im, ''));
+      if (left) unfilled.push({ section: s.heading.trim(), text: left[0] });
       continue;
     }
     const m = AC_HEADING.exec(s.heading);
+    const left = TEMPLATE_TEXT.exec(prose);
+    if (left) unfilled.push({ section: m ? m[1] : s.heading.trim(), text: left[0] });
     if (!m) continue;
     acs.push({
       id: m[1],
@@ -34,7 +45,8 @@ export function parseSpec(text) {
       },
     });
   }
-  return { frontmatter: data, acs, support, supportField };
+  const tokenRefs = [...new Set([...body.replace(/<!--[\s\S]*?-->/g, '').matchAll(DOTTED)].map((m) => m[1]))];
+  return { frontmatter: data, acs, support, supportField, unfilled, tokenRefs };
 }
 
 /** ACs whose test the CLI runs (everything but `manual`). */
@@ -42,8 +54,11 @@ export function automatedAcs(spec) {
   return spec.acs.filter((ac) => ac.type !== 'manual');
 }
 
-/** Structural problems. `hasReferences`: whether the project has REFERENCES.md (e2e needs it). */
-export function lintSpec(spec, { id, hasReferences }) {
+/**
+ * Structural problems. `hasReferences`: whether the project has REFERENCES.md (e2e needs it).
+ * `tokens`: the design system's token paths (a Set), when the project has one that loads.
+ */
+export function lintSpec(spec, { id, hasReferences, tokens = null }) {
   const errors = [];
   const fm = spec.frontmatter;
   if (fm.id !== id) errors.push(`frontmatter id is "${fm.id ?? ''}", expected "${id}"`);
@@ -51,6 +66,16 @@ export function lintSpec(spec, { id, hasReferences }) {
   if (spec.acs.length === 0) errors.push('no acceptance criteria (## AC-01: ...)');
   if (spec.supportField != null && isPlaceholder(spec.supportField)) {
     errors.push('Test support: list the files the AC tests rely on (runner config, helpers, fixtures), or —');
+  }
+  for (const u of spec.unfilled) {
+    errors.push(`${u.section}: template text is not filled in: "${oneLine(u.text)}" (write — when it does not apply)`);
+  }
+  if (tokens) {
+    const groups = new Set([...tokens].map((t) => t.split('.')[0]));
+    const known = (ref) => tokens.has(ref) || [...tokens].some((t) => t.startsWith(`${ref}.`));
+    for (const ref of spec.tokenRefs) {
+      if (groups.has(ref.split('.')[0]) && !known(ref)) errors.push(`names the token \`${ref}\`, which the design system does not have (a new token is a question for the human)`);
+    }
   }
 
   const seen = new Set();
@@ -74,6 +99,16 @@ export function lintSpec(spec, { id, hasReferences }) {
 
 function hasStep(content, word) {
   return new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?${word}\\b`, 'im').test(content);
+}
+
+/** Content without fenced code blocks, inline code and comments, where `<...>` is code, not template text. */
+function stripCode(content) {
+  return content.replace(/^\s*(```|~~~)[\s\S]*?^\s*\1.*$/gm, '').replace(/`[^`\n]*`/g, '').replace(/<!--[\s\S]*?-->/g, '');
+}
+
+function oneLine(text, max = 60) {
+  const t = text.replace(/\s+/g, ' ');
+  return t.length <= max ? t : `${t.slice(0, max - 1)}…>`;
 }
 
 function cap(s) {

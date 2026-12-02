@@ -28,10 +28,10 @@ Then in a project: `fw init`, or ask Claude to "set up the feature workflow".
 | Design (UI) | agent + human | `fw design init`, `fw design build`, `fw design lint` | `docs/design`: tokens chosen with the human, code generated from them |
 | Approve design | **human** | `fw design approve` | tokens, `DESIGN.md` and generated code locked; features can be approved now |
 | Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends on`, build order |
-| Spec | agent + human | `fw new <id>`, `fw lint <id>` | `spec.md` with ACs, and each AC's test written before the code |
+| Spec | agent + human | `fw new <id>`, `fw lint <id>` | on `feature/<id>`: `spec.md` with ACs, and each AC's test written before the code |
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
 | Approve | **human** | `fw approve <id>` | every AC test must fail first; spec and tests locked in `lock.json` |
-| Build | agent, in a loop | — | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
+| Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
 | Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit; then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
 | Merge | **human** | — | reviews the feature's PR and merges it |
@@ -102,7 +102,8 @@ docs/design/
   tokens on the feature's branch, the human approves again, and the PR shows it.
 
 Limits: the regexes see one line at a time, so a value assembled at runtime gets past them; that a feature used the
-right semantic token (`danger`, not `success`) is for the spec's Contracts and the evaluator.
+right semantic token (`danger`, not `success`) is for the spec's Contracts and the evaluator. `fw lint` fails a spec
+that names a token `tokens.json` does not have; `fw design tokens <token>` gives the evaluator its resolved values.
 
 ## State
 
@@ -130,7 +131,9 @@ Stop hook keeps the agent working: while `fw status <id>` exits 1, it sends the 
 is done or waits on a human (exit 2), when nothing changed since the last block (a stuck agent writes what it
 needs under "Blocked on" in `progress.md`), or after `maxIterations` blocks in one session (default 10).
 Other branches are not affected. Each session starts from `progress.md` and `git log`, and ends with an entry
-there and a commit; lessons for the whole project go into its `CLAUDE.md`.
+there and a commit; lessons for the whole project go into its `CLAUDE.md`. When the loop would let the agent stop
+but the session committed work and no commit touched `progress.md`, the Stop hook asks for the entry, once per
+commit (the SessionStart hook records where the session began).
 Off with `"loop": false` in `config.json`, or `FW_LOOP=0 claude` for one interactive session.
 
 ## With /goal
@@ -151,17 +154,19 @@ Use auto mode for unattended runs.
 | `init` | create config, PLAN.md and REFERENCES.md |
 | `plan` | check PLAN.md (ids, dependencies, cycles); print the build order and states |
 | `next` | features whose dependencies are done, and what each needs |
-| `new <id>` | feature folder from the templates |
-| `lint [<id>...]` | structure of PLAN.md and specs |
+| `new <id>` | switch to `feature/<id>` (created from the base), feature folder from the templates |
+| `lint [<id>...]` | structure of PLAN.md and specs: fields, leftover template text, tokens the design system lacks |
 | `approve <id>` | human: red check, then lock |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
+| `start <id>` | switch to `feature/<id>` (created from the base) and print its state |
+| `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report |
 | `verify <id>` | gates and AC tests on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
 | `check [--base <ref>]` | CI: specs and AC tests match their approval; lists approvals changed after code |
-| `design <sub>` | design system: `init`, `build`, `lint`, `status`; human: `approve`, `reopen` |
-| `hook` | Claude Code PreToolUse and Stop hook |
+| `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
+| `hook` | Claude Code PreToolUse, SessionStart and Stop hook |
 
 ## How the agent is kept honest
 
@@ -193,7 +198,7 @@ bin/fw.js              entry point (npm)
 bin/fw                 entry point on the agent's PATH (plugin bin/)
 src/cli.js             argument parsing, dispatch, help
 src/commands/*.js      one file per command
-src/lib/*.js           plan, spec, lock, report, state, evaluator, git, project, run, design, tokens
+src/lib/*.js           plan, spec, lock, report, state, evaluator, git, project, run, gates, design, tokens
 src/lib/gen/*.js       design system code generators: swiftui, css, specimen
 templates/             PLAN.md, REFERENCES.md, feature/*, design/DESIGN.md, design/tokens.json
 skills/                setup, design, plan, spec, implement, verify

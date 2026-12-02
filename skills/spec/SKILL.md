@@ -7,7 +7,7 @@ description: 'Write a feature spec with acceptance criteria and their tests befo
 
 The ACs in `spec.md` are the only definition of done. After `fw approve` they and their tests are locked; the builder cannot change them and the evaluator checks the app against them. Write them so nothing is left to guess.
 
-1. Switch to `feature/<id>`, or create it from the base branch: the spec, its build and its PR share one branch. `fw new <id>` (with a plan, the id comes from `fw next`). Read the plan entry, the specs of the features it depends on, and `REFERENCES.md`.
+1. `fw new <id>` (with a plan, the id comes from `fw next`). It switches to `feature/<id>`, creating it from the base branch: the spec, its build and its PR share one branch. Read the plan entry, the specs of the features it depends on, and `REFERENCES.md`.
 2. Fill `spec.md` with the human: goal, scope, contracts, edge cases, stop-and-ask. Ask for what you cannot know; never invent a business rule.
 3. One `## AC-NN: <behaviour>` per observable behaviour, with Type, Test, Run and Given / When / Then. Then is something you can see from outside: text on screen, status and body, a stored record.
    Cover every scope item and every edge case listed. Prefer `e2e` for anything a user sees; `manual` only for what no tool here can drive.

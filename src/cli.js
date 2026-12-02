@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import approve from './commands/approve.js';
 import check from './commands/check.js';
 import design from './commands/design.js';
+import gates from './commands/gates.js';
 import hook from './commands/hook.js';
 import init from './commands/init.js';
 import judge from './commands/judge.js';
@@ -12,6 +13,7 @@ import next from './commands/next.js';
 import plan from './commands/plan.js';
 import reopen from './commands/reopen.js';
 import signoff from './commands/signoff.js';
+import start from './commands/start.js';
 import status from './commands/status.js';
 import verify from './commands/verify.js';
 import { EXIT, FwError } from './lib/errors.js';
@@ -23,7 +25,7 @@ const GROUPS = [
   ['Design system', [design]],
   ['Spec', [newFeature, lint]],
   ['Human only', [approve, reopen, signoff]],
-  ['Build and verify', [verify, status, check]],
+  ['Build and verify', [start, gates, verify, status, check]],
   ['Evaluator only', [judge]],
   ['Integration', [hook]],
 ];
@@ -95,8 +97,8 @@ function overview() {
     'Flow:',
     '  fw init → (UI) fw design init → tokens → fw design build → (human) fw design approve',
     '  write PLAN.md → fw plan → fw next',
-    '  fw new <id> → spec + AC tests → fw lint <id> → (human) fw approve <id> → commit',
-    '  implement → commit → fw verify <id> → evaluator agent: fw judge <id> → fw status <id> (exit 0 = done)',
+    '  fw new <id> (on feature/<id>) → spec + AC tests → fw lint <id> → (human) fw approve <id> → commit',
+    '  fw start <id> → fw gates <id> → implement → commit → fw verify <id> → evaluator agent: fw judge <id> → fw status <id> (exit 0 = done)',
     '',
     'Exit codes: 0 ok/done, 1 not done or failed, 2 needs a human, 64 usage error.',
     'Run "fw help <command>" or "fw <command> --help" for details.',

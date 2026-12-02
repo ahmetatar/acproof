@@ -78,3 +78,22 @@ export function gitPath(name, cwd) {
 function lines(text) {
   return text.split('\n').map((l) => l.trim()).filter(Boolean);
 }
+
+/**
+ * Switches to the feature's branch (`<featureBranch><id>`), creating it from the base branch when it does not exist.
+ * Returns { branch, action: 'on' | 'switched' | 'created' }.
+ */
+export function switchToFeature(project, id) {
+  const branch = `${project.config.featureBranch}${id}`;
+  if (currentBranch(project.root) === branch) return { branch, action: 'on' };
+  if (refExists(`refs/heads/${branch}`, project.root)) {
+    git(['switch', '-q', branch], project.root);
+    return { branch, action: 'switched' };
+  }
+  const base = project.config.base;
+  if (!refExists(base, project.root)) throw new FwError(`the base branch ${base} has no commits to start ${branch} from (base in config.json).`);
+  git(['switch', '-q', '-c', branch, base], project.root);
+  return { branch, action: 'created' };
+}
+
+export const BRANCH_ACTION = { on: 'On', switched: 'Switched to', created: 'Created from the base and switched to' };

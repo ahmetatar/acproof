@@ -41,7 +41,7 @@ One per AC, for every AC in the spec:
   REFERENCES.md does not tell you how and you could not find out. Say exactly what to check.
 
 With a design system, a Then or Contract that names a token (`color.feedback.danger`) holds only when the app
-shows that token's value (`docs/design/tokens.json`), in the mode you checked.
+shows that token's value in the mode you checked: `fw design tokens <token>` prints it, resolved, for light and dark.
 
 Be skeptical. When unsure between pass and fail, it is not a pass. Do not reward effort, code quality
 or test count; only whether the behaviour is proven and real. Never suggest the spec is wrong to

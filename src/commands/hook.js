@@ -22,7 +22,7 @@ const WRITES = /(^|[^<>&|0-9])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\bperl\s+-[a-z]*i|\
 
 export default {
   name: 'hook',
-  summary: 'PreToolUse and Stop hook for Claude Code (reads the hook JSON on stdin)',
+  summary: 'PreToolUse, SessionStart and Stop hook for Claude Code (reads the hook JSON on stdin)',
   usage: 'fw hook',
   description: [
     'Blocks (exit 2) an agent that edits a locked file, lock.json or a report, or that runs',
@@ -35,6 +35,9 @@ export default {
     'As the Stop hook (the loop): on a feature branch (feature/<id>), blocks the agent from ending',
     'its turn while fw status <id> exits 1, and tells it what is left. It lets the agent stop when',
     'nothing changed since the last block, or after maxIterations blocks in one session.',
+    'When it would let the agent stop, but the agent committed work this session and no commit',
+    'touched the feature\'s progress.md, it asks once (per commit) for a progress entry.',
+    'As the SessionStart hook: records where the session started (HEAD and time) for that check.',
     'Off with "loop": false in config.json, or FW_LOOP=0 for one session.',
   ],
   options: {},
@@ -48,6 +51,10 @@ export default {
     const project = findProject(input.cwd || cwd);
     if (!project) return EXIT.OK;
 
+    if (input.hook_event_name === 'SessionStart') {
+      recordSession(project, input);
+      return EXIT.OK;
+    }
     if (input.hook_event_name === 'Stop') {
       const left = stopReason(project, input);
       if (!left) return EXIT.OK;
@@ -119,46 +126,93 @@ export function branchFeature(project, branch) {
 }
 
 /**
- * The loop (one feature per run, on its branch): what is left before the agent may end its turn,
- * or null when it may. Never throws: a broken repository must not trap the agent.
+ * The loop (one feature per run, on its branch): what is left before the agent may end its turn
+ * (the feature, then a progress entry), or null when it may. Never throws: a broken repository must not trap the agent.
  */
 export function stopReason(project, input) {
   if (process.env.FW_LOOP === '0' || project.config.loop === false) return null;
   try {
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
     if (!id) return null;
-    const { state, reasons } = featureState(project, id, { strict: true });
-    if (exitCodeFor(state) !== EXIT.NOT_DONE) return null;
+    return loopReason(project, input, id) ?? progressReason(project, input, id);
+  } catch {
+    return null;
+  }
+}
 
-    const uncommitted = git(['diff', '--name-only', 'HEAD', '--'], project.root);
-    const lines = [
-      `NOT FINISHED: ${id} is ${state}. Keep going; end your turn only when fw status ${id} exits 0 or 2.`,
-      `Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`,
-      ...reasons.map((r) => `  - ${r}`),
-    ];
-    if (uncommitted) lines.push('Uncommitted changes; commit them:', ...uncommitted.split('\n').map((p) => `  - ${p}`));
-    lines.push(
-      `If only a human can decide what comes next, write it under "Blocked on" in ${project.feature(id).progress},`,
-      'commit, and stop again.',
-    );
-    const message = lines.join('\n');
+/** What is left of the feature, or null when the loop lets the agent stop. */
+function loopReason(project, input, id) {
+  const { state, reasons } = featureState(project, id, { strict: true });
+  if (exitCodeFor(state) !== EXIT.NOT_DONE) return null;
 
-    const file = gitPath('fw-stop', project.root);
+  const uncommitted = git(['diff', '--name-only', 'HEAD', '--'], project.root);
+  const lines = [
+    `NOT FINISHED: ${id} is ${state}. Keep going; end your turn only when fw status ${id} exits 0 or 2.`,
+    `Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`,
+    ...reasons.map((r) => `  - ${r}`),
+  ];
+  if (uncommitted) lines.push('Uncommitted changes; commit them:', ...uncommitted.split('\n').map((p) => `  - ${p}`));
+  lines.push(
+    `If only a human can decide what comes next, write it under "Blocked on" in ${project.feature(id).progress},`,
+    'commit, and stop again.',
+  );
+  const message = lines.join('\n');
+
+  const file = gitPath('fw-stop', project.root);
+  const session = input.session_id ?? '';
+  const fingerprint = createHash('sha256')
+    .update([git(['rev-parse', 'HEAD'], project.root), uncommitted, message].join('\0'))
+    .digest('hex');
+  const last = readJson(file) ?? {};
+  const count = last.session === session ? last.count ?? 0 : 0;
+  if (last.session === session && last.fingerprint === fingerprint) return null; // nothing changed: let it stop
+  if (count >= project.config.maxIterations) return null; // the run's cap
+  writeFileSync(file, `${JSON.stringify({ session, fingerprint, count: count + 1 })}\n`);
+  return `${message}\n(iteration ${count + 1} of ${project.config.maxIterations})`;
+}
+
+/** Where a session started: { session, head, startedAt } (seconds). A resumed or compacted session keeps its start. */
+export function recordSession(project, input) {
+  try {
+    const file = gitPath('fw-session', project.root);
     const session = input.session_id ?? '';
-    const fingerprint = createHash('sha256')
-      .update([git(['rev-parse', 'HEAD'], project.root), uncommitted, message].join('\0'))
-      .digest('hex');
-    let last = {};
+    if (readJson(file)?.session === session) return;
+    let headSha = null;
     try {
-      last = JSON.parse(readFileSync(file, 'utf8'));
+      headSha = git(['rev-parse', '-q', '--verify', 'HEAD'], project.root);
     } catch {
-      // first stop in this worktree
+      // no commits yet
     }
-    const count = last.session === session ? last.count ?? 0 : 0;
-    if (last.session === session && last.fingerprint === fingerprint) return null; // nothing changed: let it stop
-    if (count >= project.config.maxIterations) return null; // the run's cap
-    writeFileSync(file, `${JSON.stringify({ session, fingerprint, count: count + 1 })}\n`);
-    return `${message}\n(iteration ${count + 1} of ${project.config.maxIterations})`;
+    writeFileSync(file, `${JSON.stringify({ session, head: headSha, startedAt: Math.floor(Date.now() / 1000) })}\n`);
+  } catch {
+    // never block a session start
+  }
+}
+
+/**
+ * Asks for a progress.md entry when this session committed work but no commit touched progress.md.
+ * Once per HEAD, so an agent that cannot write one is not trapped. Null without a recorded session start.
+ */
+function progressReason(project, input, id) {
+  const file = gitPath('fw-session', project.root);
+  const start = readJson(file);
+  if (!start || start.session !== (input.session_id ?? '')) return null;
+  const range = ['--format=%H', `--since=@${start.startedAt}`, start.head ? `${start.head}..HEAD` : 'HEAD'];
+  if (!git(['log', ...range], project.root)) return null;
+  const progress = project.feature(id).progress;
+  if (git(['log', ...range, '--', progress], project.root)) return null;
+  const headSha = git(['rev-parse', 'HEAD'], project.root);
+  if (start.askedAt === headSha) return null;
+  writeFileSync(file, `${JSON.stringify({ ...start, askedAt: headSha })}\n`);
+  return [
+    `Before you stop: this session committed work on ${id}, but no commit touched ${progress}.`,
+    'Add an entry (Did, State, Next, Blocked on) and commit it.',
+  ].join('\n');
+}
+
+function readJson(file) {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
     return null;
   }

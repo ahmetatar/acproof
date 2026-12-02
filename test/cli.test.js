@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { PASS, addFeature, approvedFeature, hookInput, judge, makeRepo, stopInput, verifyAndPass } from './helpers.js';
+import { PASS, addFeature, approvedFeature, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
 let repo;
 beforeEach(() => {
@@ -31,7 +31,7 @@ describe('help', () => {
   it('lists every command and documents each one', () => {
     const r = repo.fw(['--help']);
     assert.equal(r.code, 0);
-    for (const c of ['init', 'plan', 'next', 'new', 'lint', 'approve', 'reopen', 'signoff', 'verify', 'status', 'check', 'judge', 'hook']) {
+    for (const c of ['init', 'plan', 'next', 'new', 'start', 'lint', 'approve', 'reopen', 'signoff', 'gates', 'verify', 'status', 'check', 'judge', 'hook']) {
       assert.match(r.out, new RegExp(`^  ${c}\\b`, 'm'));
       const h = repo.fw([c, '--help']);
       assert.equal(h.code, 0, c);
@@ -125,6 +125,53 @@ describe('plan', () => {
   });
 });
 
+describe('feature branch', () => {
+  const branch = () => repo.git('branch', '--show-current');
+
+  it('new creates feature/<id> from the base and switches to it', () => {
+    repo.write('docs/features/PLAN.md', PLAN);
+    repo.commit('plan');
+    const r = repo.fw(['new', 'core']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Created from the base and switched to feature\/core\./);
+    assert.equal(branch(), 'feature/core');
+  });
+
+  it('start switches to an existing branch, creates a missing one from the base, and says the state', () => {
+    repo.write('docs/features/PLAN.md', PLAN);
+    repo.commit('plan');
+    repo.fw(['new', 'core']);
+    repo.commit('core spec');
+    repo.git('switch', '-q', 'main');
+
+    let r = repo.fw(['start', 'core']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^Switched to feature\/core\.$/m);
+    assert.match(r.out, /^core: DRAFT$/m);
+    assert.equal(branch(), 'feature/core');
+    assert.match(repo.fw(['start', 'core']).out, /^On feature\/core\.$/m);
+
+    r = repo.fw(['start', 'api']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^Created from the base and switched to feature\/api\.$/m);
+    assert.equal(branch(), 'feature/api');
+    assert.throws(() => repo.read('docs/features/core/spec.md'), 'feature/api starts from main, not from feature/core');
+  });
+
+  it('start refuses an unknown feature and a base without commits', () => {
+    repo.write('docs/features/PLAN.md', PLAN);
+    repo.commit('plan');
+    assert.equal(repo.fw(['start', 'ghost']).code, 1);
+    assert.equal(branch(), 'main');
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, base: 'nope' }));
+    const r = repo.fw(['start', 'core']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /base branch nope/);
+    assert.equal(branch(), 'main');
+  });
+});
+
 describe('lint', () => {
   it('flags an unfilled template', () => {
     repo.write('docs/features/PLAN.md', PLAN);
@@ -134,6 +181,36 @@ describe('lint', () => {
     assert.match(r.err, /AC-01: Test needs the test file path/);
     assert.match(r.err, /AC-01: the heading needs the behaviour/);
     assert.match(r.err, /Test support: list the files the AC tests rely on/);
+    for (const section of ['Goal', 'Scope', 'Contracts', 'Edge cases and errors', 'Stop and ask', 'AC-01']) {
+      assert.match(r.err, new RegExp(`^  - core: ${section}: template text is not filled in: "<`, 'm'), section);
+    }
+    assert.match(r.err, /AC-01: template text is not filled in: "<starting state/, 'Given/When/Then too');
+    assert.doesNotMatch(r.err, /Test support: template text/, 'the Locked field is reported once');
+  });
+
+  it('takes markup in code, fences and comments for content, not template text', () => {
+    addFeature(repo, 'search', {
+      extra: [
+        '',
+        '## Contracts',
+        '',
+        'The row is `<OrderRow id="1001">` and renders <OrderRow>.',
+        '<!-- <fill this in later> -->',
+        '',
+        '```html',
+        '<div class="order row">',
+        '```',
+      ].join('\n'),
+    });
+    const r = repo.fw(['lint', 'search']);
+    assert.equal(r.code, 0, r.err);
+    repo.write('docs/features/search/spec.md', `${repo.read('docs/features/search/spec.md')}\n## Stop and ask\n\n<a migration is needed>\n`);
+    assert.match(repo.fw(['lint', 'search']).err, /Stop and ask: template text is not filled in: "<a migration is needed>"/);
+  });
+
+  it('ignores dotted names when there is no design system', () => {
+    addFeature(repo, 'search', { extra: '\nThe error uses `color.feedback.warning`.\n' });
+    assert.equal(repo.fw(['lint', 'search']).code, 0);
   });
 
   it('requires Given/When/Then and a Run that names the test', () => {
@@ -401,6 +478,56 @@ describe('lock', () => {
   });
 });
 
+describe('gates', () => {
+  const setGates = (gates) => {
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates }));
+  };
+
+  it('without gates and without an id, setup is not done', () => {
+    const r = repo.fw(['gates']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /No gates in/);
+  });
+
+  it('runs every gate and fails when one fails', () => {
+    setGates(['true', 'false']);
+    const r = repo.fw(['gates']);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /gate {2}ok {4}true/);
+    assert.match(r.out, /gate {2}FAIL {2}false/);
+    setGates(['true']);
+    assert.equal(repo.fw(['gates']).code, 0);
+  });
+
+  it('with an id, re-runs the AC tests that passed in the last report, and only those', () => {
+    setGates(['true']);
+    approvedFeature(repo);
+    let r = repo.fw(['gates', 'search']);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /search has no report yet/);
+
+    repo.write('feature.txt', 'off\n');
+    repo.commit('not yet');
+    repo.fw(['verify', 'search']);
+    repo.commit('failing report');
+    r = repo.fw(['gates', 'search']);
+    assert.equal(r.code, 0, 'a test that failed before is the work, not a regression');
+    assert.doesNotMatch(r.out, /AC-01/);
+
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    assert.equal(verifyAndPass(repo).code, 0);
+    repo.commit('report');
+    repo.write('feature.txt', 'off\n');
+    r = repo.fw(['gates', 'search']);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /test {2}FAIL {2}AC-01 {2}sh tests\/search\.sh/);
+    repo.write('feature.txt', 'on\n');
+    assert.equal(repo.fw(['gates', 'search']).code, 0);
+  });
+});
+
 describe('hook', () => {
   const hook = (tool, input, env) => repo.fw(['hook'], { input: hookInput(repo, tool, input), env });
 
@@ -524,6 +651,64 @@ describe('stop hook (the loop)', () => {
     assert.equal(verifyAndPass(repo).code, 0);
     repo.commit('report');
     assert.equal(stop().code, 0);
+  });
+
+  describe('progress entry', () => {
+    const sessionStart = (session = 's1') => repo.fw(['hook'], { input: sessionStartInput(repo, session) });
+    const work = (msg, withProgress = false) => {
+      repo.write('src/app.js', `${msg}\n`);
+      if (withProgress) repo.write('docs/features/search/progress.md', `- Did: ${msg}\n`);
+      repo.commit(msg);
+    };
+    const PROGRESS = /no commit touched docs\/features\/search\/progress\.md/;
+
+    it('asks once per commit when the session committed work without a progress entry', () => {
+      approvedFeature(repo);
+      onBranch();
+      const s = sessionStart();
+      assert.equal(s.code, 0);
+      assert.equal(s.out, '', 'SessionStart output would become context');
+      work('one');
+      assert.match(stop().err, /NOT FINISHED/, 'the loop comes first');
+      const r = stop();
+      assert.equal(r.code, 2);
+      assert.match(r.err, PROGRESS);
+      assert.equal(stop().code, 0, 'asked once at this commit');
+      work('two');
+      assert.match(stop().err, /NOT FINISHED/);
+      assert.match(stop().err, PROGRESS, 'asked again after a new commit');
+    });
+
+    it('is satisfied by a committed progress entry', () => {
+      approvedFeature(repo);
+      onBranch();
+      sessionStart();
+      work('one', true);
+      assert.equal(stop().code, 2);
+      assert.equal(stop().code, 0);
+    });
+
+    it('does not count commits from before the session', () => {
+      approvedFeature(repo);
+      onBranch();
+      work('earlier');
+      sessionStart();
+      assert.equal(stop().code, 2);
+      assert.equal(stop().code, 0);
+    });
+
+    it('keeps the start of a resumed session, and asks nothing of a session it did not see start', () => {
+      approvedFeature(repo);
+      onBranch();
+      sessionStart();
+      work('one');
+      sessionStart();
+      assert.equal(stop().code, 2);
+      assert.match(stop().err, PROGRESS);
+      work('two');
+      assert.match(stop(undefined, 'unseen').err, /NOT FINISHED/);
+      assert.equal(stop(undefined, 'unseen').code, 0);
+    });
   });
 
   it('is off with FW_LOOP=0 and with "loop": false', () => {

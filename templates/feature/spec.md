@@ -24,7 +24,7 @@ code, so a test may only use what this section names.>
 
 - Locked: <every file the AC tests rely on besides their own: runner config, helpers, fixtures, seed data; or —>
 
-<Locked with the tests at approval, so the build cannot weaken a test by changing what it imports.>
+<!-- Locked with the tests at approval, so the build cannot weaken a test by changing what it imports. -->
 
 ## Edge cases and errors
 
