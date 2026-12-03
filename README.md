@@ -6,7 +6,7 @@ The agent that builds a feature never grades it.
 
 Code does what code can check (order, locks, test runs, exit codes): the `fw` CLI.
 Judgement goes to the LLM: writing specs, building, and the evaluator's verdict.
-The same commands work by hand, in a normal session, or as a `/goal` condition.
+The same commands work by hand or in a normal session.
 
 ## Install
 
@@ -135,15 +135,7 @@ there and a commit; lessons for the whole project go into its `CLAUDE.md`. When 
 but the session committed work and no commit touched `progress.md`, the Stop hook asks for the entry, once per
 commit (the SessionStart hook records where the session began).
 Off with `"loop": false` in `config.json`, or `FW_LOOP=0 claude` for one interactive session.
-
-## With /goal
-
-```
-/goal `fw status feature-03` exits 0. Stop if it exits 2.
-```
-
-The goal's evaluator only reads the transcript, so the condition is an exit code it can see.
-Use auto mode for unattended runs.
+After `fw approve`, "build feature-03" is all it takes; use auto mode for unattended runs.
 
 ## CLI
 
