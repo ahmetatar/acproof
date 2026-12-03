@@ -8,7 +8,7 @@ import { bullets, print, warn } from '../lib/output.js';
 import { loadProject } from '../lib/project.js';
 import { writeReport } from '../lib/report.js';
 import { runShell, tail } from '../lib/run.js';
-import { exitCodeFor, featureState } from '../lib/state.js';
+import { exitCodeFor, featureState, noteFiles } from '../lib/state.js';
 import { approvedTests, restoreTests, withApprovedTests } from '../lib/testroots.js';
 
 export default {
@@ -43,8 +43,8 @@ export default {
     if (design?.state === 'lock-broken') broken.push(...design.reasons);
     if (broken.length) throw new FwError(`locked files changed:\n${bullets(broken).join('\n')}\nRestore them; only a human can change the spec (fw reopen).`);
 
-    const reportFiles = new Set([f.report, f.reportMd]);
-    const dirty = dirtyPaths(project.root).filter((p) => !reportFiles.has(p));
+    const notes = new Set(noteFiles(project, id));
+    const dirty = dirtyPaths(project.root).filter((p) => !notes.has(p));
     if (dirty.length) throw new FwError(`commit your work first; uncommitted:\n${bullets(dirty).join('\n')}`);
 
     const commit = head(project.root);

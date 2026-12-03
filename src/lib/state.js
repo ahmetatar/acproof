@@ -36,7 +36,8 @@ export const NEXT_ACTION = {
 export const NEEDS_HUMAN_STATES = new Set(['draft', 'needs-human']);
 
 /**
- * strict: the report must be for exactly the code in the working tree (used by `fw status <id>`).
+ * strict: the report must be for exactly the code in the working tree (used by `fw status <id>`); the feature's notes
+ * (report, progress.md, tasks.md) may change after it.
  * Otherwise a passing report for the current approval is enough (earlier features in the plan).
  */
 export function featureState(project, id, { strict = false } = {}) {
@@ -58,10 +59,10 @@ export function featureState(project, id, { strict = false } = {}) {
     return { state: 'stale', reasons: ['the report was made before the current approval'] };
   }
   if (strict) {
-    const reportFiles = new Set([f.report, f.reportMd]);
+    const notes = new Set(noteFiles(project, id));
     let changed;
     try {
-      changed = changedSince(report.commit, project.root).filter((p) => !reportFiles.has(p));
+      changed = changedSince(report.commit, project.root).filter((p) => !notes.has(p));
     } catch {
       return { state: 'stale', reasons: [`the report's commit ${report.commit} is not in this repository`] };
     }
@@ -86,6 +87,12 @@ export function featureState(project, id, { strict = false } = {}) {
   if (open.length) return { state: 'needs-human', reasons: open };
 
   return { state: 'done', reasons: [] };
+}
+
+/** The feature's files that are not code: a change to them after fw verify leaves the report valid. */
+export function noteFiles(project, id) {
+  const f = project.feature(id);
+  return [f.report, f.reportMd, f.progress, f.tasks];
 }
 
 export function exitCodeFor(state) {

@@ -7,7 +7,8 @@ import { CONFIG_FILE } from './project.js';
 /**
  * lock.json freezes a feature's done criteria when a human approves them:
  * `files`: the sha256 of spec.md and of every AC test file;
- * `tests`: the git object of each test root (testroots.js), the test code every verification runs.
+ * `tests`: the git object of each test root (testroots.js), the test code every verification runs;
+ * `gates`: the gates in config.json at approval; each must still be there (a later one may be added).
  */
 
 export function sha256(data) {
@@ -45,7 +46,7 @@ export function lockHash(project, id) {
   return hashFile(project, project.feature(id).lock);
 }
 
-/** Locked files (spec.md, AC tests) that are missing or no longer match their hash. */
+/** Locked files (spec.md, AC tests) that are missing or no longer match their hash, and approved gates no longer in config.json. */
 export function lockProblems(project, lock) {
   const problems = [];
   for (const [file, hash] of Object.entries(lock.files || {})) {
@@ -53,13 +54,17 @@ export function lockProblems(project, lock) {
     if (now == null) problems.push(`${file} is missing`);
     else if (now !== hash) problems.push(`${file} changed after approval`);
   }
+  const gates = new Set(project.config.gates);
+  for (const gate of Array.isArray(lock.gates) ? lock.gates : []) {
+    if (!gates.has(gate)) problems.push(`gate removed or changed in ${CONFIG_FILE} after approval: ${gate}`);
+  }
   return problems;
 }
 
 /**
  * Every repo-relative path an agent must not write: spec.md and AC tests of approved features, lock and report files,
- * and the design system's lock; once the design system is approved, its locked files and config.json too
- * (removing "design" would switch it off). Helpers and fixtures stay writable: fw verify runs the approved ones.
+ * and the design system's lock; once the design system or a feature is approved, its locked files and config.json too
+ * (gates, the loop and "design" live there). Helpers and fixtures stay writable: fw verify runs the approved ones.
  */
 export function protectedPaths(project) {
   const paths = new Set(designProtectedPaths(project));
@@ -68,6 +73,7 @@ export function protectedPaths(project) {
     const f = project.feature(id);
     paths.add(f.lock).add(f.report).add(f.reportMd);
     if (!project.exists(f.lock)) continue;
+    paths.add(CONFIG_FILE);
     try {
       const lock = readLock(project, id);
       for (const file of Object.keys(lock.files || {})) paths.add(file);

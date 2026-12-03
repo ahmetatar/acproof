@@ -3,7 +3,7 @@ import { EXIT } from '../lib/errors.js';
 import { commitsSince, git, refExists } from '../lib/git.js';
 import { lockProblems, readLock } from '../lib/lock.js';
 import { bullets, print, warn } from '../lib/output.js';
-import { CONFIG_FILE, loadProject } from '../lib/project.js';
+import { CONFIG_FILE, DEFAULT_CONFIG, loadProject } from '../lib/project.js';
 import { missingObjects } from '../lib/testroots.js';
 
 export default {
@@ -17,13 +17,15 @@ export default {
     '',
     'Fails when a lock.json changed in this branch records test roots the branch does not',
     'contain: fw verify could not run its AC tests as approved. Needs the full history.',
-    'Also lists every lock.json changed in this branch after (or together with) code:',
-    'a re-approval the reviewer should look at. It does not fail the check, since a human',
-    'may reopen and re-approve a spec mid-build. Base: --base, else origin/<base>, else <base>.',
+    'Also lists every approval (lock.json change) in this branch, marking those made after (or',
+    'together with) code: nothing proves who ran fw approve, so the reviewer confirms each was',
+    'theirs. It does not fail the check, since a human may reopen and re-approve a spec mid-build.',
+    'Lists every setting in config.json that differs from the base (gates, loop, design ...).',
+    'Base: --base, else origin/<base>, else <base>.',
     '',
     'With an approved design system: fails when its locked files changed, the generated code',
     'does not match tokens.json, or code uses a raw value DESIGN.md forbids (fw design lint).',
-    'Lists a design re-approval after code, and a "design" setting that differs from the base.',
+    'Lists the design approvals in this branch too.',
   ],
   options: {
     base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
@@ -57,10 +59,10 @@ export default {
         const missing = missingObjects(project, lock.tests);
         if (missing.length) problems.push(`${id}: the approved test roots are not in this branch: ${missing.join(', ')} (commit the roots exactly as fw approve staged them; CI needs the full history)`);
       }
-      const late = lateApprovals(project, commits, locks, design);
-      if (late.length) print(`Approvals changed after code in this branch (review them in the PR):`, ...bullets(late));
-      const moved = designSettingChange(project, base);
-      if (moved) print(`The design system setting changed in this branch (review it in the PR):`, ...bullets([moved]));
+      const approvals = approvalsInBranch(project, commits, locks, design);
+      if (approvals.length) print(`Approvals in this branch (confirm each was a human's; review them in the PR):`, ...bullets(approvals));
+      const settings = configChanges(project, base);
+      if (settings.length) print(`Settings changed in this branch (review them in the PR):`, ...bullets(settings));
     } else {
       print(`fw check: no base branch to compare with (${values.base || `origin/${project.config.base}`}); approval history not checked.`);
     }
@@ -75,39 +77,38 @@ export default {
 };
 
 /**
- * lock.json changes in commits that come after, or carry, a change outside the feature folders, the design system
- * and locked files. `designLock`: the design system's lock, when it is approved.
+ * Every lock.json change in the branch (features and the design system), marked when it comes after, or carries, a
+ * change outside the feature folders, the design system and locked files. `designLock`: the design system's lock, when it is approved.
  */
-export function lateApprovals(project, commits, locks, designLock = null) {
+export function approvalsInBranch(project, commits, locks, designLock = null) {
   const locked = new Set([...locks.values(), ...(designLock ? [designLock] : [])].flatMap((l) => Object.keys(l.files || {})));
   const designDir = project.designDir && `${project.designDir}/`;
   const isCode = (p) => !p.startsWith(`${project.featuresDir}/`) && !(designDir && p.startsWith(designDir)) && !locked.has(p);
-  const designLockPath = designLock && designPaths(project.designDir).lock;
-  const late = [];
+  const lockFiles = [...locks.keys()].map((id) => [id, project.feature(id).lock]);
+  if (designLock) lockFiles.push(['design', designPaths(project.designDir).lock]);
+  const out = [];
   let codeSeen = false;
   for (const c of commits) {
     const hasCode = c.files.some(isCode);
-    for (const id of locks.keys()) {
-      if (c.files.includes(project.feature(id).lock) && (codeSeen || hasCode)) {
-        late.push(`${id}: ${project.feature(id).lock} changed in ${c.sha.slice(0, 12)} "${c.subject}" ${hasCode && !codeSeen ? 'together with code' : 'after code was committed'}`);
-      }
-    }
-    if (designLockPath && c.files.includes(designLockPath) && (codeSeen || hasCode)) {
-      late.push(`design: ${designLockPath} changed in ${c.sha.slice(0, 12)} "${c.subject}" ${hasCode && !codeSeen ? 'together with code' : 'after code was committed'}`);
+    const when = codeSeen ? ' after code was committed' : hasCode ? ' together with code' : '';
+    for (const [id, file] of lockFiles) {
+      if (c.files.includes(file)) out.push(`${id}: ${file} changed in ${c.sha.slice(0, 12)} "${c.subject}"${when}`);
     }
     codeSeen ||= hasCode;
   }
-  return late;
+  return out;
 }
 
-/** The "design" setting in config.json, when it differs from the base's (turning the design system off or moving it). */
-function designSettingChange(project, base) {
-  let before = null;
+/** Each setting in config.json that differs from the base's (a removed gate, the loop switched off, the design system moved). */
+function configChanges(project, base) {
+  let before;
   try {
-    before = JSON.parse(git(['show', `${base}:${CONFIG_FILE}`], project.root)).design ?? null;
+    before = { ...DEFAULT_CONFIG, ...JSON.parse(git(['show', `${base}:${CONFIG_FILE}`], project.root)) };
   } catch {
-    return null;
+    return [];
   }
-  const now = project.config.design ?? null;
-  return before === now ? null : `${CONFIG_FILE}: "design" was ${JSON.stringify(before)} on ${base}, is ${JSON.stringify(now)} here`;
+  const keys = [...new Set([...Object.keys(before), ...Object.keys(project.config)])].sort();
+  return keys
+    .filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(project.config[k] ?? null))
+    .map((k) => `${CONFIG_FILE}: "${k}" was ${JSON.stringify(before[k] ?? null)} on ${base}, is ${JSON.stringify(project.config[k] ?? null)} here`);
 }

@@ -19,7 +19,7 @@ One run builds one feature on its own branch, `feature/<id>` (config `featureBra
 
 ## Rules
 
-- The spec, the AC tests, `lock.json` and the reports are not yours to change, also not through Bash. If one looks wrong, stop and tell the human why.
+- The spec, the AC tests, `lock.json`, the reports and, once a feature is approved, `config.json` (gates, loop) are not yours to change, also not through Bash. If one looks wrong, stop and tell the human why.
 - You decide how (structure, naming, internals). You never decide what: behaviour, data or scope the spec does not settle, or a "Stop and ask" case, is a stop.
 - Stop means: write what you tried, what you saw and the decision you need under "Blocked on" in `progress.md`, commit, and end your turn with the same. Do not route around a failing check or the hook.
 - Never skip, delete or weaken tests; never hide a flaky test with retries or sleeps. Find the cause.

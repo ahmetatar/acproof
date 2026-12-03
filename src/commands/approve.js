@@ -21,6 +21,7 @@ export default {
     'Then writes lock.json with the sha256 of spec.md and every AC test file, and the git',
     'object of each test root in config.json ("testRoots": tests, helpers, fixtures, runner',
     'config). fw verify always runs the AC tests with those roots as approved here.',
+    'Also records the gates: removing or changing one afterwards breaks the lock (adding one does not).',
     'Stages spec.md, lock.json and the test roots: commit them as they are, so the approved',
     'roots are in the history (fw verify reads them from there; fw check fails a PR without them).',
     'The agent cannot run this command (the hook blocks it).',
@@ -76,6 +77,7 @@ export default {
       approvedAt: new Date().toISOString(),
       files: Object.fromEntries(files.map((f) => [f, hashFile(project, f)])),
       tests,
+      gates: [...project.config.gates],
       redExitCodes: red,
     });
     stageRoots(project, roots);

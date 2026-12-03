@@ -27,6 +27,10 @@ export default {
     const verdicts = parseVerdicts(readFileSync(0, 'utf8'));
 
     const report = readReport(project, id);
+    const unknown = [...verdicts.keys()].filter((ac) => !report.acs.some((a) => a.id === ac));
+    if (unknown.length) {
+      throw new FwError(`no such AC in ${id}: ${unknown.join(', ')}. The ACs: ${report.acs.map((a) => a.id).join(', ')}.`);
+    }
     report.acs = report.acs.map((ac) => (ac.verdict === 'pending' ? { ...ac, ...judgeAc(ac, verdicts) } : ac));
     report.evaluator = { ran: true, at: new Date().toISOString() };
     writeReport(project, id, report);

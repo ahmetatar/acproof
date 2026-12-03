@@ -28,8 +28,8 @@ export default {
   description: [
     'Blocks (exit 2) an agent that edits a locked file, lock.json or a report, or that runs',
     'fw approve, fw reopen, fw signoff, fw design approve or fw design reopen; fw judge outside the',
-    'evaluator agent; fw verify inside it. Once the design system is approved, also its locked files',
-    'and config.json.',
+    'evaluator agent; fw verify inside it. Once the design system is approved, also its locked files;',
+    'once it or a feature is approved, config.json.',
     'Does nothing outside a project that uses the workflow.',
     'A brake, not a wall: fw check in CI catches what gets past it.',
     '',
@@ -103,7 +103,7 @@ function lockedMessage(project, rel) {
   if (project.designDir && (rel.startsWith(`${project.designDir}/`) || designProtectedPaths(project).includes(rel))) {
     return `${rel} is part of the approved design system: tokens and generated code change only through a human (fw design reopen). Need a token that does not exist? Stop and ask for it.`;
   }
-  if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked while the design system is approved: ask the human to change it.`;
+  if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked once a feature or the design system is approved (gates, the loop, the design system live there): ask the human to change it.`;
   return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
 }
 

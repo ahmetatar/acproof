@@ -39,8 +39,8 @@ Then in a project: `fw init`, or ask Claude to "set up the feature workflow".
 One run builds one feature on its own branch, `feature/<id>`, and ends with one PR (spec, tests, `lock.json`,
 code and report): the human is there at the start (approve the spec) and at the end (review the PR), not in between.
 After approval, `lock.json` makes any change to the done criteria visible: `fw status` and `fw verify` refuse it,
-and `fw check` fails it in CI. `fw check` also lists every `lock.json` changed after (or together with) code in the
-branch, for the reviewer: a re-approval mid-build is allowed, but it is never hidden.
+and `fw check` fails it in CI. `fw check` also lists every `lock.json` change in the branch, marking those after
+(or together with) code, for the reviewer: a re-approval mid-build is allowed, but it is never hidden.
 
 ## Files
 
@@ -52,7 +52,8 @@ docs/features/
   <id>/spec.md                  goal, scope, contracts, edge cases, ## AC-NN sections   (locked)
   <id>/tasks.md                 the agent's build plan; not locked
   <id>/progress.md              the agent's notes between sessions: did, state, next, blocked on; not locked
-  <id>/lock.json                sha256 of spec.md and every AC test; one git object per test root  (written by fw approve)
+  <id>/lock.json                sha256 of spec.md and every AC test; one git object per test root;
+                                the gates                                              (written by fw approve)
   <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge)
 ```
 
@@ -97,7 +98,7 @@ docs/design/
 - **Used, not bypassed.** `## Forbidden` lists raw values as `glob` + regex (defaults per target: `Color(red:`,
   `.foregroundStyle(.red)`, `.font(.system(`, `.padding(16)`, `#ff0000`, `margin: 12px`, Tailwind `bg-[#…]`).
   `fw design lint` fails each match outside the design system and `## Allowed`, by file and line. `fw verify` runs it
-  as a gate; `fw check` runs it in CI and lists a design re-approval after code, or a changed `"design"` setting.
+  as a gate; `fw check` runs it in CI and lists each design approval in the branch, and a changed `"design"` setting.
 - **A new token is a human's decision.** The agent stops and asks; the human reopens, the design skill changes the
   tokens on the feature's branch, the human approves again, and the PR shows it.
 
@@ -156,7 +157,7 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
 | `verify <id>` | gates and AC tests on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
-| `check [--base <ref>]` | CI: specs and AC tests match their approval; lists approvals changed after code |
+| `check [--base <ref>]` | CI: specs, AC tests and gates match their approval; lists the branch's approvals and changed settings |
 | `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
 | `hook` | Claude Code PreToolUse, SessionStart and Stop hook |
 
@@ -165,6 +166,9 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
 - **Tests before code.** AC tests are written with the spec and must fail at approval, so they can fail.
 - **Locked criteria.** `lock.json` holds the hashes of the spec and the AC tests; `fw status <id>` and `fw verify`
   refuse a changed one, and `fw check` fails it in CI.
+- **Locked gates and settings.** `lock.json` also records the gates: one removed or changed after approval makes the
+  feature `lock-broken` (a gate added later does not). Once any feature is approved the hook blocks edits to
+  `config.json`, and `fw check` lists every setting that differs from the base (gates, `loop`, `maxIterations` …).
 - **Approved test code.** `testRoots` in `config.json` names the folders (or files) that hold the tests and what they
   rely on: helpers, fixtures, runner config. Roots must not overlap. `fw approve` records each root as one git object
   (a tree for a folder) and stages the roots, the spec and `lock.json`, so the commit holds exactly what was approved;
@@ -176,13 +180,19 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
   or `fw gates` puts the roots back, unless they changed since, in which case it stops (exit 2) and prints how to
   recover the pre-run roots. Until then the Stop hook tells the agent to run `fw gates`.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
-  records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC.
-- **The hook** blocks edits to locked files (the approved design system too), lock and report files, the human-only commands, and `fw judge`
-  outside the evaluator agent (it reads `agent_type` from the hook input).
+  records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC. `fw judge`
+  refuses a working tree that changed since `fw verify`, or a verdict for an AC the spec does not have.
+- **The hook** blocks edits to locked files (the approved design system too), `config.json` after an approval, lock
+  and report files, the human-only commands, and `fw judge` outside the evaluator agent (it reads `agent_type` from
+  the hook input).
+- **Notes are not code.** `progress.md` and `tasks.md` may change after `fw verify` without making the report stale.
 - **The loop** (Stop hook) does not let the agent declare done early: it ends its turn only when `fw status` says done or a human is needed.
 
-Known limits: the hook matches paths in shell commands, so a path built at runtime gets past it; `fw check`
-in CI catches a changed locked file, but not a fabricated report. A report is trustworthy because the agent cannot write it, not because CI re-checks it.
+Known limits: the hook is a brake, not a wall. It reads commands as text, so a path built at runtime gets past it, and nothing proves which person (or agent) ran `fw approve`, `fw signoff` or
+`fw judge`: `approvedBy` is the git user name. `fw check` in CI catches a changed locked file, a removed gate and a
+missing approved test root, and lists every approval and changed setting; it cannot tell a fabricated report from a
+real one. What makes an approval or a report trustworthy is the human reviewing the PR: each approval commit was
+theirs, and the report's evaluator verdicts match what the app does.
 The docs do not show the exact `agent_type` a plugin agent gets in hook input; the hook accepts `evaluator` and
 `feature-workflow:evaluator`.
 Test code outside `testRoots` runs as the working tree has it, and so do files the roots' `.gitignore` excludes
@@ -193,8 +203,7 @@ root (`package.json`, `tsconfig.json`, an `.xcodeproj`) is outside the roots unl
 history (`fetch-depth: 0`): `fw check` fails a branch whose new approval records roots it does not contain, and
 `fw verify` asks a human (exit 2). A deleted, squash-merged branch cannot re-verify an old approval.
 A lock from before test roots (no `"tests"` in `lock.json`) makes `fw verify` and `fw gates <id>` ask for a new
-approval; features already done stay done. An agent that rewrites
-`lock.json` itself is not stopped, but `fw check` shows the changed approval in the PR.
+approval; features already done stay done. A lock from before gates were recorded (no `"gates"`) does not check them.
 
 ## Development
 

@@ -282,6 +282,19 @@ describe('verify and status', () => {
     assert.match(repo.read('docs/features/search/report.md'), /\| AC-01 \| integration \| 0 \| pass \|/);
   });
 
+  it('stays done when progress.md and tasks.md change after verification', () => {
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit();
+    assert.equal(verifyAndPass(repo).code, 0);
+    repo.commit('report');
+    repo.write('docs/features/search/progress.md', '# Progress\n\nDid: built it.\n');
+    repo.write('docs/features/search/tasks.md', '# Tasks\n\n- [x] all\n');
+    assert.equal(repo.fw(['status', 'search']).code, 0, 'uncommitted notes');
+    repo.commit('progress');
+    assert.equal(repo.fw(['status', 'search']).code, 0, 'committed notes');
+  });
+
   it('is stale once the code changes after verification', () => {
     approvedFeature(repo);
     repo.write('feature.txt', 'on\n');
@@ -314,6 +327,17 @@ describe('verify and status', () => {
     assert.equal(v.code, 1);
     const s = repo.fw(['status', 'search', '--json']);
     assert.deepEqual(JSON.parse(s.out).reasons, ['AC-01: test only greps a file']);
+  });
+
+  it('judge refuses a verdict for an AC the spec does not have, and changes nothing', () => {
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit();
+    repo.fw(['verify', 'search']);
+    const j = judge(repo, 'search', [...PASS, { ac: 'AC-1', verdict: 'pass', reason: 'x' }]);
+    assert.equal(j.code, 1);
+    assert.match(j.err, /no such AC in search: AC-1\. The ACs: AC-01/);
+    assert.match(repo.fw(['status', 'search']).out, /UNEVALUATED/);
   });
 
   it('fails an AC the evaluator gave no verdict for', () => {
@@ -570,7 +594,9 @@ describe('lock', () => {
     approvedFeature(repo);
     repo.write('src/app.js', 'x\n');
     repo.commit('code');
-    assert.doesNotMatch(repo.fw(['check']).out, /Approvals changed after code/, 'approve, then build: nothing to flag');
+    const first = repo.fw(['check']).out;
+    assert.match(first, /Approvals in this branch[\s\S]*search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "approve search"\n/, 'every approval is listed');
+    assert.doesNotMatch(first, /after code|together with code/, 'approve, then build: nothing to flag');
 
     repo.fw(['reopen', 'search']);
     repo.write('tests/search.sh', 'grep -q on feature.txt && grep -q more feature.txt\n');
@@ -588,6 +614,35 @@ describe('lock', () => {
     repo.write('src/app.js', 'x\n');
     repo.commit('all at once');
     assert.match(repo.fw(['check']).out, /lock.json changed in [0-9a-f]{12} "all at once" together with code/);
+  });
+
+  it('a gate removed or changed after approval breaks the lock; an added one does not', () => {
+    const setGates = (gates) => {
+      const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+      repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates }));
+    };
+    setGates(['true']);
+    repo.commit('gates');
+    approvedFeature(repo);
+    assert.deepEqual(JSON.parse(repo.read('docs/features/search/lock.json')).gates, ['true']);
+    setGates(['true', 'exit 0']);
+    assert.match(repo.fw(['status', 'search']).out, /APPROVED/);
+    setGates(['exit 0']);
+    assert.match(repo.fw(['status', 'search']).out, /LOCK-BROKEN[\s\S]*gate removed or changed in \.feature-workflow\/config\.json after approval: true/);
+    const c = repo.fw(['check']);
+    assert.equal(c.code, 1);
+    assert.match(c.err, /search: gate removed or changed/);
+  });
+
+  it('check lists every setting that differs from the base', () => {
+    repo.git('switch', '-q', '-c', 'feature/x');
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates: [], loop: false }));
+    repo.commit('settings');
+    const out = repo.fw(['check']).out;
+    assert.match(out, /Settings changed in this branch/);
+    assert.match(out, /"loop" was true on main, is false here/);
+    assert.doesNotMatch(out, /"gates"/, 'no gates on main either');
   });
 
   it('check says when there is no base to compare with', () => {
@@ -697,6 +752,16 @@ describe('hook', () => {
     assert.equal(asAgent(judging, 'feature-workflow:evaluator'), 0);
     assert.equal(asAgent(judging, 'evaluator'), 0);
     assert.equal(asAgent('fw verify search', 'feature-workflow:evaluator'), 2);
+  });
+
+  it('locks config.json once a feature is approved', () => {
+    const edit = () => hook('Edit', { file_path: `${repo.dir}/.feature-workflow/config.json` });
+    assert.equal(edit().code, 0);
+    approvedFeature(repo);
+    const r = edit();
+    assert.equal(r.code, 2);
+    assert.match(r.err, /config\.json is locked once a feature/);
+    assert.equal(hook('Bash', { command: 'echo {} > .feature-workflow/config.json' }).code, 2);
   });
 
   it('does nothing outside a workflow project', () => {
