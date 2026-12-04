@@ -8,8 +8,10 @@ const FW = new URL('../bin/fw.js', import.meta.url).pathname;
 /** A throwaway git repository with the workflow set up. */
 export function makeRepo({ branch = 'main', setup = true } = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'fw-test-'));
+  const claudeConfig = mkdtempSync(join(tmpdir(), 'fw-test-claude-'));
   const repo = {
     dir,
+    claudeConfig,
     git: (...args) => {
       const r = spawnSync('git', args, { cwd: dir, encoding: 'utf8' });
       if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`);
@@ -26,7 +28,7 @@ export function makeRepo({ branch = 'main', setup = true } = {}) {
         cwd: dir,
         encoding: 'utf8',
         input,
-        env: { ...process.env, FW_LOOP: '', ...env },
+        env: { ...process.env, FW_LOOP: '', CLAUDE_CONFIG_DIR: claudeConfig, ...env },
       });
       return { code: r.status, out: r.stdout, err: r.stderr };
     },
@@ -34,7 +36,10 @@ export function makeRepo({ branch = 'main', setup = true } = {}) {
       repo.git('add', '-A');
       repo.git('commit', '-q', '-m', msg);
     },
-    cleanup: () => rmSync(dir, { recursive: true, force: true }),
+    cleanup: () => {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(claudeConfig, { recursive: true, force: true });
+    },
   };
   repo.git('init', '-q', '-b', branch);
   repo.git('config', 'user.name', 'Tester');
@@ -75,12 +80,11 @@ export function addFeature(repo, id, options) {
   repo.write(`tests/${id}.sh`, 'cat feature.txt 2>/dev/null | grep -q on\n');
 }
 
-/** A feature that is approved and committed, not built yet. */
+/** A feature that is approved (fw approve commits it), not built yet. */
 export function approvedFeature(repo, id = 'search', options) {
   addFeature(repo, id, options);
   const r = repo.fw(['approve', id]);
   if (r.code !== 0) throw new Error(`approve failed: ${r.out}${r.err}`);
-  repo.commit(`approve ${id}`);
 }
 
 export const PASS = [{ ac: 'AC-01', verdict: 'pass', reason: 'checked' }];
@@ -107,4 +111,21 @@ export function stopInput(repo, session = 's1') {
 
 export function sessionStartInput(repo, session = 's1') {
   return JSON.stringify({ cwd: repo.dir, hook_event_name: 'SessionStart', session_id: session, source: 'startup' });
+}
+
+let toolUse = 0;
+
+/**
+ * A Bash call as Claude Code makes it: the PreToolUse hook, the command (a shell string, or a function), then the
+ * PostToolUse hook. { pre, post }: each { code, out, err }; post is null when pre blocked the command.
+ */
+export function bashThroughHook(repo, command, extra = {}) {
+  const ids = { session_id: `s-${repo.dir.split('/').pop()}`, tool_use_id: `toolu_${++toolUse}`, ...extra };
+  const toolInput = { command: typeof command === 'string' ? command : 'fw ...' };
+  const pre = repo.fw(['hook'], { input: hookInput(repo, 'Bash', toolInput, { hook_event_name: 'PreToolUse', ...ids }) });
+  if (pre.code !== 0) return { pre, post: null };
+  if (typeof command === 'string') spawnSync('sh', ['-c', command], { cwd: repo.dir, encoding: 'utf8' });
+  else command();
+  const post = repo.fw(['hook'], { input: hookInput(repo, 'Bash', toolInput, { hook_event_name: 'PostToolUse', ...ids }) });
+  return { pre, post };
 }

@@ -1,9 +1,31 @@
 {
-  "description": "Blocks the agent from editing locked specs, AC tests, the approved design system, lock files and reports, and from running the human-only fw commands. The Stop hook keeps the agent working while a feature it can move on is unfinished, and asks for a progress.md entry when a session committed work without one (SessionStart records where the session began). Does nothing in repos without .feature-workflow/config.json.",
+  "description": "Blocks the agent from editing locked specs, AC tests, the approved design system, lock files, reports, Claude Code settings (beyond permissions) and the plugin itself, and from running the human-only fw commands. After each Bash command it puts back any of those files the command changed to content fw did not write. Only an evaluator started with \"Evaluate <id>\" can run fw judge (SubagentStart records it). The Stop hook keeps the agent working while a feature it can move on is unfinished, and asks for a progress.md entry when a session committed work without one (SessionStart records where the session began). Does nothing in repos without .feature-workflow/config.json.",
   "hooks": {
     "PreToolUse": [
       {
-        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit|Bash|Agent|Task|SendMessage",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
         "hooks": [
           {
             "type": "command",
@@ -14,6 +36,17 @@
     ],
     "SessionStart": [
       {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+          }
+        ]
+      }
+    ],
+    "SubagentStart": [
+      {
+        "matcher": "feature-workflow:evaluator",
         "hooks": [
           {
             "type": "command",

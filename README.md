@@ -26,11 +26,11 @@ Then in a project: `fw init`, or ask Claude to "set up the feature workflow".
 | Step | Who | Command | Result |
 |---|---|---|---|
 | Design (UI) | agent + human | `fw design init`, `fw design build`, `fw design lint` | `docs/design`: tokens chosen with the human, code generated from them |
-| Approve design | **human** | `fw design approve` | tokens, `DESIGN.md` and generated code locked; features can be approved now |
+| Approve design | **human** | `fw design approve` | tokens, `DESIGN.md` and generated code locked and committed; features can be approved now |
 | Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends on`, build order |
 | Spec | agent + human | `fw new <id>`, `fw lint <id>` | on `feature/<id>`: `spec.md` with ACs, and each AC's test written before the code |
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
-| Approve | **human** | `fw approve <id>` | every AC test must fail first; spec and tests locked in `lock.json` |
+| Approve | **human** | `fw approve <id>` | every AC test must fail first; spec and tests locked in `lock.json`, committed (signed, with `allowed_signers`) |
 | Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
 | Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit; then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
@@ -46,12 +46,14 @@ and `fw check` fails it in CI. `fw check` also lists every `lock.json` change in
 
 ```
 .feature-workflow/config.json   base branch, features dir, gates, testRoots, featureBranch, loop, maxIterations
+.feature-workflow/allowed_signers  optional: the keys that may sign approvals and sign-offs (git's SSH format)
 docs/features/
   PLAN.md                       intent and features (## <id>: <title>, - Depends on:, - Scope:)
   REFERENCES.md                 how to build, start, drive and stop the app; the evaluator reads it
   <id>/spec.md                  goal, scope, contracts, edge cases, ## AC-NN sections   (locked)
   <id>/tasks.md                 the agent's build plan; not locked
-  <id>/progress.md              the agent's notes between sessions: did, state, next, blocked on; not locked
+  <id>/progress.md              the agent's notes between sessions: did, state, next, blocked on, shortcuts;
+                                not locked
   <id>/lock.json                sha256 of spec.md and every AC test; one git object per test root;
                                 the gates                                              (written by fw approve)
   <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge)
@@ -157,9 +159,9 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
 | `verify <id>` | gates and AC tests on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
-| `check [--base <ref>]` | CI: specs, AC tests and gates match their approval; lists the branch's approvals and changed settings |
+| `check [--base <ref>] [--rerun <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; with `--rerun`, the gates and the reported AC tests pass here; lists the branch's approvals and changed settings |
 | `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
-| `hook` | Claude Code PreToolUse, SessionStart and Stop hook |
+| `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, SubagentStart and Stop hook |
 
 ## How the agent is kept honest
 
@@ -171,7 +173,7 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
   `config.json`, and `fw check` lists every setting that differs from the base (gates, `loop`, `maxIterations` …).
 - **Approved test code.** `testRoots` in `config.json` names the folders (or files) that hold the tests and what they
   rely on: helpers, fixtures, runner config. Roots must not overlap. `fw approve` records each root as one git object
-  (a tree for a folder) and stages the roots, the spec and `lock.json`, so the commit holds exactly what was approved;
+  (a tree for a folder) and commits the roots, the spec and `lock.json`, so the commit holds exactly what was approved;
   it refuses AC tests that write into a root. `fw verify` and `fw gates <id>` put the approved objects in place of the
   working tree's roots, run the AC tests, and put the working tree back (uncommitted work included), so weakening
   a tracked helper after approval changes no verdict. Nothing else is locked: the agent and later features change
@@ -180,21 +182,44 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
   or `fw gates` puts the roots back, unless they changed since, in which case it stops (exit 2) and prints how to
   recover the pre-run roots. Until then the Stop hook tells the agent to run `fw gates`.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
-  records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC. `fw judge`
+  records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC, tries
+  inputs other than the test's, and reads the Shortcuts the builder must list in `progress.md`. `fw judge`
   refuses a working tree that changed since `fw verify`, or a verdict for an AC the spec does not have.
+- **A real evaluator, with its own instructions.** Only the plugin's agent judges: Claude Code names it
+  `feature-workflow:evaluator`, a name a project agent cannot take. The hook lets the builder start it only with the
+  prompt `Evaluate <id>` (no other words, model or option), records it when it starts (SubagentStart), lets only an
+  evaluator started that way run `fw judge`, and blocks `SendMessage` to it.
 - **The hook** blocks edits to locked files (the approved design system too), `config.json` after an approval, lock
-  and report files, the human-only commands, and `fw judge` outside the evaluator agent (it reads `agent_type` from
-  the hook input).
+  and report files, `.feature-workflow/allowed_signers`, and the human-only commands.
+- **The hooks stay on.** Claude Code's settings (the project's `.claude/settings.json` and `settings.local.json`,
+  the user's `settings.json`) can turn hooks off (`disableAllHooks`, `hooks`, `enabledPlugins`, `env`), and a change
+  applies to the running session. The agent may change only their `"permissions"` (Claude Code writes those when the
+  human allows a command): the hook refuses any other edit and puts back any other change a Bash command makes. It
+  does the same for the plugin's own files (in a git checkout of the plugin it only reports them). `fw check` lists
+  every commit that changes the project's settings.
+- **Only fw writes them.** A Bash command is not read for what it might write. Before it runs, the hook records
+  those files (as git objects); after it, any that changed to content nothing vouches for is put back, and a commit
+  the command made with such content is reported. Content is vouched for when fw wrote it (fw keeps a ledger in
+  `.git/fw-written.json`), when it matches its `lock.json` hash, when it is in the file's history on a ref that
+  existed before the command (`git switch`, `git checkout --`, a rebase), or when it is what HEAD has.
+- **Re-run in CI.** `fw check --rerun <types>` runs the gates, and the AC tests of every report changed in the
+  branch that the report does not mark failed, with the approved test roots: a report that claims what the code does
+  not do fails the check. It cannot re-run the evaluator's judgement.
+- **Signed approvals.** `fw approve`, `fw signoff`, `fw reopen` and `fw design approve`/`reopen` commit what they
+  change. With `.feature-workflow/allowed_signers` (git's SSH format) they sign the commit, and `fw check` fails a
+  commit in the branch that changes a `lock.json` or adds a sign-off (or keeps one for other code) unless a key in the
+  base branch's `allowed_signers` signed it. The key must ask the human every time (a security key, Touch ID): a key
+  the agent can use without them signs for the agent too.
 - **Notes are not code.** `progress.md` and `tasks.md` may change after `fw verify` without making the report stale.
 - **The loop** (Stop hook) does not let the agent declare done early: it ends its turn only when `fw status` says done or a human is needed.
 
-Known limits: the hook is a brake, not a wall. It reads commands as text, so a path built at runtime gets past it, and nothing proves which person (or agent) ran `fw approve`, `fw signoff` or
-`fw judge`: `approvedBy` is the git user name. `fw check` in CI catches a changed locked file, a removed gate and a
-missing approved test root, and lists every approval and changed setting; it cannot tell a fabricated report from a
-real one. What makes an approval or a report trustworthy is the human reviewing the PR: each approval commit was
-theirs, and the report's evaluator verdicts match what the app does.
-The docs do not show the exact `agent_type` a plugin agent gets in hook input; the hook accepts `evaluator` and
-`feature-workflow:evaluator`.
+Known limits: the hooks are a brake, not a wall. They run as the same user as the agent, so their records in
+`.git` (`fw-written.json`, `fw-evaluators.json`) can be written by a determined command; they read `fw` commands as
+text, so a human-only command run another way gets past them; and a background command is checked when it starts.
+What holds regardless runs in CI: `fw check` fails a changed locked file, a removed gate, a missing approved test
+root, an unsigned approval or sign-off (with `allowed_signers`) and, with `--rerun`, a report whose tests fail on the
+code. It cannot re-check the evaluator's verdicts: the human reviewing the PR confirms they match what the app does.
+Without `allowed_signers`, nothing proves who ran `fw approve` or `fw signoff`: `approvedBy` is the git user name.
 Test code outside `testRoots` runs as the working tree has it, and so do files the roots' `.gitignore` excludes
 (a git object holds only tracked content): the stack's layout keeps all test code in the roots and out of
 `.gitignore`, and the spec reviewer flags an AC test that relies on anything outside them. Runner config at the repo
@@ -215,7 +240,7 @@ bin/fw.js              entry point (npm)
 bin/fw                 entry point on the agent's PATH (plugin bin/)
 src/cli.js             argument parsing, dispatch, help
 src/commands/*.js      one file per command
-src/lib/*.js           plan, spec, lock, testroots, report, state, evaluator, git, project, run, gates, design, tokens
+src/lib/*.js           plan, spec, lock, guard, harness, agents, signing, testroots, report, state, evaluator, git, project, run, gates, design, tokens
 src/lib/gen/*.js       design system code generators: swiftui, css, specimen
 templates/             PLAN.md, REFERENCES.md, feature/*, design/DESIGN.md, design/tokens.json
 skills/                setup, design, plan, spec, implement, verify

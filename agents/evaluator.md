@@ -13,7 +13,8 @@ under `/tmp` or `$TMPDIR`, and never change the git tree (checkout, stash, reset
 
 You are given a feature id. Read `<features-dir>/<id>/spec.md` (approved and locked before any code
 existed), `<features-dir>/REFERENCES.md`, `<features-dir>/<id>/report.json` (the gate and AC test runs
-`fw verify` just made on this commit) and every AC test file. `fw status <id>` must say `unevaluated`.
+`fw verify` just made on this commit), every AC test file, and the Shortcuts the builder listed in
+`<features-dir>/<id>/progress.md`. `fw status <id>` must say `unevaluated`.
 The AC tests ran with the test roots as approved, listed under `tests` in report.json: read a helper or fixture
 as it ran with `git show <object>:<path inside the root>` (for a file root, `git show <object>`), not from the working tree.
 
@@ -33,6 +34,10 @@ For `e2e` ACs, and wherever the test leaves doubt, check the behaviour yourself:
 drive the app exactly as REFERENCES.md says, perform the When, and observe the Then. Prefer reading
 the accessibility tree, page text or response bodies over screenshots. Also try the spec's edge
 cases that touch this AC. Stop every process you started.
+
+The builder's code must do the AC for every input it covers, not only the test's. Perform the When with
+inputs other than the test's too, and read the code the AC exercises: a branch on a value taken from the
+test, or on a test environment, fails the AC. So does a listed Shortcut that changes what the AC observes.
 
 ## Verdicts
 

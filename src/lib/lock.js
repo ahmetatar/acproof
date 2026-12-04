@@ -2,7 +2,9 @@ import { createHash } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { designProtectedPaths } from './design.js';
 import { FwError } from './errors.js';
+import { recordWrites } from './guard.js';
 import { CONFIG_FILE } from './project.js';
+import { SIGNERS } from './signing.js';
 
 /**
  * lock.json freezes a feature's done criteria when a human approves them:
@@ -39,6 +41,7 @@ export function readLock(project, id) {
 
 export function writeLock(project, id, lock) {
   writeFileSync(project.abs(project.feature(id).lock), `${JSON.stringify(lock, null, 2)}\n`);
+  recordWrites(project, [project.feature(id).lock], 'human');
 }
 
 /** Identifies one approval; a report is only valid for the lock it was made against. */
@@ -81,5 +84,6 @@ export function protectedPaths(project) {
       // A broken lock still protects its own file; `fw check` reports the rest.
     }
   }
+  paths.add(SIGNERS); // who may approve is the human's to say
   return paths;
 }

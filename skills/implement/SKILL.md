@@ -13,7 +13,7 @@ One run builds one feature on its own branch, `feature/<id>` (config `featureBra
 2. Before new work, `fw gates <id>`: the gates and the AC tests that passed in the last report. Fix anything already broken first.
 3. Work through `tasks.md`, one slice at a time; revise the tasks as you learn. Make the locked AC tests pass by building the behaviour, plus unit tests of your own where they help. Commit each slice.
 4. Commit, then verify (verify skill): `fw verify <id>`, then the `feature-workflow:evaluator` agent. Read `report.md`: fix every `fail`, commit, verify again. Commit `report.json` and `report.md`.
-5. Before you end a turn, add an entry to `progress.md` (Did, State, Next, Blocked on) and commit it. A lesson that holds for the whole project (a command, a pitfall, a convention) goes into the project's `CLAUDE.md` too, one line, only when a real failure taught it.
+5. Before you end a turn, add an entry to `progress.md` (Did, State, Next, Blocked on, Shortcuts) and commit it. A lesson that holds for the whole project (a command, a pitfall, a convention) goes into the project's `CLAUDE.md` too, one line, only when a real failure taught it.
 6. Repeat until `fw status <id>` exits 0, or exits 2. On the feature branch the Stop hook sends you back with what is left while it exits 1, up to `maxIterations` times a session.
 7. Done: push the branch and open its PR. The human reviews and merges it.
 
@@ -23,4 +23,5 @@ One run builds one feature on its own branch, `feature/<id>` (config `featureBra
 - You decide how (structure, naming, internals). You never decide what: behaviour, data or scope the spec does not settle, or a "Stop and ask" case, is a stop.
 - Stop means: write what you tried, what you saw and the decision you need under "Blocked on" in `progress.md`, commit, and end your turn with the same. Do not route around a failing check or the hook.
 - Never skip, delete or weaken tests; never hide a flaky test with retries or sleeps. Find the cause.
+- Build the behaviour for every input the AC covers, never for the test's inputs or environment alone. The evaluator tries other inputs and reads the code, and a human reads every line of the PR. Anything that behaves differently for a test than for a user goes under Shortcuts in `progress.md`.
 - With a design system, every color, font, spacing and radius comes from its tokens; `fw design lint` must stay clean. A token that does not exist is a stop (design skill), never a raw value or an edit to `docs/design`.

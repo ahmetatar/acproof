@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { globRegex, parseDesign } from '../src/lib/design.js';
 import { contrastRatio, loadTokens } from '../src/lib/tokens.js';
-import { addFeature, hookInput, makeRepo } from './helpers.js';
+import { addFeature, bashThroughHook, hookInput, makeRepo } from './helpers.js';
 
 describe('tokens', () => {
   const load = (obj) => loadTokens(JSON.stringify(obj));
@@ -184,7 +184,6 @@ describe('fw design', () => {
     approved();
     addFeature(repo, 'search');
     repo.fw(['approve', 'search']);
-    repo.commit('approve search');
     repo.write('docs/design/tokens.json', repo.read('docs/design/tokens.json').replace('#2457D6', '#2457D7'));
     const s = repo.fw(['status', 'search']);
     assert.equal(s.code, 1);
@@ -248,7 +247,9 @@ describe('fw design', () => {
       assert.equal(r.code, 2, p);
     }
     assert.match(hook('Edit', { file_path: `${repo.dir}/docs/design/tokens.json` }).err, /approved design system[\s\S]*Stop and ask/);
-    assert.equal(hook('Bash', { command: 'sed -i "" s/16/12/ docs/design/tokens.json' }).code, 2);
+    const tokens = repo.read('docs/design/tokens.json');
+    assert.equal(bashThroughHook(repo, 'sed -i.bak s/16/12/ docs/design/tokens.json; rm -f docs/design/tokens.json.bak').post.code, 2);
+    assert.equal(repo.read('docs/design/tokens.json'), tokens);
     assert.equal(hook('Bash', { command: 'fw design approve' }).code, 2);
     assert.equal(hook('Bash', { command: 'fw design reopen' }).code, 2);
     assert.equal(hook('Bash', { command: 'fw design lint' }).code, 0);
@@ -272,10 +273,10 @@ describe('fw design', () => {
     repo.write('docs/design/tokens.json', repo.read('docs/design/tokens.json').replace('#2457D6', '#2457D7'));
     repo.fw(['design', 'build']);
     repo.fw(['design', 'approve']);
-    repo.commit('re-approve design');
     const late = repo.fw(['check']);
     assert.equal(late.code, 0, late.err);
-    assert.match(late.out, /design: docs\/design\/lock\.json changed in [0-9a-f]{12} "re-approve design" after code was committed/);
+    assert.match(late.out, /design: docs\/design\/lock\.json changed in [0-9a-f]{12} "Reopen the design system" after code was committed/);
+    assert.match(late.out, /design: docs\/design\/lock\.json changed in [0-9a-f]{12} "Approve the design system" after code was committed/);
   });
 
   it('check lists a design setting that differs from the base', () => {

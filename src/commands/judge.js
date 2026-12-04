@@ -33,7 +33,7 @@ export default {
     }
     report.acs = report.acs.map((ac) => (ac.verdict === 'pending' ? { ...ac, ...judgeAc(ac, verdicts) } : ac));
     report.evaluator = { ran: true, at: new Date().toISOString() };
-    writeReport(project, id, report);
+    writeReport(project, id, report, 'judge');
 
     for (const ac of report.acs) print(`  ${ac.verdict.padEnd(11)} ${ac.id}  ${ac.reason}`);
     const { state, reasons } = featureState(project, id, { strict: true });

@@ -15,7 +15,9 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 | Kind | Name | Role |
 |---|---|---|
 | CLI | `fw` (`bin/fw`, `src/commands/*.js`) | everything code can check: order, hashes, test runs, exit codes |
-| Hook | `PreToolUse` → `fw hook` | blocks edits to locked files, human-only commands, `fw judge` outside the evaluator |
+| Hook | `PreToolUse` → `fw hook` | blocks edits to locked files, Claude Code settings (beyond permissions) and the plugin, human-only commands, an evaluator started with anything but `Evaluate <id>`, `SendMessage` to it, `fw judge` outside it; before a Bash command, records the guarded files |
+| Hook | `PostToolUse`, `PostToolUseFailure` → `fw hook` | after a Bash command, puts back any guarded file it changed to content fw did not write (settings: all but permissions) |
+| Hook | `SubagentStart` → `fw hook` | records an evaluator started the allowed way; only it may run `fw judge` |
 | Hook | `SessionStart` → `fw hook` | records the session's starting HEAD and time (`.git/fw-session`) |
 | Hook | `Stop` → `fw hook` | the loop: sends the agent back while `fw status <id>` exits 1; asks for a `progress.md` entry |
 | Skill | `setup`, `design`, `plan` | once per project, before any feature |
@@ -24,7 +26,7 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 | Skill | `verify` | `fw verify`, then the evaluator |
 | Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs before approval |
 | Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `fw judge` |
-| CI | `fw check` | locked files intact, approved roots in history, every approval and changed setting listed |
+| CI | `fw check [--rerun <types>]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), reported tests pass here; every approval and changed setting listed |
 
 ## Overview
 
@@ -47,7 +49,7 @@ flowchart TD
         A(["HUMAN: fw approve &lt;id&gt;"])
         RED{"every AC test<br/>fails (red)?"}
         LK[("lock.json<br/>sha256 spec + tests<br/>git object per test root<br/>gates")]
-        C1["commit spec + lock.json + test roots"]
+        C1["fw approve commits spec + lock.json + test roots<br/>(signed, with allowed_signers)"]
         N --> SP --> L --> R --> A --> RED
         RED -- no --> SP
         RED -- yes --> LK --> C1
@@ -71,7 +73,7 @@ flowchart TD
 
     subgraph P4["4 · Merge"]
         PR["push branch, open PR"]
-        CI["CI: fw check"]
+        CI["CI: fw check --rerun<br/>signatures, locks, tests again"]
         M(["HUMAN: review + merge"])
         PR --> CI --> M
     end
@@ -86,7 +88,7 @@ flowchart TD
     J -- all pass --> DONE{{"fw status &lt;id&gt; exits 0: done"}}
     DONE --> PR
 
-    HOOK["PreToolUse hook<br/>blocks locked files, human-only<br/>commands, fw judge outside evaluator"]
+    HOOK["PreToolUse / PostToolUse hooks<br/>block locked files, human-only<br/>commands, fw judge outside evaluator;<br/>put back shell writes fw did not make"]
     STOP["Stop hook<br/>while fw status exits 1:<br/>send the agent back"]
     HOOK -. guards .-> P2
     HOOK -. guards .-> P3
@@ -117,8 +119,7 @@ sequenceDiagram
     Hk-->>A: BLOCKED, human only
     H->>F: fw approve ID
     F->>F: run each AC test, must fail
-    F->>F: write lock.json, stage spec + lock + roots
-    A->>A: commit what approve staged
+    F->>F: write lock.json, commit spec + lock + roots (signed)
 
     loop until fw status exits 0 or 2
         A->>F: fw start ID, fw gates ID
@@ -128,9 +129,11 @@ sequenceDiagram
         A->>F: fw verify ID
         F->>F: swap in approved test roots, run gates + AC tests, swap back
         F-->>A: report.json: failing or unevaluated
+        A->>Hk: start evaluator (prompt "Evaluate ID" only)
+        Hk-->>A: allowed; SubagentStart records it
         A->>EV: Evaluate ID
-        EV->>EV: read spec, tests, report; drive the app
-        EV->>Hk: fw judge (agent_type = evaluator)
+        EV->>EV: read spec, tests, report, Shortcuts; drive the app
+        EV->>Hk: fw judge (recorded evaluator)
         Hk-->>EV: allowed
         EV->>F: fw judge ID (verdicts)
         F-->>A: failing / needs-human / done
@@ -148,7 +151,7 @@ sequenceDiagram
         H->>F: fw signoff ID AC --note "..."
     end
     A->>A: push, open PR
-    CI->>F: fw check
+    CI->>F: fw check --rerun (signatures, locks, tests again)
     H->>H: review PR (approvals listed by fw check), merge
 ```
 
@@ -189,9 +192,14 @@ stateDiagram-v2
 | Approved test roots | `fw verify`, `fw gates <id>` | a weakened helper or fixture changing a verdict |
 | Clean tree, report per commit | `fw verify`, `fw judge`, `fw status` | a verdict for code other than the committed code |
 | PreToolUse hook | every Edit/Write/Bash | edits to locked files and reports, `fw approve/reopen/signoff`, `fw judge` by the builder, `fw verify` by the evaluator |
+| PostToolUse hook | every Bash | a shell write to a locked file, lock.json, a report, Claude Code settings or the plugin, however the command names it |
+| Evaluator spawn check | PreToolUse (Agent, SendMessage), SubagentStart | a project agent posing as the evaluator, an evaluator told what to conclude |
+| Signed approvals | `fw check`, with `allowed_signers` | an approval or sign-off the human did not sign |
+| `--rerun` | `fw check` in CI | a report claiming tests that fail on the code |
 | Stop hook | end of every turn on `feature/<id>` | declaring done early |
 | Separate evaluator | `agents/evaluator.md` | the builder grading its own work |
-| `fw check` | CI | everything above that got past the hook; lists each approval for the PR reviewer |
+| `fw check` | CI | changed locked files and other things that got past the hooks; lists each approval for the PR reviewer |
 
-The hook is a brake, not a wall: it reads commands as text. What makes an approval or a report trustworthy is the
-human reviewing the PR.
+The hooks are a brake, not a wall: they run as the same user as the agent, read `fw` commands as text, and check a
+background command only when it starts. What holds regardless runs in CI: signatures, lock hashes and the re-run
+tests. The evaluator's verdicts are the PR reviewer's to confirm.

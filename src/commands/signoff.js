@@ -3,6 +3,7 @@ import { userName } from '../lib/git.js';
 import { requireFeatureId } from '../lib/load.js';
 import { print } from '../lib/output.js';
 import { loadProject } from '../lib/project.js';
+import { commitHuman, requireSigningSetup } from '../lib/signing.js';
 import { readReport, writeReport } from '../lib/report.js';
 import { exitCodeFor, featureState } from '../lib/state.js';
 
@@ -13,6 +14,7 @@ export default {
   description: [
     'For manual ACs (real device, payment, third-party login) and evaluator questions.',
     'Only for the verified commit: check the app built from exactly that code.',
+    'Commits the report (signed, when .feature-workflow/allowed_signers exists).',
     'The agent cannot run this command (the hook blocks it).',
   ],
   options: {
@@ -34,11 +36,14 @@ export default {
     if (!ac) throw new FwError(`${acId} is not in the report.`);
     if (ac.verdict !== 'needs-human') throw new FwError(`${acId} is ${ac.verdict}; only needs-human can be signed off.`);
 
+    requireSigningSetup(project);
     report.signoffs = { ...report.signoffs, [acId]: { by: userName(project.root), at: new Date().toISOString(), note: values.note.trim() } };
-    writeReport(project, id, report);
+    writeReport(project, id, report, 'human');
+    const f = project.feature(id);
+    const commit = commitHuman(project, [f.report, f.reportMd], `Sign off ${id} ${acId}`);
 
     const after = featureState(project, id, { strict: true }).state;
-    print(`Signed off ${id} ${acId}. ${id}: ${after}`);
+    print(`Signed off ${id} ${acId}${commit ? ` in ${commit.slice(0, 12)}` : ''}. ${id}: ${after}`);
     return exitCodeFor(after);
   },
 };

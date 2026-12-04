@@ -1,11 +1,15 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { EXIT } from '../lib/errors.js';
 import { git, gitPath } from '../lib/git.js';
 import { protectedPaths } from '../lib/lock.js';
 import { warn } from '../lib/output.js';
 import { CONFIG_FILE, findProject } from '../lib/project.js';
 import { designProtectedPaths } from '../lib/design.js';
+import { EVALUATOR, isEvaluatorAddress, isStartedEvaluator, recordSpawn, recordStart, spawnProblem } from '../lib/agents.js';
+import { checkBash, snapshotBash } from '../lib/guard.js';
+import { harnessEditProblem } from '../lib/harness.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 import { swapPending } from '../lib/testroots.js';
 
@@ -16,20 +20,23 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const HUMAN_ONLY = /\b(?:fw|feature-workflow|fw\.js)\s+(approve|reopen|signoff|design\s+approve|design\s+reopen)\b/;
 const RUNS_VERIFY = /\b(?:fw|feature-workflow|fw\.js)\s+verify\b/;
 const RUNS_JUDGE = /\b(?:fw|feature-workflow|fw\.js)\s+judge\b/;
-/** The evaluator agent, as Claude Code names it in hook input: `evaluator` or `feature-workflow:evaluator`. */
-const EVALUATOR = /^(?:feature-workflow:)?evaluator$/;
-/** Shell constructs that can write a file named in the same command. */
-const WRITES = /(^|[^<>&|0-9])>{1,2}(?!&)|\btee\b|\bsed\s+-i|\bperl\s+-[a-z]*i|\b(?:mv|cp|rm|truncate|dd|install|ln)\s|\bgit\s+(?:rm|mv)\b|writeFile|open\([^)]*['"]w/;
+const AGENT_TOOLS = new Set(['Agent', 'Task']);
 
 export default {
   name: 'hook',
-  summary: 'PreToolUse, SessionStart and Stop hook for Claude Code (reads the hook JSON on stdin)',
+  summary: 'PreToolUse, PostToolUse, SessionStart, SubagentStart and Stop hook for Claude Code (reads the hook JSON on stdin)',
   usage: 'fw hook',
   description: [
     'Blocks (exit 2) an agent that edits a locked file, lock.json or a report, or that runs',
     'fw approve, fw reopen, fw signoff, fw design approve or fw design reopen; fw judge outside the',
     'evaluator agent; fw verify inside it. Once the design system is approved, also its locked files;',
     'once it or a feature is approved, config.json.',
+    'A Bash command is not read for what it writes: PreToolUse records those files, and PostToolUse',
+    '(and PostToolUseFailure) puts back any the command changed to content fw did not write, and',
+    'reports a commit it made with such content. The same goes for Claude Code\'s settings (all but',
+    '"permissions", which Claude Code writes when the human allows a command) and the plugin\'s files.',
+    'Only an evaluator started with exactly "Evaluate <id>" runs fw judge: PreToolUse (Agent) checks',
+    'the call and SubagentStart records the agent; nobody may SendMessage to it.',
     'Does nothing outside a project that uses the workflow.',
     'A brake, not a wall: fw check in CI catches what gets past it.',
     '',
@@ -49,11 +56,23 @@ export default {
     } catch {
       return EXIT.OK;
     }
+    if (input.hook_event_name === 'PostToolUse' || input.hook_event_name === 'PostToolUseFailure') {
+      if (input.tool_name !== 'Bash') return EXIT.OK;
+      const changed = checkBash(input);
+      if (!changed) return EXIT.OK;
+      warn(changed);
+      return BLOCK;
+    }
+
     const project = findProject(input.cwd || cwd);
     if (!project) return EXIT.OK;
 
     if (input.hook_event_name === 'SessionStart') {
       recordSession(project, input);
+      return EXIT.OK;
+    }
+    if (input.hook_event_name === 'SubagentStart') {
+      recordStart(project, input);
       return EXIT.OK;
     }
     if (input.hook_event_name === 'Stop') {
@@ -64,9 +83,13 @@ export default {
     }
 
     const reason = blockReason(project, input, input.cwd || cwd);
-    if (!reason) return EXIT.OK;
-    warn(`BLOCKED by feature-workflow: ${reason}`);
-    return BLOCK;
+    if (reason) {
+      warn(`BLOCKED by feature-workflow: ${reason}`);
+      return BLOCK;
+    }
+    if (input.tool_name === 'Bash') snapshotBash(project, input);
+    if (AGENT_TOOLS.has(input.tool_name) && input.tool_input?.subagent_type === EVALUATOR) recordSpawn(project, input);
+    return EXIT.OK;
   },
 };
 
@@ -77,23 +100,27 @@ export function blockReason(project, input, cwd) {
 
   if (EDIT_TOOLS.has(tool)) {
     const target = args.file_path || args.notebook_path;
-    const rel = target && project.toRel(target, cwd);
+    if (!target) return null;
+    const rel = project.toRel(target, cwd);
     if (rel && locked.has(rel)) return lockedMessage(project, rel);
-    return null;
+    return harnessEditProblem(project, resolve(cwd, target), tool, args);
+  }
+
+  if (AGENT_TOOLS.has(tool)) return spawnProblem(project, args);
+
+  if (tool === 'SendMessage' && isEvaluatorAddress(project, args.to)) {
+    return 'the evaluator works from its prompt alone: do not message it. Start a new one with "Evaluate <id>" after fw verify.';
   }
 
   if (tool === 'Bash') {
     const command = String(args.command || '');
     const human = HUMAN_ONLY.exec(command);
     if (human) return `fw ${human[1]} is for the human. Stop and ask them to run it.`;
-    const isEvaluator = EVALUATOR.test(input.agent_type || '');
-    if (isEvaluator && RUNS_VERIFY.test(command)) return 'the evaluator does not run fw verify.';
-    if (RUNS_JUDGE.test(command)) {
-      return isEvaluator ? null : 'fw judge is for the feature-workflow:evaluator agent. Start it; do not judge your own work.';
-    }
-    if (WRITES.test(command)) {
-      const hit = [...locked].find((p) => command.includes(p) || (isReportOrLock(p) && command.includes(p.split('/').pop())));
-      if (hit) return `this command could write ${hit}, which is locked.`;
+    if (input.agent_type === EVALUATOR && RUNS_VERIFY.test(command)) return 'the evaluator does not run fw verify.';
+    if (RUNS_JUDGE.test(command) && !isStartedEvaluator(project, input)) {
+      return input.agent_type === EVALUATOR
+        ? 'this evaluator was not started with only "Evaluate <id>": it cannot judge. Start a new one that way.'
+        : `fw judge is for the ${EVALUATOR} agent. Start it with "Evaluate <id>"; do not judge your own work.`;
     }
   }
   return null;
@@ -105,10 +132,6 @@ function lockedMessage(project, rel) {
   }
   if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked once a feature or the design system is approved (gates, the loop, the design system live there): ask the human to change it.`;
   return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
-}
-
-function isReportOrLock(p) {
-  return /\/(lock|report)\.(json|md)$/.test(p);
 }
 
 /** The feature a branch builds: `<featureBranch><id>`, e.g. feature/search. */
@@ -201,7 +224,7 @@ function progressReason(project, input, id) {
   writeFileSync(file, `${JSON.stringify({ ...start, askedAt: headSha })}\n`);
   return [
     `Before you stop: this session committed work on ${id}, but no commit touched ${progress}.`,
-    'Add an entry (Did, State, Next, Blocked on) and commit it.',
+    'Add an entry (Did, State, Next, Blocked on, Shortcuts) and commit it.',
   ].join('\n');
 }
 

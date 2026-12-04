@@ -1,6 +1,6 @@
 {
   "name": "feature-workflow",
-  "version": "3.4.0",
+  "version": "4.0.0",
   "description": "Plan, spec, implement and verify features with an AI agent that never grades its own work.",
   "type": "module",
   "bin": {
@@ -9,7 +9,7 @@
   },
   "files": ["bin", "src", "templates"],
   "scripts": {
-    "test": "node --test test/"
+    "test": "node --test test/*.test.js"
   },
   "engines": {
     "node": ">=20"

@@ -1,8 +1,8 @@
 import { spawnSync } from 'node:child_process';
 import { FwError } from './errors.js';
 
-function run(args, cwd, env) {
-  const r = spawnSync('git', args, { cwd, env: env && { ...process.env, ...env }, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+function run(args, cwd, env, input) {
+  const r = spawnSync('git', args, { cwd, env: env && { ...process.env, ...env }, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (r.error) throw new FwError(`git is not available: ${r.error.message}`);
   return r;
 }
@@ -13,6 +13,13 @@ export function git(args, cwd, env) {
   if (r.status !== 0) {
     throw new FwError(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
   }
+  return r.stdout.trim();
+}
+
+/** Like git(), with `input` on stdin (`--stdin`, `--stdin-paths`). */
+export function gitInput(args, input, cwd) {
+  const r = run(args, cwd, undefined, input);
+  if (r.status !== 0) throw new FwError(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
   return r.stdout.trim();
 }
 

@@ -1,5 +1,6 @@
 import { writeFileSync } from 'node:fs';
 import { FwError } from './errors.js';
+import { recordWrites } from './guard.js';
 
 /**
  * report.json is written by `fw verify` (and `fw signoff`), never by the agent.
@@ -19,10 +20,12 @@ export function readReport(project, id) {
   }
 }
 
-export function writeReport(project, id, report) {
+/** `by`: the command writing it, for the hook: 'fw' (fw verify), 'judge' (fw judge) or 'human' (fw signoff). */
+export function writeReport(project, id, report, by = 'fw') {
   const f = project.feature(id);
   writeFileSync(project.abs(f.report), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(project.abs(f.reportMd), renderReport(report));
+  recordWrites(project, [f.report, f.reportMd], by);
 }
 
 /** The verdict that counts for an AC: a human sign-off turns needs-human into pass. */

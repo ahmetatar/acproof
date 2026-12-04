@@ -37,12 +37,6 @@ export function snapshotRoots(project, roots) {
   });
 }
 
-/** Stages the roots as the working tree has them (what snapshotRoots records), so the commit holds the approved objects. */
-export function stageRoots(project, roots) {
-  const present = roots.filter((r) => project.exists(r) || git(['ls-files', '--', r], project.root));
-  if (present.length) git(['add', '-A', '--', ...present], project.root);
-}
-
 /**
  * Runs `fn(swapped)` with the approved test roots of `lock` in the working tree, then puts the working tree's back
  * (uncommitted changes in them included). `swapped`: the roots that differed. Ignored files are left alone.

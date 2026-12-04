@@ -4,6 +4,7 @@ import { SPECIMEN_FILE, specimen } from './gen/specimen.js';
 import { SWIFTUI_FILE, swiftui } from './gen/swiftui.js';
 import { FwError } from './errors.js';
 import { git } from './git.js';
+import { recordWrites } from './guard.js';
 import { hashFile, lockProblems } from './lock.js';
 import { isPlaceholder, sections } from './markdown.js';
 import { contrastRatio, loadTokens } from './tokens.js';
@@ -282,6 +283,7 @@ export function writeDesignLock(project, design, approvedBy) {
     files: Object.fromEntries(files.map((f) => [f, hashFile(project, f)])),
   };
   writeFileSync(project.abs(design.paths.lock), `${JSON.stringify(lock, null, 2)}\n`);
+  recordWrites(project, [design.paths.lock], 'human');
   return files;
 }
 

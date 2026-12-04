@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { EXIT, FwError, UsageError } from '../lib/errors.js';
 import { userName } from '../lib/git.js';
+import { recordWrites } from '../lib/guard.js';
 import {
   DESIGN_NEXT, TARGETS, contrastProblems, defaultForbidden, designLint, designPaths, designState, loadDesign, readDesignLock,
   writeDesignLock,
@@ -9,6 +10,7 @@ import {
 import { bullets, print, printJson, table, warn } from '../lib/output.js';
 import { CONFIG_FILE, loadProject } from '../lib/project.js';
 import { loadTokens } from '../lib/tokens.js';
+import { commitHuman, requireSigningSetup } from '../lib/signing.js';
 import { renderTemplate } from '../lib/templates.js';
 
 const DEFAULT_DIR = 'docs/design';
@@ -33,8 +35,9 @@ export default {
     '  status    no-design, draft, lock-broken or approved (exit 0 only when approved).',
     '  tokens    every token with its value resolved (aliases followed) in light and dark mode;',
     '            with a token or group name (color.feedback), only those. What the app must show.',
-    '  approve   human only: lint must pass; writes lock.json. Features can be approved after it.',
-    '  reopen    human only: removes lock.json so the design system can change; approve it again after.',
+    '  approve   human only: lint must pass; writes lock.json and commits the locked files with it.',
+    '            Features can be approved after it.',
+    '  reopen    human only: removes lock.json (and commits that) so the design system can change.',
   ],
   options: {
     targets: { type: 'string', description: 'init: comma-separated <target>:<folder> (targets: swiftui, css)' },
@@ -63,6 +66,7 @@ function init(project, values) {
     const config = JSON.parse(readFileSync(configAbs, 'utf8'));
     config.design = dir;
     writeFileSync(configAbs, `${JSON.stringify(config, null, 2)}\n`);
+    recordWrites(project, [CONFIG_FILE]);
     created.push(`${CONFIG_FILE} ("design": "${dir}")`);
   }
   const paths = designPaths(dir);
@@ -102,6 +106,7 @@ function build(project) {
     mkdirSync(dirname(project.abs(rel)), { recursive: true });
     writeFileSync(project.abs(rel), content);
   }
+  recordWrites(project, [...design.generated.keys()]);
   print('Generated:', ...bullets([...design.generated.keys()]));
   const left = [...design.problems, ...contrastProblems(design.doc, design.tokens)];
   if (left.length) {
@@ -166,10 +171,12 @@ function approve(project) {
     warn('Not approved:', ...bullets(result.problems));
     return EXIT.NOT_DONE;
   }
+  requireSigningSetup(project);
   const files = writeDesignLock(project, result.design, userName(project.root));
+  const commit = commitHuman(project, [...files, result.design.paths.lock], `${lock ? 'Re-approve' : 'Approve'} the design system`);
   print(
-    `${lock ? 'Re-approved' : 'Approved'} the design system: ${files.length} files locked in ${result.design.paths.lock}.`,
-    'Commit them with lock.json. Features can now be approved on top of it.',
+    `${lock ? 'Re-approved' : 'Approved'} the design system: ${files.length} files locked in ${result.design.paths.lock}${commit ? `, committed in ${commit.slice(0, 12)}` : ''}.`,
+    'Features can now be approved on top of it.',
   );
   return EXIT.OK;
 }
@@ -177,7 +184,10 @@ function approve(project) {
 function reopen(project) {
   const { lock } = designPaths(project.designDir);
   if (!project.exists(lock)) throw new FwError('the design system is not approved; nothing to reopen.');
+  requireSigningSetup(project);
   rmSync(project.abs(lock));
+  recordWrites(project, [lock], 'human');
+  commitHuman(project, [lock], 'Reopen the design system');
   print('Reopened the design system: change DESIGN.md or tokens.json, fw design build, then fw design approve.');
   return EXIT.OK;
 }

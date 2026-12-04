@@ -1,5 +1,5 @@
 import { EXIT, FwError } from '../lib/errors.js';
-import { git, userName } from '../lib/git.js';
+import { userName } from '../lib/git.js';
 import { loadSpec, requireCleanSpec, requireFeatureId } from '../lib/load.js';
 import { designState } from '../lib/design.js';
 import { filesToLock, hashFile, readLock, writeLock } from '../lib/lock.js';
@@ -7,7 +7,8 @@ import { print, warn } from '../lib/output.js';
 import { loadProject } from '../lib/project.js';
 import { runShell, tail } from '../lib/run.js';
 import { automatedAcs } from '../lib/spec.js';
-import { requireRoots, snapshotRoots, stageRoots } from '../lib/testroots.js';
+import { commitHuman, requireSigningSetup } from '../lib/signing.js';
+import { requireRoots, snapshotRoots } from '../lib/testroots.js';
 
 export default {
   name: 'approve',
@@ -22,8 +23,8 @@ export default {
     'object of each test root in config.json ("testRoots": tests, helpers, fixtures, runner',
     'config). fw verify always runs the AC tests with those roots as approved here.',
     'Also records the gates: removing or changing one afterwards breaks the lock (adding one does not).',
-    'Stages spec.md, lock.json and the test roots: commit them as they are, so the approved',
-    'roots are in the history (fw verify reads them from there; fw check fails a PR without them).',
+    'Commits spec.md, lock.json and the test roots, so the approved roots are in the history (fw',
+    'verify reads them from there); signed, when .feature-workflow/allowed_signers exists.',
     'The agent cannot run this command (the hook blocks it).',
   ],
   options: {
@@ -34,6 +35,7 @@ export default {
     const id = requireFeatureId(positionals, this.usage);
     const { spec } = loadSpec(project, id);
     requireCleanSpec(project, id, spec);
+    requireSigningSetup(project);
     const design = designState(project);
     if (design && design.state !== 'approved') {
       throw new FwError(`the design system is ${design.state}: approve it first (fw design status), so the feature builds on settled tokens.`, EXIT.NEEDS_HUMAN);
@@ -80,11 +82,10 @@ export default {
       gates: [...project.config.gates],
       redExitCodes: red,
     });
-    stageRoots(project, roots);
-    git(['add', '--', project.feature(id).spec, project.feature(id).lock], project.root);
+    const commit = commitHuman(project, [project.feature(id).spec, project.feature(id).lock, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
     print(
       `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length} files locked in ${project.feature(id).lock}; test roots recorded: ${Object.keys(tests).join(', ')}.`,
-      'Staged the spec, lock.json and the test roots as approved: commit them together, as they are.',
+      `Committed the spec, lock.json and the test roots as approved${commit ? ` in ${commit.slice(0, 12)}` : ''}.`,
     );
     return EXIT.OK;
   },

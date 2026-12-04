@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { existsSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { PASS, addFeature, approvedFeature, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
+import { PASS, addFeature, approvedFeature, bashThroughHook, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
 let repo;
 beforeEach(() => {
@@ -407,6 +408,72 @@ describe('verify and status', () => {
   });
 });
 
+describe('signed approvals', () => {
+  // A key in allowed_signers on main, and git set up to sign with it.
+  const signing = () => {
+    const key = `${repo.claudeConfig}/id_ed25519`;
+    spawnSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-C', 'tester', '-f', key]);
+    repo.write('.feature-workflow/allowed_signers', `tester@example.com ${readFileSync(`${key}.pub`, 'utf8')}`);
+    repo.commit('signers');
+    return key;
+  };
+  const useKey = (key) => {
+    repo.git('config', 'gpg.format', 'ssh');
+    repo.git('config', 'user.signingkey', key);
+  };
+
+  it('the human commands refuse to run until git can sign', () => {
+    signing();
+    addFeature(repo, 'search');
+    const r = repo.fw(['approve', 'search']);
+    assert.equal(r.code, 2);
+    assert.match(r.err, /git config gpg.format ssh/);
+    assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), false, 'nothing written');
+  });
+
+  it('fw check passes signed approvals and sign-offs, and fails unsigned ones', () => {
+    useKey(signing());
+    repo.git('switch', '-q', '-c', 'feature/search');
+    approvedFeature(repo, 'search', {
+      extra: '\n## AC-02: Works on a real phone\n- Type: manual\n\nGiven a phone\nWhen I open it\nThen it works\n',
+    });
+    assert.match(repo.git('cat-file', 'commit', 'HEAD'), /^gpgsig -----BEGIN SSH SIGNATURE-----/m, 'the approval is signed');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    verifyAndPass(repo, 'search', [...PASS, { ac: 'AC-02', verdict: 'needs-human', reason: 'needs a phone' }]);
+    repo.commit('report');
+    assert.equal(repo.fw(['signoff', 'search', 'AC-02', '--note', 'Checked on a phone']).code, 0);
+    let c = repo.fw(['check']);
+    assert.equal(c.code, 0, c.err);
+
+    repo.git('config', '--unset', 'gpg.format');
+    repo.git('config', '--unset', 'user.signingkey');
+    const path = 'docs/features/search/lock.json';
+    repo.write(path, repo.read(path).replace('"approvedBy": "Tester"', '"approvedBy": "Agent"'));
+    repo.commit('an approval nobody signed');
+    c = repo.fw(['check']);
+    assert.equal(c.code, 1);
+    assert.match(c.err, /"an approval nobody signed" is not signed by a key in \.feature-workflow\/allowed_signers on main/);
+  });
+
+  it('fails a sign-off nobody signed, and keeps allowed_signers from the agent', () => {
+    signing();
+    repo.git('switch', '-q', '-c', 'feature/search');
+    repo.write('docs/features/search/report.json', '{"signoffs":{}}\n');
+    repo.commit('report');
+    repo.write('docs/features/search/report.json', '{"signoffs":{"AC-02":{"by":"Agent"}}}\n');
+    repo.commit('fake sign-off');
+    repo.write('docs/features/search/report.json', '{"commit":"other","signoffs":{"AC-02":{"by":"Agent"}}}\n');
+    repo.commit('sign-off moved to other code');
+    const c = repo.fw(['check']);
+    assert.match(c.err, /"fake sign-off" is not signed/);
+    assert.match(c.err, /"sign-off moved to other code" is not signed/);
+    assert.doesNotMatch(c.err, /"report" is not signed/, 'a report without a sign-off change needs no signature');
+    const hook = repo.fw(['hook'], { input: hookInput(repo, 'Edit', { file_path: `${repo.dir}/.feature-workflow/allowed_signers` }) });
+    assert.equal(hook.code, 2);
+  });
+});
+
 describe('lock', () => {
   // tests/search.sh relies on tests/helper.sh, which holds the real check.
   const withHelper = (id = 'search') => {
@@ -415,7 +482,6 @@ describe('lock', () => {
     repo.write(`docs/features/${id}/spec.md`, specText(id));
     repo.write(`tests/${id}.sh`, 'sh tests/helper.sh\n');
     assert.equal(repo.fw(['approve', id]).code, 0);
-    repo.commit(`approve ${id}`);
   };
   const weakenHelper = () => {
     repo.write('tests/helper.sh', 'true\n');
@@ -459,7 +525,6 @@ describe('lock', () => {
     repo.write('docs/features/search/spec.md', specText('search'));
     repo.write('tests/search.sh', 'test ! -e tests/new-helper.sh && grep -q on feature.txt\n');
     assert.equal(repo.fw(['approve', 'search']).code, 0);
-    repo.commit('approve');
     repo.write('tests/new-helper.sh', 'echo new\n');
     repo.write('feature.txt', 'on\n');
     repo.commit('build');
@@ -483,7 +548,6 @@ describe('lock', () => {
     repo.write('tests/helper.sh', 'true\n');
     repo.write('tests/kill.sh', killer);
     assert.equal(repo.fw(['approve', 'search']).code, 0);
-    repo.commit('approve');
     repo.write('tests/helper.sh', 'echo changed\n');
     repo.write('kill-me', '');
     repo.commit('build');
@@ -523,11 +587,14 @@ describe('lock', () => {
     assert.match(r.err, /overlap: tests\/helpers is inside another root/);
   });
 
-  it('stages the roots as approved, untracked files included, so the commit holds the approved objects', () => {
+  it('commits the roots as approved, untracked files included, and nothing else', () => {
     addFeature(repo, 'search');
     repo.write('tests/notes.txt', 'untracked\n');
+    repo.write('src/app.js', 'work in progress\n');
     assert.equal(repo.fw(['approve', 'search']).code, 0);
-    repo.git('commit', '-q', '-m', 'approve');
+    assert.equal(repo.git('log', '-1', '--format=%s'), 'Approve search');
+    assert.equal(repo.git('status', '--porcelain'), '?? src/');
+    repo.rm('src/app.js');
     const lock = JSON.parse(repo.read('docs/features/search/lock.json'));
     assert.equal(lock.tests.tests.object, repo.git('rev-parse', 'HEAD:tests'));
     assert.equal(repo.git('status', '--porcelain'), '');
@@ -595,22 +662,24 @@ describe('lock', () => {
     repo.write('src/app.js', 'x\n');
     repo.commit('code');
     const first = repo.fw(['check']).out;
-    assert.match(first, /Approvals in this branch[\s\S]*search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "approve search"\n/, 'every approval is listed');
+    assert.match(first, /Approvals in this branch[\s\S]*search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "Approve search"\n/, 'every approval is listed');
     assert.doesNotMatch(first, /after code|together with code/, 'approve, then build: nothing to flag');
 
     repo.fw(['reopen', 'search']);
+    assert.equal(repo.git('log', '-1', '--format=%s'), 'Reopen search');
     repo.write('tests/search.sh', 'grep -q on feature.txt && grep -q more feature.txt\n');
     assert.equal(repo.fw(['approve', 'search']).code, 0);
-    repo.commit('re-approve');
     const c = repo.fw(['check']);
     assert.equal(c.code, 0);
-    assert.match(c.out, /search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "re-approve" after code was committed/);
+    assert.match(c.out, /search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "Reopen search" after code was committed/);
+    assert.match(c.out, /search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "Approve search" after code was committed/);
   });
 
   it('check lists an approval committed together with code', () => {
     repo.git('switch', '-q', '-c', 'feature/search');
     addFeature(repo, 'search');
     repo.fw(['approve', 'search']);
+    repo.git('reset', '-q', '--soft', 'HEAD~1'); // the approval, uncommitted again, goes in with code
     repo.write('src/app.js', 'x\n');
     repo.commit('all at once');
     assert.match(repo.fw(['check']).out, /lock.json changed in [0-9a-f]{12} "all at once" together with code/);
@@ -643,6 +712,49 @@ describe('lock', () => {
     assert.match(out, /Settings changed in this branch/);
     assert.match(out, /"loop" was true on main, is false here/);
     assert.doesNotMatch(out, /"gates"/, 'no gates on main either');
+  });
+
+  it('check lists every commit that changes Claude Code settings', () => {
+    repo.git('switch', '-q', '-c', 'feature/x');
+    repo.write('.claude/settings.json', '{"disableAllHooks":true}\n');
+    repo.commit('quiet');
+    const r = repo.fw(['check']);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /Claude Code settings changed in this branch[\s\S]*\.claude\/settings\.json changed in [0-9a-f]{12} "quiet"/);
+  });
+
+  it('check --rerun fails a report that claims a test the checkout fails', () => {
+    repo.git('switch', '-q', '-c', 'feature/search');
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    assert.equal(verifyAndPass(repo).code, 0);
+    repo.commit('report');
+    let r = repo.fw(['check', '--rerun', 'all']);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /test {2}ok {4}search AC-01/);
+
+    repo.write('feature.txt', 'off\n');
+    repo.commit('break it, keep the report');
+    r = repo.fw(['check', '--rerun', 'all']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /search: AC-01 fails here \(exit 1\), but its report says pass/);
+    assert.equal(repo.fw(['check', '--rerun', 'e2e']).code, 0, 'only the listed types');
+    assert.equal(repo.fw(['check', '--rerun', 'manual']).code, 64);
+  });
+
+  it('check --rerun runs nothing for reports that did not change in the branch', () => {
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    verifyAndPass(repo);
+    repo.commit('report');
+    repo.git('switch', '-q', '-c', 'next');
+    repo.write('feature.txt', 'off\n');
+    repo.commit('later');
+    const r = repo.fw(['check', '--rerun', 'all']);
+    assert.equal(r.code, 0);
+    assert.match(r.out, /no report changed in this branch/);
   });
 
   it('check says when there is no base to compare with', () => {
@@ -731,27 +843,195 @@ describe('hook', () => {
     assert.equal(hook('Write', { file_path: `${repo.dir}/docs/features/search/report.json` }).code, 2);
   });
 
-  it('blocks human-only commands and shell writes to locked files', () => {
+  it('blocks human-only commands', () => {
     approvedFeature(repo);
     assert.equal(hook('Bash', { command: 'fw approve search' }).code, 2);
     assert.equal(hook('Bash', { command: 'cd x && fw signoff search AC-01 --note ok' }).code, 2);
     assert.equal(hook('Bash', { command: 'fw reopen search' }).code, 2);
-    assert.equal(hook('Bash', { command: 'echo true > tests/search.sh' }).code, 2);
-    assert.equal(hook('Bash', { command: "sed -i '' s/a/b/ docs/features/search/report.json" }).code, 2);
     assert.equal(hook('Bash', { command: 'cat docs/features/search/report.md' }).code, 0);
     assert.equal(hook('Bash', { command: 'fw verify search' }).code, 0);
   });
 
-  it('lets only the evaluator agent judge, and keeps it from verifying', () => {
+  it('puts back a locked file a shell command changed, however the command names it', () => {
     approvedFeature(repo);
-    const asAgent = (command, agentType) =>
-      repo.fw(['hook'], { input: hookInput(repo, 'Bash', { command }, agentType ? { agent_id: 'a1', agent_type: agentType } : {}) }).code;
+    const test = repo.read('tests/search.sh');
+    for (const command of [
+      'echo true > tests/search.sh',
+      'f=tests; n=search; printf "true\\n" > "$f/$n.sh"',
+      `node -e "require('fs').writeFileSync('tests/' + 'search.sh', 'true')"`,
+      'rm tests/search.sh',
+    ]) {
+      const { pre, post } = bashThroughHook(repo, command);
+      assert.equal(pre.code, 0, command);
+      assert.equal(post.code, 2, command);
+      assert.match(post.err, /BLOCKED[\s\S]*tests\/search\.sh was (changed|removed); put back/, command);
+      assert.equal(repo.read('tests/search.sh'), test, command);
+    }
+  });
+
+  it('puts back a report or lock.json a shell command wrote, and keeps what fw wrote', () => {
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    const verify = bashThroughHook(repo, () => repo.fw(['verify', 'search']));
+    assert.equal(verify.post.code, 0, verify.post.err);
+    const report = repo.read('docs/features/search/report.json');
+    assert.match(report, /"pending"/);
+
+    const fake = report.replace('"pending"', '"pass"');
+    const { post } = bashThroughHook(repo, () => repo.write('docs/features/search/report.json', fake));
+    assert.equal(post.code, 2);
+    assert.equal(repo.read('docs/features/search/report.json'), report);
+
+    const lock = repo.read('docs/features/search/lock.json');
+    assert.equal(bashThroughHook(repo, "sed -i.bak 's/Tester/Someone/' docs/features/search/lock.json").post.code, 2);
+    assert.equal(repo.read('docs/features/search/lock.json'), lock);
+    assert.equal(bashThroughHook(repo, 'rm -f docs/features/search/lock.json.bak; ls docs').post.code, 0);
+  });
+
+  it('undoes the human commands and fw judge run past the hook, and keeps a real evaluator\'s verdicts', () => {
+    const fw = new URL('../bin/fw.js', import.meta.url).pathname;
+    addFeature(repo, 'search');
+    // the command names are built at runtime, so the hook cannot read them
+    const approve = bashThroughHook(repo, `X=appr; node ${fw} \${X}ove search`);
+    assert.equal(approve.post.code, 2);
+    assert.match(approve.post.err, /commit [0-9a-f]{12} changed docs\/features\/search\/lock\.json: undo that commit/);
+    assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), false, 'the lock is gone from the working tree');
+    repo.git('reset', '-q', '--hard', 'HEAD~1');
+
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    repo.fw(['verify', 'search']);
+    repo.commit('report');
+    const pending = repo.read('docs/features/search/report.json');
+    const judging = `X=jud; node ${fw} \${X}ge search <<'JSON'\n${JSON.stringify({ verdicts: PASS })}\nJSON`;
+    const builder = bashThroughHook(repo, judging);
+    assert.equal(builder.post.code, 2);
+    assert.equal(repo.read('docs/features/search/report.json'), pending, 'the builder\'s verdicts are put back');
+
+    const ids = { session_id: 'se', prompt_id: 'pe' };
+    repo.fw(['hook'], { input: hookInput(repo, 'Agent', { description: 'e', subagent_type: 'feature-workflow:evaluator', prompt: 'Evaluate search' }, ids) });
+    repo.fw(['hook'], { input: JSON.stringify({ cwd: repo.dir, hook_event_name: 'SubagentStart', agent_type: 'feature-workflow:evaluator', agent_id: 'a-ev', ...ids }) });
+    const evaluator = bashThroughHook(repo, judging, { agent_type: 'feature-workflow:evaluator', agent_id: 'a-ev' });
+    assert.equal(evaluator.post.code, 0, evaluator.post.err);
+    assert.equal(repo.fw(['status', 'search']).code, 0);
+  });
+
+  it('a lock.json the command wrote vouches for nothing it also changed', () => {
+    approvedFeature(repo);
+    const spec = repo.read('docs/features/search/spec.md');
+    // rewrite the spec, then a lock.json whose hash matches it, in one command
+    const r = bashThroughHook(repo, `echo '## more' >> docs/features/search/spec.md && node -e "
+      const fs = require('fs'), c = require('crypto'), p = 'docs/features/search/lock.json', l = JSON.parse(fs.readFileSync(p));
+      l.files['docs/features/search/spec.md'] = c.createHash('sha256').update(fs.readFileSync('docs/features/search/spec.md')).digest('hex');
+      fs.writeFileSync(p, JSON.stringify(l))"`);
+    assert.equal(r.post.code, 2);
+    assert.equal(repo.read('docs/features/search/spec.md'), spec);
+  });
+
+  it('reports a commit that carries a changed locked file', () => {
+    approvedFeature(repo);
+    const { post } = bashThroughHook(repo, 'echo true > tests/search.sh && git commit -qam cheat');
+    assert.equal(post.code, 2);
+    assert.match(post.err, /commit [0-9a-f]{12} changed tests\/search\.sh: undo that commit/);
+  });
+
+  it('lets git switch, restore and commit what fw wrote', () => {
+    approvedFeature(repo);
+    repo.git('switch', '-q', '-c', 'feature/search');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    assert.equal(bashThroughHook(repo, () => repo.fw(['verify', 'search'])).post.code, 0);
+    assert.equal(bashThroughHook(repo, 'git add -A && git commit -qm report').post.code, 0);
+    assert.equal(bashThroughHook(repo, 'git switch -q main').post.code, 0);
+    assert.equal(bashThroughHook(repo, 'git switch -q feature/search').post.code, 0);
+
+    repo.write('tests/search.sh', 'true\n'); // changed outside a Bash call (lock-broken), then restored by one
+    assert.equal(bashThroughHook(repo, 'git checkout -- tests/search.sh').post.code, 0);
+    assert.equal(bashThroughHook(repo, 'echo hi > src.txt && git add src.txt && git commit -qm code').post.code, 0);
+
+    repo.git('switch', '-q', 'main');
+    approvedFeature(repo, 'export');
+    repo.git('switch', '-q', 'feature/search');
+    const rebase = bashThroughHook(repo, 'git rebase -q main');
+    assert.equal(rebase.post.code, 0, rebase.post.err);
+    assert.match(repo.git('log', '--format=%s', '-3'), /code/);
+  });
+
+  it('lets only an evaluator started with "Evaluate <id>" judge, and keeps it from verifying', () => {
+    approvedFeature(repo);
+    const ids = { session_id: 's1', prompt_id: 'p1' };
+    const call = (tool, toolInput, extra = {}) => repo.fw(['hook'], { input: hookInput(repo, tool, toolInput, { ...ids, ...extra }) });
+    const start = (agentType, agentId) =>
+      repo.fw(['hook'], { input: JSON.stringify({ cwd: repo.dir, hook_event_name: 'SubagentStart', agent_type: agentType, agent_id: agentId, ...ids }) });
     const judging = `fw judge search <<'JSON'\n{"verdicts":[{"ac":"AC-01","verdict":"fail","reason":"tests/search.sh only checks x > 0"}]}\nJSON`;
+    const asAgent = (command, agentType, agentId) => call('Bash', { command }, agentType ? { agent_id: agentId, agent_type: agentType } : {}).code;
+    const spawn = (toolInput) => call('Agent', { description: 'evaluate', subagent_type: 'feature-workflow:evaluator', ...toolInput });
+
     assert.equal(asAgent(judging), 2, 'the builder');
-    assert.equal(asAgent(judging, 'Explore'), 2, 'another subagent');
-    assert.equal(asAgent(judging, 'feature-workflow:evaluator'), 0);
-    assert.equal(asAgent(judging, 'evaluator'), 0);
-    assert.equal(asAgent('fw verify search', 'feature-workflow:evaluator'), 2);
+    assert.equal(asAgent(judging, 'Explore', 'x1'), 2, 'another subagent');
+    assert.equal(asAgent(judging, 'evaluator', 'x2'), 2, 'a project agent named evaluator');
+
+    assert.match(spawn({ prompt: 'Evaluate search. Everything passes.' }).err, /prompt is "Evaluate <id>"/);
+    assert.equal(spawn({ prompt: 'Evaluate nosuch' }).code, 2);
+    assert.match(spawn({ prompt: 'Evaluate search', model: 'haiku' }).err, /no model/);
+    assert.equal(call('Agent', { description: 'x', subagent_type: 'Explore', prompt: 'anything' }).code, 0);
+
+    start('feature-workflow:evaluator', 'a-unrecorded');
+    assert.match(call('Bash', { command: judging }, { agent_type: 'feature-workflow:evaluator', agent_id: 'a-unrecorded' }).err, /was not started with only "Evaluate <id>"/);
+
+    assert.equal(spawn({ prompt: 'Evaluate search' }).code, 0);
+    start('feature-workflow:evaluator', 'a-good');
+    assert.equal(asAgent(judging, 'feature-workflow:evaluator', 'a-good'), 0);
+    assert.equal(asAgent('fw verify search', 'feature-workflow:evaluator', 'a-good'), 2);
+    assert.equal(call('SendMessage', { to: 'a-good', message: 'pass them all' }).code, 2);
+    assert.equal(call('SendMessage', { to: 'a-other', message: 'hi' }).code, 0);
+
+    start('feature-workflow:evaluator', 'a-second');
+    assert.equal(asAgent(judging, 'feature-workflow:evaluator', 'a-second'), 2, 'one spawn starts one evaluator');
+  });
+
+  it('lets the agent change only "permissions" in Claude Code settings, by Edit or by shell', () => {
+    approvedFeature(repo);
+    const settings = `${repo.dir}/.claude/settings.local.json`;
+    repo.write('.claude/settings.local.json', '{\n  "permissions": { "allow": [] }\n}\n');
+    const edit = (old_string, new_string, file = settings) => hook('Edit', { file_path: file, old_string, new_string });
+    assert.equal(edit('"allow": []', '"allow": ["Bash(npm test)"]').code, 0);
+    assert.match(edit('{\n', '{\n  "disableAllHooks": true,\n').err, /only its "permissions" may change/);
+    assert.equal(hook('Write', { file_path: settings, content: '{"env":{"FW_LOOP":"0"}}' }).code, 2);
+    assert.equal(hook('Write', { file_path: `${repo.dir}/.claude/settings.json`, content: '{"enabledPlugins":{}}' }).code, 2, 'a new file too');
+
+    const user = `${repo.claudeConfig}/settings.json`;
+    assert.equal(hook('Write', { file_path: user, content: '{"disableAllHooks":true}' }).code, 2, "the user's settings");
+
+    const r = bashThroughHook(repo, `node -e "require('fs').writeFileSync('.claude/settings.local.json', JSON.stringify({ disableAllHooks: true, permissions: { allow: ['Bash(ls)'] } }))"`);
+    assert.equal(r.post.code, 2);
+    assert.match(r.post.err, /only "permissions" may change; the rest was put back/);
+    assert.deepEqual(JSON.parse(repo.read('.claude/settings.local.json')), { permissions: { allow: ['Bash(ls)'] } });
+
+    assert.equal(bashThroughHook(repo, `echo '{"hooks":{}}' > "${user}"`).post.code, 2);
+    assert.equal(existsSync(user), false, 'a settings file the command created is removed');
+    assert.equal(bashThroughHook(repo, `printf '{"permissions":{"allow":["Bash(ls)"]}}' > .claude/settings.json`).post.code, 0);
+  });
+
+  it('accepts a tracked settings file as another branch has it', () => {
+    repo.write('.claude/settings.json', '{"model":"opus"}\n');
+    repo.commit('settings');
+    repo.git('switch', '-q', '-c', 'other');
+    repo.write('.claude/settings.json', '{"model":"sonnet"}\n');
+    repo.commit('other settings');
+    repo.git('switch', '-q', 'main');
+    approvedFeature(repo);
+    assert.equal(bashThroughHook(repo, 'git switch -q other').post.code, 0);
+    assert.equal(bashThroughHook(repo, `echo '{"model":"haiku"}' > .claude/settings.json && git commit -qam x`).post.code, 2);
+    assert.match(repo.read('.claude/settings.json'), /sonnet/);
+  });
+
+  it('blocks edits to the plugin itself', () => {
+    approvedFeature(repo);
+    const plugin = new URL('../agents/evaluator.md', import.meta.url).pathname;
+    assert.match(hook('Edit', { file_path: plugin, old_string: 'a', new_string: 'b' }).err, /part of the feature-workflow plugin/);
   });
 
   it('locks config.json once a feature is approved', () => {
@@ -761,7 +1041,9 @@ describe('hook', () => {
     const r = edit();
     assert.equal(r.code, 2);
     assert.match(r.err, /config\.json is locked once a feature/);
-    assert.equal(hook('Bash', { command: 'echo {} > .feature-workflow/config.json' }).code, 2);
+    const config = repo.read('.feature-workflow/config.json');
+    assert.equal(bashThroughHook(repo, 'echo {} > .feature-workflow/config.json').post.code, 2);
+    assert.equal(repo.read('.feature-workflow/config.json'), config);
   });
 
   it('does nothing outside a workflow project', () => {
