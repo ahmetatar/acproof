@@ -213,11 +213,13 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
 - **Re-run in CI.** `fw check --rerun <types>` runs the gates, and the AC tests of every report changed in the
   branch that the report does not mark failed, with the approved test roots: a report that claims what the code does
   not do fails the check. It cannot re-run the evaluator's judgement.
-- **Signed approvals.** `fw approve`, `fw signoff`, `fw reopen` and `fw design approve`/`reopen` commit what they
-  change. With `.feature-workflow/allowed_signers` (git's SSH format) they sign the commit, and `fw check` fails a
-  commit in the branch that changes a `lock.json` or adds a sign-off (or keeps one for other code) unless a key in the
-  base branch's `allowed_signers` signed it. The key must ask the human every time (a security key, Touch ID): a key
-  the agent can use without them signs for the agent too.
+- **Signed approvals (optional, for a team with a security key or Touch ID).** `fw approve`, `fw signoff`,
+  `fw reopen` and `fw design approve`/`reopen` commit what they change. With `.feature-workflow/allowed_signers`
+  (git's SSH format) they sign the commit, and `fw check` fails a commit in the branch that changes a `lock.json` or
+  adds a sign-off (or keeps one for other code) unless a key in the base branch's `allowed_signers` signed it. To turn
+  it on, the human adds that file to the base branch and sets `git config gpg.format ssh` and `user.signingkey`.
+  The key must ask the human every time: a key the agent can use without them (a passphrase-less key, or one loaded
+  in `ssh-agent`) signs for the agent too. Without it nothing else changes.
 - **Notes are not code.** `progress.md` and `tasks.md` may change after `fw verify` without making the report stale.
 - **The loop** (Stop hook) does not let the agent declare done early: it ends its turn only when `fw status` says done or a human is needed.
 
