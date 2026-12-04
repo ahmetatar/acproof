@@ -7,7 +7,7 @@
       "name": "feature-workflow",
       "description": "Plan, spec, build and independently verify features; the agent never grades its own work.",
       "source": "./",
-      "version": "4.0.0"
+      "version": "4.1.0"
     }
   ]
 }
