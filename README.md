@@ -182,7 +182,7 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
   or `fw gates` puts the roots back, unless they changed since, in which case it stops (exit 2) and prints how to
   recover the pre-run roots. Until then the Stop hook tells the agent to run `fw gates`.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
-  records its verdicts with `fw judge`. It fails tests that mock the behaviour or assert less than the AC, tries
+  records its verdicts with `fw judge`. Its instructions carry worked examples of a fail, a pass and a needs-human. It fails tests that mock the behaviour or assert less than the AC, tries
   inputs other than the test's, and reads the Shortcuts the builder must list in `progress.md`. `fw judge`
   refuses a working tree that changed since `fw verify`, or a verdict for an AC the spec does not have.
 - **A real evaluator, with its own instructions.** Only the plugin's agent judges: Claude Code names it

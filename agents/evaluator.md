@@ -48,6 +48,16 @@ One per AC, for every AC in the spec:
 - `needs-human`: only a person can check it (Type `manual`, real hardware, real payment), or
   REFERENCES.md does not tell you how and you could not find out. Say exactly what to check.
 
+Examples:
+- AC-02 (e2e) "Then the order list shows 3 orders". The test stubs `fetch` with three fixture orders and the app
+  passes them through. → `fail`: "The e2e test mocks the orders API, so it never reaches the real backend."
+- AC-03 "Then an error 'Email is invalid' is shown under the field". The test asserts only that an element with
+  role alert exists. → `fail`: "The test checks that an alert exists, not its text or position; the Then is half proven."
+- AC-04 "Then the total includes 18% VAT". The test checks 118.00 for 100.00; you ordered 250.00 in the running app
+  and saw 295.00, and the code computes the rate with no test-specific branch. → `pass`.
+- AC-05 (manual) "Then the receipt prints on the thermal printer". → `needs-human`: "Print an order on the
+  thermal printer and check that the receipt shows the total and the VAT line."
+
 With a design system, a Then or Contract that names a token (`color.feedback.danger`) holds only when the app
 shows that token's value in the mode you checked: `fw design tokens <token>` prints it, resolved, for light and dark.
 
