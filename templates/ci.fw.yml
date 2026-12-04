@@ -1,0 +1,29 @@
+# feature-workflow check, written by `fw init`. Make it a required check on the base branch.
+# A project with its own CI can move these steps into it and delete this file.
+name: fw check
+
+on:
+  pull_request:
+
+jobs:
+  fw-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # fw check reads the approvals in the branch's history
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install the fw CLI
+        run: npm install -g github:ahmetatar/feature-workflow
+
+      # TODO: install what the gates and AC tests need (toolchain, dependencies),
+      # the same as your normal CI: e.g. `npm ci`, `pip install -r requirements.txt`.
+
+      # --rerun runs the gates and the reported AC tests again. Keep `all` if CI can drive the app;
+      # else list the types it can run, e.g. `--rerun integration,unit`.
+      - name: fw check
+        run: fw check --base "origin/${{ github.base_ref }}" --rerun all

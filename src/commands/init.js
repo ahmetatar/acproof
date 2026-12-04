@@ -11,7 +11,7 @@ export default {
   summary: 'Set the workflow up in this repository',
   usage: 'fw init [--base <branch>] [--features-dir <dir>]',
   description: [
-    `Creates ${CONFIG_FILE}, <features-dir>/PLAN.md and <features-dir>/REFERENCES.md.`,
+    `Creates ${CONFIG_FILE}, <features-dir>/PLAN.md, <features-dir>/REFERENCES.md and .github/workflows/ci.fw.yml (a GitHub Actions job running fw check).`,
     'Existing files are left alone, so it is safe to run again.',
     'Without --base the base is the checked-out branch (unless it is a feature branch), else main.',
     'In a repository with no commits yet it commits the files it created, so feature branches have a base to start from.',
@@ -51,6 +51,12 @@ export default {
       created.push(rel);
     }
 
+    const ci = '.github/workflows/ci.fw.yml';
+    if (!existsSync(join(root, ci))) {
+      write(join(root, ci), renderTemplate('ci.fw.yml'));
+      created.push(ci);
+    }
+
     print(created.length ? ['Created:', ...created.map((c) => `  ${c}`)].join('\n') : 'Already set up; nothing to create.');
     if (!refExists('HEAD', root) && created.length) firstCommit(root, created);
     print(
@@ -58,8 +64,9 @@ export default {
       'Next:',
       `  1. Put your build, lint and unit test commands in "gates" in ${CONFIG_FILE}, and the folders holding the tests in "testRoots".`,
       `  2. Fill ${featuresDir}/REFERENCES.md (how to build, start, drive and stop the app).`,
-      `  3. Add "fw check --rerun <types>" to CI and require it: <types> is all, or the AC types CI can run (e.g. integration,unit).`,
-      '     CI needs the full git history (fetch-depth: 0); install: npm install -g github:ahmetatar/feature-workflow.',
+      `  3. Fill the TODO in ${ci} (what the gates and AC tests need), set --rerun to the AC types CI can run,`,
+      '     and make it a required check. With CI of your own, move its steps there instead: fw check --rerun <types>,',
+      '     with the full git history (fetch-depth: 0); install: npm install -g github:ahmetatar/feature-workflow.',
     );
     return EXIT.OK;
   },

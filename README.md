@@ -19,7 +19,9 @@ Claude Code plugin (skills, hooks, spec reviewer and evaluator agents):
 
 CLI (Node 20+, no dependencies): inside Claude Code the plugin's `bin/` is on the Bash tool's PATH, so the agent runs `fw` with no install.
 Your own terminal and CI need it too (`fw approve` is yours to run): `npm install -g github:ahmetatar/feature-workflow`.
-Then in a project: `fw init`, or ask Claude to "set up the feature workflow".
+Then in a project: `fw init`, or ask Claude to "set up the feature workflow". `fw init` also writes
+`.github/workflows/ci.fw.yml`, a GitHub Actions job that runs `fw check --rerun` (an existing file is left alone):
+fill in what your gates and tests need and make it a required check, or move its steps into your own CI.
 
 ## Flow
 
@@ -146,7 +148,7 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
 
 | Command | Does |
 |---|---|
-| `init` | create config, PLAN.md and REFERENCES.md |
+| `init` | create config, PLAN.md, REFERENCES.md and the CI job `.github/workflows/ci.fw.yml` |
 | `plan` | check PLAN.md (ids, dependencies, cycles); print the build order and states |
 | `next` | features whose dependencies are done, and what each needs |
 | `new <id>` | switch to `feature/<id>` (created from the base), feature folder from the templates |

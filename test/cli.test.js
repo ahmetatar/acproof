@@ -85,6 +85,23 @@ describe('init', () => {
     }
   });
 
+  it('writes the CI job, and leaves an existing one alone', () => {
+    const r = makeRepo({ setup: false });
+    try {
+      r.fw(['init']);
+      const ci = r.read('.github/workflows/ci.fw.yml');
+      assert.match(ci, /fetch-depth: 0/);
+      assert.match(ci, /fw check --base "origin\/\$\{\{ github\.base_ref \}\}" --rerun all/);
+      assert.match(r.git('show', '--name-only', '--format=', 'HEAD'), /\.github\/workflows\/ci\.fw\.yml/);
+
+      r.write('.github/workflows/ci.fw.yml', 'mine');
+      r.fw(['init']);
+      assert.equal(r.read('.github/workflows/ci.fw.yml'), 'mine');
+    } finally {
+      r.cleanup();
+    }
+  });
+
   it('--base wins over the checked-out branch', () => {
     const r = makeRepo({ branch: 'master', setup: false });
     try {
