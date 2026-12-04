@@ -189,6 +189,12 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
   `feature-workflow:evaluator`, a name a project agent cannot take. The hook lets the builder start it only with the
   prompt `Evaluate <id>` (no other words, model or option), records it when it starts (SubagentStart), lets only an
   evaluator started that way run `fw judge`, and blocks `SendMessage` to it.
+- **The evaluator's model.** By default the evaluator runs on the builder's model, which tends to favour its own
+  work. To judge with another model, the human sets `CLAUDE_CODE_SUBAGENT_MODEL` (for example `opus` when the
+  builder runs on Sonnet) in the shell or under `env` in the project's `.claude/settings.json`. The agent cannot
+  change that `env`, the evaluator's definition sets no `model:` and the hook refuses a model in the spawn call, so
+  the variable decides. It also applies to the project's other subagents that set no model, but not to the
+  built-in Explore and Plan.
 - **The hook** blocks edits to locked files (the approved design system too), `config.json` after an approval, lock
   and report files, `.feature-workflow/allowed_signers`, and the human-only commands.
 - **The hooks stay on.** Claude Code's settings (the project's `.claude/settings.json` and `settings.local.json`,
