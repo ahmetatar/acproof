@@ -58,7 +58,8 @@ export default {
       'Next:',
       `  1. Put your build, lint and unit test commands in "gates" in ${CONFIG_FILE}, and the folders holding the tests in "testRoots".`,
       `  2. Fill ${featuresDir}/REFERENCES.md (how to build, start, drive and stop the app).`,
-      `  3. Add "fw check" to CI (install: npm install -g github:ahmetatar/feature-workflow).`,
+      `  3. Add "fw check --rerun <types>" to CI and require it: <types> is all, or the AC types CI can run (e.g. integration,unit).`,
+      '     CI needs the full git history (fetch-depth: 0); install: npm install -g github:ahmetatar/feature-workflow.',
     );
     return EXIT.OK;
   },
