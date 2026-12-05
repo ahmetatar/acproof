@@ -20,8 +20,9 @@ Claude Code plugin (skills, hooks, spec reviewer and evaluator agents):
 CLI (Node 20+, no dependencies): inside Claude Code the plugin's `bin/` is on the Bash tool's PATH, so the agent runs `fw` with no install.
 Your own terminal and CI need it too (`fw approve` is yours to run): `npm install -g github:ahmetatar/feature-workflow`.
 Then in a project: `fw init`, or ask Claude to "set up the feature workflow". `fw init` also writes
-`.github/workflows/ci.fw.yml`, a GitHub Actions job that runs `fw check --rerun` (an existing file is left alone):
-fill in what your gates and tests need and make it a required check, or move its steps into your own CI.
+`.github/workflows/ci.fw.yml`, a GitHub Actions job that runs `fw check --rerun` and every AC test (an existing file is
+left alone): fill in what your gates and tests need and the command that runs every AC test, and make it a required
+check, or move its steps into your own CI.
 
 ## Flow
 
@@ -213,6 +214,10 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
 - **Re-run in CI.** `fw check --rerun <types>` runs the gates, and the AC tests of every report changed in the
   branch that the report does not mark failed, with the approved test roots: a report that claims what the code does
   not do fails the check. It cannot re-run the evaluator's judgement.
+- **Earlier features in CI.** `fw verify` and `--rerun` run only the feature at hand, so the CI job's "Every AC test"
+  step runs every feature's AC tests, the done ones too: a change that breaks an earlier feature fails the PR. They
+  run with the test roots as the branch has them, not as each feature approved them: the AC tests themselves are
+  locked, but a helper or fixture a later feature changed is in the PR diff for the reviewer.
 - **Signed approvals (optional, for a team with a security key or Touch ID).** `fw approve`, `fw signoff`,
   `fw reopen` and `fw design approve`/`reopen` commit what they change. With `.feature-workflow/allowed_signers`
   (git's SSH format) they sign the commit, and `fw check` fails a commit in the branch that changes a `lock.json` or

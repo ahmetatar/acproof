@@ -27,3 +27,10 @@ jobs:
       # else list the types it can run, e.g. `--rerun integration,unit`.
       - name: fw check
         run: fw check --base "origin/${{ github.base_ref }}" --rerun all
+
+      # Every AC test of every feature, done ones included: fw check runs only the features this branch reports on,
+      # so this step is what catches a change that breaks an earlier feature.
+      # TODO: the command that runs every test under testRoots, e2e included (start the app first if they need it).
+      # Delete the step only when the gates already run every AC test, or when CI cannot run the e2e ones.
+      - name: Every AC test
+        run: echo "Fill in the command that runs every AC test in .github/workflows/ci.fw.yml" && exit 1

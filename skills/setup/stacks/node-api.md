@@ -59,6 +59,8 @@ npm test
 
 `testRoots`: `["test"]`.
 
+`npm test` runs every AC test, so delete the "Every AC test" step from `ci.fw.yml`.
+
 ## REFERENCES.md
 
 - Build: `npm ci`

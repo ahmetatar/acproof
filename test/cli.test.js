@@ -92,6 +92,7 @@ describe('init', () => {
       const ci = r.read('.github/workflows/ci.fw.yml');
       assert.match(ci, /fetch-depth: 0/);
       assert.match(ci, /fw check --base "origin\/\$\{\{ github\.base_ref \}\}" --rerun all/);
+      assert.match(ci, /- name: Every AC test\n\s+run: echo "Fill in .*" && exit 1/, 'an unfilled every-AC-test step fails, never passes');
       assert.match(r.git('show', '--name-only', '--format=', 'HEAD'), /\.github\/workflows\/ci\.fw\.yml/);
 
       r.write('.github/workflows/ci.fw.yml', 'mine');

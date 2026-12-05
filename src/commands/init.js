@@ -64,9 +64,10 @@ export default {
       'Next:',
       `  1. Put your build, lint and unit test commands in "gates" in ${CONFIG_FILE}, and the folders holding the tests in "testRoots".`,
       `  2. Fill ${featuresDir}/REFERENCES.md (how to build, start, drive and stop the app).`,
-      `  3. Fill the TODO in ${ci} (what the gates and AC tests need), set --rerun to the AC types CI can run,`,
-      '     and make it a required check. With CI of your own, move its steps there instead: fw check --rerun <types>,',
-      '     with the full git history (fetch-depth: 0); install: npm install -g github:ahmetatar/feature-workflow.',
+      `  3. Fill the TODOs in ${ci} (what the gates and AC tests need; the command that runs every AC test),`,
+      '     set --rerun to the AC types CI can run, and make it a required check. With CI of your own, move its steps',
+      '     there instead: fw check --rerun <types>, with the full git history (fetch-depth: 0), and every AC test;',
+      '     install: npm install -g github:ahmetatar/feature-workflow.',
     );
     return EXIT.OK;
   },
