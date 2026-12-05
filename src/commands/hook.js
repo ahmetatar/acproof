@@ -18,13 +18,17 @@ const BLOCK = 2;
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const HUMAN_ONLY = /\b(?:fw|feature-workflow|fw\.js)\s+(approve|reopen|signoff|design\s+approve|design\s+reopen)\b/;
+/** The plugin's slash commands for them, e.g. in a `claude -p "/feature-workflow:approve <id>"` the agent starts. */
+const HUMAN_SLASH = /(?:^|[\s"'`(=])\/(?:feature-workflow:)?(approve|reopen|signoff|design-approve|design-reopen)\b/;
 const RUNS_VERIFY = /\b(?:fw|feature-workflow|fw\.js)\s+verify\b/;
 const RUNS_JUDGE = /\b(?:fw|feature-workflow|fw\.js)\s+judge\b/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
+/** A prompt that is one of the plugin's human commands (commands/): the turn reports its result, it does not build. */
+const HUMAN_PROMPT = /^\s*\/(?:feature-workflow:)?(?:approve|reopen|signoff|design-approve|design-reopen)(?:\s|$)/;
 
 export default {
   name: 'hook',
-  summary: 'PreToolUse, PostToolUse, SessionStart, SubagentStart and Stop hook for Claude Code (reads the hook JSON on stdin)',
+  summary: 'PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook for Claude Code (reads the hook JSON on stdin)',
   usage: 'fw hook',
   description: [
     'Blocks (exit 2) an agent that edits a locked file, lock.json or a report, or that runs',
@@ -46,6 +50,8 @@ export default {
     'When it would let the agent stop, but the agent committed work this session and no commit',
     'touched the feature\'s progress.md, it asks once (per commit) for a progress entry.',
     'As the SessionStart hook: records where the session started (HEAD and time) for that check.',
+    'As the UserPromptSubmit hook: records whether the prompt is one of the human\'s slash commands',
+    '(/feature-workflow:approve ...); the Stop hook lets that turn end.',
     'Off with "loop": false in config.json, or FW_LOOP=0 for one session.',
   ],
   options: {},
@@ -73,6 +79,10 @@ export default {
     }
     if (input.hook_event_name === 'SubagentStart') {
       recordStart(project, input);
+      return EXIT.OK;
+    }
+    if (input.hook_event_name === 'UserPromptSubmit') {
+      recordPrompt(project, input);
       return EXIT.OK;
     }
     if (input.hook_event_name === 'Stop') {
@@ -114,8 +124,11 @@ export function blockReason(project, input, cwd) {
 
   if (tool === 'Bash') {
     const command = String(args.command || '');
-    const human = HUMAN_ONLY.exec(command);
-    if (human) return `fw ${human[1]} is for the human. Stop and ask them to run it.`;
+    const human = HUMAN_ONLY.exec(command) || HUMAN_SLASH.exec(command);
+    if (human) {
+      const name = human[1].replace(/\s+/, '-');
+      return `fw ${name.replace('-', ' ')} is for the human. Stop and ask them to type /feature-workflow:${name} in this session.`;
+    }
     if (input.agent_type === EVALUATOR && RUNS_VERIFY.test(command)) return 'the evaluator does not run fw verify.';
     if (RUNS_JUDGE.test(command) && !isStartedEvaluator(project, input)) {
       return input.agent_type === EVALUATOR
@@ -149,6 +162,8 @@ export function branchFeature(project, branch) {
 export function stopReason(project, input) {
   if (process.env.FW_LOOP === '0' || project.config.loop === false) return null;
   try {
+    const prompt = readJson(gitPath('fw-prompt', project.root));
+    if (prompt?.session === (input.session_id ?? '') && prompt.human) return null;
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
     if (!id) return null;
     return loopReason(project, input, id) ?? progressReason(project, input, id);
@@ -187,6 +202,16 @@ function loopReason(project, input, id) {
   if (count >= project.config.maxIterations) return null; // the run's cap
   writeFileSync(file, `${JSON.stringify({ session, fingerprint, count: count + 1 })}\n`);
   return `${message}\n(iteration ${count + 1} of ${project.config.maxIterations})`;
+}
+
+/** Whether this session's current prompt is a human command, so the Stop hook lets that turn end. */
+export function recordPrompt(project, input) {
+  try {
+    const human = HUMAN_PROMPT.test(String(input.prompt ?? ''));
+    writeFileSync(gitPath('fw-prompt', project.root), `${JSON.stringify({ session: input.session_id ?? '', human })}\n`);
+  } catch {
+    // never block a prompt
+  }
 }
 
 /** Where a session started: { session, head, startedAt } (seconds). A resumed or compacted session keeps its start. */

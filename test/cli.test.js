@@ -866,6 +866,14 @@ describe('hook', () => {
     assert.equal(hook('Bash', { command: 'fw approve search' }).code, 2);
     assert.equal(hook('Bash', { command: 'cd x && fw signoff search AC-01 --note ok' }).code, 2);
     assert.equal(hook('Bash', { command: 'fw reopen search' }).code, 2);
+    assert.equal(hook('Bash', { command: 'fw design  approve' }).code, 2);
+    const r = hook('Bash', { command: 'claude -p "/feature-workflow:approve search"' });
+    assert.equal(r.code, 2);
+    assert.match(r.err, /fw approve is for the human.*\/feature-workflow:approve/);
+    assert.match(hook('Bash', { command: "claude -p '/feature-workflow:design-approve'" }).err, /fw design approve is for the human.*\/feature-workflow:design-approve/);
+    assert.equal(hook('Bash', { command: 'echo /signoff search AC-01 | claude -p' }).code, 2);
+    assert.equal(hook('Bash', { command: 'p=/reopen; claude -p "$p search"' }).code, 2);
+    assert.equal(hook('Bash', { command: 'cat src/commands/approve.js docs/features/search/report.md' }).code, 0);
     assert.equal(hook('Bash', { command: 'cat docs/features/search/report.md' }).code, 0);
     assert.equal(hook('Bash', { command: 'fw verify search' }).code, 0);
   });
@@ -1091,6 +1099,24 @@ describe('stop hook (the loop)', () => {
     assert.match(r.err, /NOT FINISHED: search is approved\./);
     assert.match(r.err, /Next: implement, then fw verify search/);
     assert.match(r.err, /iteration 1 of 10/);
+  });
+
+  it('lets the turn of a human slash command end; the next prompt is a normal turn again', () => {
+    approvedFeature(repo);
+    onBranch();
+    const prompt = (text, session = 's1') =>
+      repo.fw(['hook'], { input: JSON.stringify({ cwd: repo.dir, hook_event_name: 'UserPromptSubmit', session_id: session, prompt: text }) });
+    const r = prompt('/feature-workflow:approve search');
+    assert.equal(r.code, 0);
+    assert.equal(r.out, '', 'nothing is added to the prompt');
+    assert.equal(stop().code, 0);
+    assert.equal(stop(undefined, 's2').code, 2, 'only in the session that typed it');
+    prompt('/feature-workflow:signoff search AC-01 --note "seen"');
+    assert.equal(stop().code, 0);
+    prompt('build it, then /feature-workflow:approve search');
+    assert.equal(stop().code, 2);
+    prompt('/feature-workflow:approver', 's3');
+    assert.equal(stop(undefined, 's3').code, 2);
   });
 
   it('looks only at the branch feature', () => {

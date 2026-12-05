@@ -12,8 +12,8 @@ The design system is settled once, with the human, before any feature: after `fw
 3. Replace the starter tokens with their choices in `tokens.json` (W3C design tokens): a palette, then semantic tokens that alias it (`color.text.primary`, `color.surface.base`, `color.accent.default`, `color.feedback.danger`), typography styles with a `textStyle` for Dynamic Type, spacing, radius, motion. Features use only semantic tokens; add the roles the intent needs, nothing speculative.
 4. `## Contrast`: every text and icon color on every surface it is used on (4.5 body text, 3 large text and icons). `## Forbidden` comes from init per target; tighten it, never loosen it to get past a check. `## Allowed`: only third-party or generated code, each with a reason.
 5. `fw design build`, then `fw design lint` until clean. Never edit generated files; change `tokens.json` and build again.
-6. Commit. Tell the human to open `docs/design/specimen.html` and, when it is right, run `! fw design approve` (it commits the locked files with `lock.json`). End your turn there.
+6. Commit. Tell the human to open `docs/design/specimen.html` and, when it is right, type `/feature-workflow:design-approve` (it commits the locked files with `lock.json`). End your turn there.
 
 ## A feature needs a token that does not exist
 
-Never add the value in code or in `tokens.json`. Stop: under "Blocked on" in `progress.md` write the role, where it is used and why no existing token fits; commit and end your turn. The human runs `fw design reopen`; then steps 3–6 on the feature's branch, so the change shows in its PR.
+Never add the value in code or in `tokens.json`. Stop: under "Blocked on" in `progress.md` write the role, where it is used and why no existing token fits; commit and end your turn. The human types `/feature-workflow:design-reopen`; then steps 3–6 on the feature's branch, so the change shows in its PR.

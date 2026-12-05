@@ -7,7 +7,7 @@ description: 'Set up the feature workflow in a repository: install the fw CLI, r
 
 Setup is done when every gate passes and every command in `REFERENCES.md` works. In a project without code, setup builds that base itself; features start on top of it.
 
-1. Inside Claude Code the plugin puts `fw` on your PATH. The human needs it in their own terminal for `fw approve`, `fw reopen` and `fw signoff`: if `command -v fw` fails there, they run `npm install -g github:ahmetatar/feature-workflow` (Node 20+).
+1. Inside Claude Code the plugin puts `fw` on your PATH, and the human's commands are the plugin's slash commands (`/feature-workflow:approve <id>` …). Only to run `fw` outside Claude Code does the human install it: `npm install -g github:ahmetatar/feature-workflow` (Node 20+).
 2. `fw init` in the repository root. It creates `.feature-workflow/config.json`, `PLAN.md` and `REFERENCES.md` in the features directory. The base branch is the checked-out one; in a repo with no commits yet, init makes the first commit.
 3. No app code yet: decide the stack with the human, one question at a time, each built on the answers so far.
    - First: what the app is and where it runs (web, API, CLI, iOS, Android, both mobile platforms).
@@ -20,5 +20,5 @@ Setup is done when every gate passes and every command in `REFERENCES.md` works.
 5. Fill `REFERENCES.md`: how to build, start (and tell it is ready), drive and stop the app, as native commands or the evaluator's tool calls (a tool call is a valid Start), test accounts and seed data, and what cannot be checked here. Ask the human for anything you cannot find. Never invent a command.
    Name the tools the evaluator drives the app with (`xcodebuild` and `simctl`, Playwright, curl). The `feature-workflow:evaluator` agent uses the session's tools minus the edit tools; a tool that is an MCP server goes in the project's `.mcp.json`, and only when the stack contract or the human asks for it.
 6. From a clean checkout, `fw gates` and every `REFERENCES.md` command; fix until all work. Commit the setup on the base branch.
-   A project with a UI gets its design system now, on the base branch, before any feature: the design skill. Setup is done when the human has run `fw design approve`.
+   A project with a UI gets its design system now, on the base branch, before any feature: the design skill. Setup is done when the human has typed `/feature-workflow:design-approve`.
 7. `fw init` wrote `.github/workflows/ci.fw.yml` (kept as it was if it existed). Fill its TODO with the install steps the gates and AC tests need, as the project's CI or manifests do, and set `--rerun` to the AC types CI can run (`all`, or e.g. `integration,unit` when CI cannot drive the app). Fill its "Every AC test" step with the command that runs every test under `testRoots`, e2e included: it catches a feature breaking an earlier one. Delete that step only when the gates already run every AC test, or when CI cannot run the e2e ones. A project with CI of its own may move those steps there instead; keep the full git history (`fetch-depth: 0`). Tell the human to make the check required.

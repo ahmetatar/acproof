@@ -17,8 +17,9 @@ Claude Code plugin (skills, hooks, spec reviewer and evaluator agents):
 /plugin install feature-workflow@feature-workflow
 ```
 
-CLI (Node 20+, no dependencies): inside Claude Code the plugin's `bin/` is on the Bash tool's PATH, so the agent runs `fw` with no install.
-Your own terminal and CI need it too (`fw approve` is yours to run): `npm install -g github:ahmetatar/feature-workflow`.
+CLI (Node 20+, no dependencies): inside Claude Code the plugin's `bin/` is on the Bash tool's PATH, so the agent runs `fw` with no install,
+and the human's commands are slash commands (see [Human commands](#human-commands)).
+CI, and your own terminal if you want `fw` there: `npm install -g github:ahmetatar/feature-workflow`.
 Then in a project: `fw init`, or ask Claude to "set up the feature workflow". `fw init` also writes
 `.github/workflows/ci.fw.yml`, a GitHub Actions job that runs `fw check --rerun` and every AC test (an existing file is
 left alone): fill in what your gates and tests need and the command that runs every AC test, and make it a required
@@ -29,11 +30,11 @@ check, or move its steps into your own CI.
 | Step | Who | Command | Result |
 |---|---|---|---|
 | Design (UI) | agent + human | `fw design init`, `fw design build`, `fw design lint` | `docs/design`: tokens chosen with the human, code generated from them |
-| Approve design | **human** | `fw design approve` | tokens, `DESIGN.md` and generated code locked and committed; features can be approved now |
+| Approve design | **human** | `/feature-workflow:design-approve` | tokens, `DESIGN.md` and generated code locked and committed; features can be approved now |
 | Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends on`, build order |
 | Spec | agent + human | `fw new <id>`, `fw lint <id>` | on `feature/<id>`: `spec.md` with ACs, and each AC's test written before the code |
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
-| Approve | **human** | `fw approve <id>` | every AC test must fail first; spec and tests locked in `lock.json`, committed (signed, with `allowed_signers`) |
+| Approve | **human** | `/feature-workflow:approve <id>` | every AC test must fail first; spec and tests locked in `lock.json`, committed (signed, with `allowed_signers`) |
 | Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
 | Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit; then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
@@ -76,7 +77,7 @@ Then the row for order 1001 is shown with status "Shipped"
 ```
 
 `manual` ACs (real device, real payment) are never passed by the evaluator: a human checks them and
-runs `fw signoff <id> <AC> --note "..."`.
+types `/feature-workflow:signoff <id> <AC> --note "..."`.
 
 ## Design system
 
@@ -141,7 +142,24 @@ there and a commit; lessons for the whole project go into its `CLAUDE.md`. When 
 but the session committed work and no commit touched `progress.md`, the Stop hook asks for the entry, once per
 commit (the SessionStart hook records where the session began).
 Off with `"loop": false` in `config.json`, or `FW_LOOP=0 claude` for one interactive session.
-After `fw approve`, "build feature-03" is all it takes; use auto mode for unattended runs.
+After `/feature-workflow:approve feature-03`, "build feature-03" is all it takes; use auto mode for unattended runs.
+
+## Human commands
+
+The human's commands are the plugin's slash commands, typed in the Claude Code session; each runs its `fw` command
+and the agent reports the result, then ends its turn (the loop does not start building).
+
+| Slash command | Runs |
+|---|---|
+| `/feature-workflow:approve <id>` | `fw approve <id>` |
+| `/feature-workflow:reopen <id>` | `fw reopen <id>` |
+| `/feature-workflow:signoff <id> <AC> --note "..."` | `fw signoff <id> <AC> --note "..."` |
+| `/feature-workflow:design-approve` | `fw design approve` |
+| `/feature-workflow:design-reopen` | `fw design reopen` |
+
+The agent cannot run them: they are marked `disable-model-invocation`, and the hook blocks a Bash command that runs
+`fw approve` (and the rest) or names one of these commands, as in a `claude -p "/feature-workflow:approve <id>"`.
+The same `fw` commands work in a terminal.
 
 ## CLI
 
@@ -164,7 +182,7 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
 | `status [<id>]` | done or not, as an exit code |
 | `check [--base <ref>] [--rerun <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; with `--rerun`, the gates and the reported AC tests pass here; lists the branch's approvals and changed settings |
 | `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
-| `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, SubagentStart and Stop hook |
+| `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
 
 ## How the agent is kept honest
 
@@ -230,7 +248,8 @@ After `fw approve`, "build feature-03" is all it takes; use auto mode for unatte
 
 Known limits: the hooks are a brake, not a wall. They run as the same user as the agent, so their records in
 `.git` (`fw-written.json`, `fw-evaluators.json`) can be written by a determined command; they read `fw` commands as
-text, so a human-only command run another way gets past them; and a background command is checked when it starts.
+text, so a human-only command run another way gets past them (also a project skill the agent writes with a `` !`…` ``
+line, which Claude Code runs without a Bash tool call); and a background command is checked when it starts.
 What holds regardless runs in CI: `fw check` fails a changed locked file, a removed gate, a missing approved test
 root, an unsigned approval or sign-off (with `allowed_signers`) and, with `--rerun`, a report whose tests fail on the
 code. It cannot re-check the evaluator's verdicts: the human reviewing the PR confirms they match what the app does.
