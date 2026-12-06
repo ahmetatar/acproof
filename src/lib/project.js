@@ -1,10 +1,24 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { FwError } from './errors.js';
+import { FwError, UsageError } from './core.js';
+import { designPaths } from './design.js';
+import { lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
 import { repoRoot } from './git.js';
+import { loadTokens } from './tokens.js';
 
+/**
+ * The project fw works on:
+ *   config   .feature-workflow/config.json and its defaults
+ *   project  the repository root, the feature folders and their files
+ *   loading  the plan and a feature's spec, read and checked, with the errors fw stops on
+ */
+
+// ── config ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** The workflow's settings file, relative to the repository root. Its presence means the workflow is set up. */
 export const CONFIG_FILE = '.feature-workflow/config.json';
 
+/** Every setting config.json can have, with the value it has when config.json leaves it out. */
 export const DEFAULT_CONFIG = Object.freeze({
   base: 'main',
   featuresDir: 'docs/features',
@@ -22,80 +36,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   design: null,
 });
 
-/** The files of one feature, relative to the repository root. */
-export function featurePaths(featuresDir, id) {
-  const dir = `${featuresDir}/${id}`;
-  return {
-    dir,
-    spec: `${dir}/spec.md`,
-    tasks: `${dir}/tasks.md`,
-    progress: `${dir}/progress.md`,
-    lock: `${dir}/lock.json`,
-    report: `${dir}/report.json`,
-    reportMd: `${dir}/report.md`,
-  };
-}
-
-class Project {
-  constructor(root, config) {
-    this.root = root;
-    this.config = config;
-    this.featuresDir = config.featuresDir.replace(/\/+$/, '');
-    this.planPath = `${this.featuresDir}/PLAN.md`;
-    this.referencesPath = `${this.featuresDir}/REFERENCES.md`;
-    this.designDir = typeof config.design === 'string' && config.design.trim() ? config.design.trim().replace(/\/+$/, '') : null;
-  }
-
-  abs(rel) {
-    return join(this.root, rel);
-  }
-
-  exists(rel) {
-    return existsSync(this.abs(rel));
-  }
-
-  read(rel) {
-    return this.exists(rel) ? readFileSync(this.abs(rel), 'utf8') : null;
-  }
-
-  feature(id) {
-    return featurePaths(this.featuresDir, id);
-  }
-
-  /** Ids of every feature folder that has a spec.md. */
-  featureIds() {
-    const dir = this.abs(this.featuresDir);
-    if (!existsSync(dir)) return [];
-    return readdirSync(dir, { withFileTypes: true })
-      .filter((d) => d.isDirectory() && existsSync(join(dir, d.name, 'spec.md')))
-      .map((d) => d.name)
-      .sort();
-  }
-
-  /** A path (absolute or relative to cwd) as a repo-relative path with forward slashes, or null outside the repo. */
-  toRel(path, cwd = this.root) {
-    const abs = resolveReal(path.startsWith('/') ? path : join(cwd, path));
-    const rel = relative(this.root, abs);
-    if (rel.startsWith('..') || rel.startsWith(sep)) return null;
-    return rel.split(sep).join('/');
-  }
-}
-
-/** The project around `cwd`, or null when the workflow is not set up there. */
-export function findProject(cwd = process.cwd()) {
-  const root = repoRoot(cwd);
-  if (!root || !existsSync(join(root, CONFIG_FILE))) return null;
-  return new Project(realpathSync(root), readConfig(root));
-}
-
-/** Like findProject, but throws a helpful error instead of returning null. */
-export function loadProject(cwd = process.cwd()) {
-  const project = findProject(cwd);
-  if (project) return project;
-  if (!repoRoot(cwd)) throw new FwError('not inside a git repository.');
-  throw new FwError(`the workflow is not set up here (no ${CONFIG_FILE}). Run: fw init`);
-}
-
+/** config.json over DEFAULT_CONFIG; throws when it is not valid JSON. */
 function readConfig(root) {
   let raw;
   try {
@@ -109,6 +50,125 @@ function readConfig(root) {
   };
 }
 
+// ── project ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The files of one feature, relative to the repository root.
+ * @param {string} featuresDir
+ * @param {string} id
+ * @returns {{ dir: string, spec: string, tasks: string, progress: string, lock: string, report: string, reportMd: string }}
+ */
+export function featurePaths(featuresDir, id) {
+  const dir = `${featuresDir}/${id}`;
+  return {
+    dir,
+    spec: `${dir}/spec.md`,
+    tasks: `${dir}/tasks.md`,
+    progress: `${dir}/progress.md`,
+    lock: `${dir}/lock.json`,
+    report: `${dir}/report.json`,
+    reportMd: `${dir}/report.md`,
+  };
+}
+
+/** A repository that uses the workflow: its root, its config and the paths fw reads and writes. */
+export class Project {
+  /**
+   * @param {string} root the repository root, real path
+   * @param {typeof DEFAULT_CONFIG} config config.json over the defaults
+   */
+  constructor(root, config) {
+    this.root = root;
+    this.config = config;
+    this.featuresDir = config.featuresDir.replace(/\/+$/, '');
+    this.planPath = `${this.featuresDir}/PLAN.md`;
+    this.referencesPath = `${this.featuresDir}/REFERENCES.md`;
+    this.designDir = typeof config.design === 'string' && config.design.trim() ? config.design.trim().replace(/\/+$/, '') : null;
+  }
+
+  /**
+   * @param {string} rel repo-relative path
+   * @returns {string} the absolute path
+   */
+  abs(rel) {
+    return join(this.root, rel);
+  }
+
+  /**
+   * @param {string} rel repo-relative path
+   * @returns {boolean}
+   */
+  exists(rel) {
+    return existsSync(this.abs(rel));
+  }
+
+  /**
+   * @param {string} rel repo-relative path
+   * @returns {string | null} the file's text, or null when it does not exist
+   */
+  read(rel) {
+    return this.exists(rel) ? readFileSync(this.abs(rel), 'utf8') : null;
+  }
+
+  /**
+   * @param {string} id
+   * @returns {ReturnType<typeof featurePaths>} the feature's files
+   */
+  feature(id) {
+    return featurePaths(this.featuresDir, id);
+  }
+
+  /**
+   * Ids of every feature folder that has a spec.md.
+   * @returns {string[]} sorted
+   */
+  featureIds() {
+    const dir = this.abs(this.featuresDir);
+    if (!existsSync(dir)) return [];
+    return readdirSync(dir, { withFileTypes: true })
+      .filter((d) => d.isDirectory() && existsSync(join(dir, d.name, 'spec.md')))
+      .map((d) => d.name)
+      .sort();
+  }
+
+  /**
+   * A path (absolute or relative to cwd) as a repo-relative path with forward slashes.
+   * @param {string} path
+   * @param {string} [cwd]
+   * @returns {string | null} null outside the repo
+   */
+  toRel(path, cwd = this.root) {
+    const abs = resolveReal(path.startsWith('/') ? path : join(cwd, path));
+    const rel = relative(this.root, abs);
+    if (rel.startsWith('..') || rel.startsWith(sep)) return null;
+    return rel.split(sep).join('/');
+  }
+}
+
+/**
+ * The project around `cwd`.
+ * @param {string} [cwd]
+ * @returns {Project | null} null when the workflow is not set up there
+ */
+export function findProject(cwd = process.cwd()) {
+  const root = repoRoot(cwd);
+  if (!root || !existsSync(join(root, CONFIG_FILE))) return null;
+  return new Project(realpathSync(root), readConfig(root));
+}
+
+/**
+ * Like findProject, but throws a helpful error instead of returning null.
+ * @param {string} [cwd]
+ * @returns {Project}
+ */
+export function loadProject(cwd = process.cwd()) {
+  const project = findProject(cwd);
+  if (project) return project;
+  if (!repoRoot(cwd)) throw new FwError('not inside a git repository.');
+  throw new FwError(`the workflow is not set up here (no ${CONFIG_FILE}). Run: fw init`);
+}
+
+/** The real path, also of a file that does not exist yet. */
 function resolveReal(abs) {
   try {
     return realpathSync(abs);
@@ -116,4 +176,79 @@ function resolveReal(abs) {
     // A file that does not exist yet: resolve its folder instead.
     return join(resolveReal(dirname(abs)), basename(abs));
   }
+}
+
+// ── loading ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * The project's plan. Throws on an invalid plan.
+ * @param {Project} project
+ * @returns {ReturnType<typeof parsePlan> | null} null when there is no PLAN.md or it lists no features
+ */
+export function loadPlan(project) {
+  const text = project.read(project.planPath);
+  if (text == null) return null;
+  const plan = parsePlan(text);
+  if (plan.features.length === 0) return null;
+  const errors = validatePlan(plan);
+  if (errors.length) throw new FwError(`${project.planPath} is invalid (fw plan shows why):\n${errors.map((e) => `  - ${e}`).join('\n')}`);
+  return plan;
+}
+
+/**
+ * A feature's spec.md, read and parsed. Throws when it does not exist.
+ * @param {Project} project
+ * @param {string} id
+ * @returns {{ text: string, spec: ReturnType<typeof parseSpec> }}
+ */
+export function loadSpec(project, id) {
+  const rel = project.feature(id).spec;
+  const text = project.read(rel);
+  if (text == null) throw new FwError(`no spec for ${id} (${rel}). Create it with: fw new ${id}`);
+  return { text, spec: parseSpec(text) };
+}
+
+/**
+ * Lint problems of a feature's spec.
+ * @param {Project} project
+ * @param {string} id
+ * @param {ReturnType<typeof parseSpec>} spec
+ * @returns {string[]}
+ */
+export function specErrors(project, id, spec) {
+  return lintSpec(spec, { id, hasReferences: project.exists(project.referencesPath), tokens: tokenPaths(project) });
+}
+
+/** The design system's token paths, or null without one (or when tokens.json does not load: fw design lint says why). */
+function tokenPaths(project) {
+  if (!project.designDir) return null;
+  const text = project.read(designPaths(project.designDir).tokens);
+  if (text == null) return null;
+  const { tokens, errors } = loadTokens(text);
+  return errors.length ? null : new Set(tokens.map((t) => t.path));
+}
+
+/**
+ * Throws unless the feature's spec lints clean.
+ * @param {Project} project
+ * @param {string} id
+ * @param {ReturnType<typeof parseSpec>} spec
+ */
+export function requireCleanSpec(project, id, spec) {
+  const errors = specErrors(project, id, spec);
+  if (errors.length) {
+    throw new FwError(`${project.feature(id).spec} has problems:\n${errors.map((e) => `  - ${e}`).join('\n')}`);
+  }
+}
+
+/**
+ * The feature id a command was given; throws a usage error without one.
+ * @param {string[]} positionals the command's arguments
+ * @param {string} usage the command's usage line, for the error
+ * @returns {string}
+ */
+export function requireFeatureId(positionals, usage) {
+  const id = positionals[0];
+  if (!id) throw new UsageError(`a feature id is needed. Usage: ${usage}`);
+  return id;
 }

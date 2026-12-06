@@ -1,8 +1,17 @@
-import { EXIT } from './errors.js';
-import { designState } from './design.js';
+import { designLint, designState } from './design.js';
+import { EXIT, print, runShell, tail } from './core.js';
 import { changedSince } from './git.js';
-import { lockHash, lockProblems, readLock } from './lock.js';
-import { effectiveVerdict, readReport } from './report.js';
+import { effectiveVerdict, lockHash, lockProblems, readLock, readReport } from './approval.js';
+
+/**
+ * Where a feature stands, and the checks that decide it:
+ *   state  a feature's state, computed from its files, and what moves it on
+ *   gates  the project-wide commands every verification runs first
+ */
+
+/** @typedef {import('./project.js').Project} Project */
+
+// ── state ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
  * A feature's state, computed from its files. Nothing stores it.
@@ -20,7 +29,7 @@ import { effectiveVerdict, readReport } from './report.js';
  */
 export const STATES = ['no-spec', 'draft', 'approved', 'lock-broken', 'stale', 'failing', 'unevaluated', 'needs-human', 'done'];
 
-/** What moves each state on, and who does it. */
+/** What moves each state on, and who does it. `<id>` stands for the feature's id. */
 export const NEXT_ACTION = {
   'no-spec': 'write the spec: fw new <id>, then the spec skill',
   draft: 'human: review the spec, then fw approve <id>',
@@ -33,12 +42,17 @@ export const NEXT_ACTION = {
   done: '—',
 };
 
+/** The states only a human can move on. */
 export const NEEDS_HUMAN_STATES = new Set(['draft', 'needs-human']);
 
 /**
- * strict: the report must be for exactly the code in the working tree (used by `fw status <id>`); the feature's notes
- * (report, progress.md, tasks.md) may change after it.
- * Otherwise a passing report for the current approval is enough (earlier features in the plan).
+ * A feature's state and why.
+ * @param {Project} project
+ * @param {string} id
+ * @param {{ strict?: boolean }} [options] strict: the report must be for exactly the code in the working tree (used by
+ *   `fw status <id>`); the feature's notes (report, progress.md, tasks.md) may change after it. Otherwise a passing
+ *   report for the current approval is enough (earlier features in the plan).
+ * @returns {{ state: string, reasons: string[] }} state: one of STATES
  */
 export function featureState(project, id, { strict = false } = {}) {
   const f = project.feature(id);
@@ -89,18 +103,50 @@ export function featureState(project, id, { strict = false } = {}) {
   return { state: 'done', reasons: [] };
 }
 
-/** The feature's files that are not code: a change to them after fw verify leaves the report valid. */
+/**
+ * The feature's files that are not code: a change to them after fw verify leaves the report valid.
+ * @param {Project} project
+ * @param {string} id
+ * @returns {string[]} repo-relative
+ */
 export function noteFiles(project, id) {
   const f = project.feature(id);
   return [f.report, f.reportMd, f.progress, f.tasks];
 }
 
+/**
+ * The exit code a command ends with for a state: 0 done, 2 a human must act, 1 the agent can move it on.
+ * @param {string} state
+ * @returns {number}
+ */
 export function exitCodeFor(state) {
   if (state === 'done') return EXIT.OK;
   if (state === 'no-spec' || NEEDS_HUMAN_STATES.has(state)) return EXIT.NEEDS_HUMAN;
   return EXIT.NOT_DONE;
 }
 
+/** The first `max` paths, and how many more. */
 function summarise(paths, max = 5) {
   return paths.length <= max ? paths.join(', ') : `${paths.slice(0, max).join(', ')} and ${paths.length - max} more`;
+}
+
+// ── gates ────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Runs the gates from config.json, and fw design lint when there is a design system; prints one line each.
+ * @param {Project} project
+ * @returns {Array<{ command: string, code: number, output: string }>} output only for a failure
+ */
+export function runGates(project) {
+  const results = project.config.gates.map((command) => {
+    const r = runShell(command, { cwd: project.root });
+    print(`  gate  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${command}`);
+    return { command, code: r.code, output: r.code === 0 ? '' : tail(r.output) };
+  });
+  if (project.designDir) {
+    const { problems } = designLint(project);
+    print(`  gate  ${problems.length ? 'FAIL' : 'ok  '}  fw design lint`);
+    results.push({ command: 'fw design lint', code: problems.length ? 1 : 0, output: tail(problems.join('\n')) });
+  }
+  return results;
 }

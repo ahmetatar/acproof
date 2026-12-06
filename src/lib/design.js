@@ -1,12 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { css, CSS_FILE } from './gen/css.js';
-import { SPECIMEN_FILE, specimen } from './gen/specimen.js';
-import { SWIFTUI_FILE, swiftui } from './gen/swiftui.js';
-import { FwError } from './errors.js';
+import { hashFile, lockProblems } from './approval.js';
+import { FwError } from './core.js';
+import { isPlaceholder, sections } from './docs.js';
+import { CSS_FILE, SPECIMEN_FILE, SWIFTUI_FILE, css, specimen, swiftui } from './generate.js';
 import { git } from './git.js';
 import { recordWrites } from './guard.js';
-import { hashFile, lockProblems } from './lock.js';
-import { isPlaceholder, sections } from './markdown.js';
 import { contrastRatio, loadTokens } from './tokens.js';
 
 /**
@@ -19,6 +17,8 @@ import { contrastRatio, loadTokens } from './tokens.js';
  *
  * Code for each target in ## Outputs is generated from tokens.json (fw design build), never written by hand.
  */
+
+/** @typedef {import('./project.js').Project} Project */
 
 /** Targets fw can generate code for: name → { file in the output folder, generator, default forbidden patterns }. */
 export const TARGETS = {
@@ -48,6 +48,11 @@ export const TARGETS = {
   },
 };
 
+/**
+ * The design system's files, relative to the repository root.
+ * @param {string} dir the design system's folder
+ * @returns {{ dir: string, doc: string, tokens: string, specimen: string, lock: string }}
+ */
 export function designPaths(dir) {
   return {
     dir,
@@ -65,6 +70,15 @@ export function designPaths(dir) {
  *   ## Contrast   - `<fg token>` on `<bg token>`: <minimum ratio>
  *   ## Forbidden  - `<glob>` `<regex>`: <why>        (raw values the code must not use)
  *   ## Allowed    - `<glob>`: <why>                  (files the Forbidden list skips; or —)
+ * @param {string} text
+ * @returns {{
+ *   intent: string,
+ *   outputs: Array<{ target: string, dir: string }>,
+ *   contrast: Array<{ fg: string, bg: string, min: number }>,
+ *   forbidden: Array<{ glob: string, files: RegExp, pattern: RegExp, source: string, why: string }>,
+ *   allowed: Array<{ glob: string, files: RegExp }>,
+ *   errors: string[],
+ * }}
  */
 export function parseDesign(text) {
   const doc = { intent: '', outputs: [], contrast: [], forbidden: [], allowed: [], errors: [] };
@@ -143,14 +157,26 @@ function listItems(content) {
     .filter(Boolean);
 }
 
-/** Default ## Forbidden lines for the given targets, as DESIGN.md writes them. */
+/**
+ * Default ## Forbidden lines for the given targets, as DESIGN.md writes them.
+ * @param {string[]} targets names in TARGETS
+ * @returns {string[]}
+ */
 export function defaultForbidden(targets) {
   return targets.flatMap((t) => TARGETS[t].forbidden.map(([glob, re, why]) => `- \`${glob}\` \`${re}\`: ${why}`));
 }
 
 /**
- * Everything about the design system that can be read without scanning code:
- * { paths, doc, tokens, generated: Map(path → content), problems }.
+ * Everything about the design system that can be read without scanning code.
+ * @param {Project} project
+ * @returns {{
+ *   paths: ReturnType<typeof designPaths>,
+ *   doc: ReturnType<typeof parseDesign>,
+ *   tokens: Array<{ path: string, type: string, description?: string, value: { light: any, dark: any } }>,
+ *   generated: Map<string, string>,
+ *   problems: string[],
+ *   buildable: boolean,
+ * }} generated: path → the content fw design build writes; buildable: whether there is anything to generate
  */
 export function loadDesign(project) {
   const paths = designPaths(project.designDir);
@@ -177,7 +203,12 @@ export function loadDesign(project) {
   return { paths, doc, tokens, generated, problems, buildable: generated.size > 0 };
 }
 
-/** Contrast pairs below their minimum, in either mode. */
+/**
+ * Contrast pairs below their minimum, in either mode.
+ * @param {ReturnType<typeof parseDesign>} doc
+ * @param {ReturnType<typeof loadDesign>['tokens']} tokens
+ * @returns {string[]}
+ */
 export function contrastProblems(doc, tokens) {
   const byPath = new Map(tokens.map((t) => [t.path, t]));
   const problems = [];
@@ -197,7 +228,12 @@ export function contrastProblems(doc, tokens) {
   return problems;
 }
 
-/** Generated files that are missing or differ from what tokens.json gives. */
+/**
+ * Generated files that are missing or differ from what tokens.json gives.
+ * @param {Project} project
+ * @param {ReturnType<typeof loadDesign>} design
+ * @returns {string[]}
+ */
 export function syncProblems(project, design) {
   return [...design.generated].flatMap(([path, content]) => {
     const now = project.read(path);
@@ -207,7 +243,12 @@ export function syncProblems(project, design) {
   });
 }
 
-/** Lines in the code that use a raw value the Forbidden list names: [`path:line: text — why`]. */
+/**
+ * Lines in the code that use a raw value the Forbidden list names. The design system's own files and ## Allowed are skipped.
+ * @param {Project} project
+ * @param {ReturnType<typeof loadDesign>} design
+ * @returns {string[]} `path:line: text — why`
+ */
 export function scanCode(project, design) {
   const own = new Set([design.paths.doc, design.paths.tokens, design.paths.lock, ...design.generated.keys()]);
   const exempt = (p) => own.has(p) || p.startsWith(`${design.paths.dir}/`) || design.doc.allowed.some((a) => a.files.test(p));
@@ -228,7 +269,12 @@ export function scanCode(project, design) {
   return hits;
 }
 
-/** Every problem lint knows, the code scan included. */
+/**
+ * Every problem lint knows, the code scan included.
+ * @param {Project} project
+ * @param {{ checkLock?: boolean }} [options] checkLock: also the lock (fw design approve leaves it out)
+ * @returns {{ design: ReturnType<typeof loadDesign>, problems: string[] }}
+ */
 export function designLint(project, { checkLock = true } = {}) {
   const design = loadDesign(project);
   const problems = [...design.problems, ...contrastProblems(design.doc, design.tokens)];
@@ -245,7 +291,8 @@ export function designLint(project, { checkLock = true } = {}) {
  *   draft        not approved                                  → human: fw design approve
  *   lock-broken  a locked file changed or is missing           → restore it, or a human reopens
  *   approved     locked and intact
- * null when the project has no design system (no "design" in config.json).
+ * @param {Project} project
+ * @returns {{ state: string, reasons: string[] } | null} null when the project has no design system (no "design" in config.json)
  */
 export function designState(project) {
   if (!project.designDir) return null;
@@ -257,6 +304,7 @@ export function designState(project) {
   return broken.length ? { state: 'lock-broken', reasons: broken.map((b) => `design system: ${b}`) } : { state: 'approved', reasons: [] };
 }
 
+/** What moves each design system state on, and who does it. */
 export const DESIGN_NEXT = {
   'no-design': 'agent: the design skill (fw design init), then the human approves it',
   draft: 'human: read specimen.html, then fw design approve',
@@ -264,6 +312,11 @@ export const DESIGN_NEXT = {
   approved: '—',
 };
 
+/**
+ * The design system's lock.json. Throws when it is not valid JSON.
+ * @param {Project} project
+ * @returns {any} null when the design system is not approved
+ */
 export function readDesignLock(project) {
   const rel = designPaths(project.designDir).lock;
   const text = project.read(rel);
@@ -275,6 +328,13 @@ export function readDesignLock(project) {
   }
 }
 
+/**
+ * Writes the design system's lock.json, as the human's write: DESIGN.md, tokens.json and every generated file.
+ * @param {Project} project
+ * @param {ReturnType<typeof loadDesign>} design
+ * @param {string} approvedBy
+ * @returns {string[]} the locked files, repo-relative
+ */
 export function writeDesignLock(project, design, approvedBy) {
   const files = [design.paths.doc, design.paths.tokens, ...design.generated.keys()].sort();
   const lock = {
@@ -287,7 +347,11 @@ export function writeDesignLock(project, design, approvedBy) {
   return files;
 }
 
-/** Every path of the design system an agent must not write: lock.json always, the locked files once approved. */
+/**
+ * Every path of the design system an agent must not write: lock.json always, the locked files once approved.
+ * @param {Project} project
+ * @returns {string[]} repo-relative; empty without a design system
+ */
 export function designProtectedPaths(project) {
   if (!project.designDir) return [];
   const paths = designPaths(project.designDir);
@@ -299,7 +363,11 @@ export function designProtectedPaths(project) {
   }
 }
 
-/** A glob (`**`, `*`, `?`, `{a,b}`) as a regular expression over repo-relative paths. */
+/**
+ * A glob (`**`, `*`, `?`, `{a,b}`) as a regular expression over repo-relative paths. Throws on `{` without `}`.
+ * @param {string} glob
+ * @returns {RegExp}
+ */
 export function globRegex(glob) {
   let re = '';
   for (let i = 0; i < glob.length; i++) {
@@ -320,6 +388,7 @@ export function globRegex(glob) {
   return new RegExp(`^${re}$`);
 }
 
+/** The text with every regular expression character escaped. */
 function escape(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }

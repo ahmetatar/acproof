@@ -1,16 +1,26 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { isStartedEvaluator } from './agents.js';
-import { git, gitInput, gitPath } from './git.js';
+import { hashFile, protectedPaths, sha256 } from './approval.js';
+import { readJson, readText } from './core.js';
+import { blobOrNull, blobText, blobs, git, gitInput, gitPath, refs, restore, revParse, treeBlobs } from './git.js';
 import {
   PLUGIN_IS_CHECKOUT, PROJECT_SETTINGS, keepPermissionsOnly, onlyPermissions, pluginFiles, settingsFiles,
 } from './harness.js';
-import { hashFile, protectedPaths, sha256 } from './lock.js';
 import { findProject } from './project.js';
 
 /**
+ * What the hook guards, beyond what it can block up front:
+ *   bash       the files only fw writes, compared before and after each Bash call, and put back
+ *   evaluator  the record of evaluators started the allowed way, the only ones that may run fw judge
+ */
+
+/** @typedef {import('./project.js').Project} Project */
+
+// ── bash ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/*
  * Only fw writes the guarded files (lock.json, reports, approved specs and AC tests, config.json once approved, the
  * approved design system). The hook does not read a Bash command to guess what it writes; it compares the files
  * before and after it:
@@ -30,7 +40,11 @@ const LEDGER = 'fw-written.json';
 const KEEP = 20;
 const DAY = 24 * 60 * 60 * 1000;
 
-/** Every path only fw may write: the protected paths, and lock.json and the reports of every feature folder. */
+/**
+ * Every path only fw may write: the protected paths, and lock.json and the reports of every feature folder.
+ * @param {Project} project
+ * @returns {string[]} repo-relative, sorted
+ */
 export function guardedPaths(project) {
   const paths = new Set(protectedPaths(project));
   const dir = project.abs(project.featuresDir);
@@ -45,11 +59,13 @@ export function guardedPaths(project) {
 }
 
 /**
- * fw calls this after it writes (or removes) a guarded file. `by`: which command wrote it, and so who may:
+ * fw calls this after it writes (or removes) a guarded file. Never throws.
+ * @param {Project} project
+ * @param {string[]} paths repo-relative
+ * @param {'fw' | 'judge' | 'human'} [by] which command wrote it, and so who may:
  *   fw     fw verify, fw design build/init: anyone; the hook accepts the change
- *   judge  fw judge: accepted only in a Bash call of an evaluator started the allowed way (agents.js)
+ *   judge  fw judge: accepted only in a Bash call of an evaluator started the allowed way (see isStartedEvaluator)
  *   human  fw approve, signoff, reopen, design approve/reopen: never accepted in a Bash call of the agent
- * Never throws.
  */
 export function recordWrites(project, paths, by = 'fw') {
   try {
@@ -64,7 +80,11 @@ export function recordWrites(project, paths, by = 'fw') {
   }
 }
 
-/** Before a Bash call: the guarded files as they are. Never throws. */
+/**
+ * Before a Bash call: records the guarded files as they are. Never throws.
+ * @param {Project} project
+ * @param {object} input the PreToolUse hook's JSON
+ */
 export function snapshotBash(project, input) {
   try {
     const file = snapshotFile(input);
@@ -85,7 +105,11 @@ export function snapshotBash(project, input) {
   }
 }
 
-/** After a Bash call: what it changed that only fw may change, with the working tree put back; null when nothing. */
+/**
+ * After a Bash call: what it changed that only fw may change, with the working tree put back.
+ * @param {object} input the PostToolUse hook's JSON
+ * @returns {string | null} the message for the agent; null when nothing (or no snapshot to compare with)
+ */
 export function checkBash(input) {
   const file = snapshotFile(input);
   const snap = readJson(file);
@@ -100,6 +124,7 @@ export function checkBash(input) {
   }
 }
 
+/** The guarded files (and harness files) the command changed, each put back or its commit reported; null when none. */
 function problems(project, snap) {
   const head = revParse(project, 'HEAD');
   // A path guarded only after the command (its feature was approved in it) was the agent's to change before;
@@ -247,95 +272,17 @@ function newCommits(project, snap, paths) {
   });
 }
 
-/** Each path's blob in `rev` (null: absent). */
-function treeBlobs(project, rev, paths) {
-  const out = {};
-  const raw = git(['ls-tree', '-z', rev, '--', ...paths], project.root);
-  for (const entry of raw.split('\0').filter(Boolean)) {
-    const [meta, path] = entry.split('\t');
-    out[path] = meta.split(/\s+/)[2];
-  }
-  return out;
-}
-
-/** Each path's blob in the working tree (null: absent). `write`: also store the content, so it can be restored. */
-function blobs(project, paths, write = false) {
-  const out = Object.fromEntries(paths.map((p) => [p, null]));
-  const files = paths.filter((p) => isFile(absPath(project, p)));
-  if (files.length) {
-    const ids = gitInput(['hash-object', ...(write ? ['-w'] : []), '--stdin-paths'], `${files.join('\n')}\n`, project.root).split('\n');
-    files.forEach((p, i) => {
-      out[p] = ids[i];
-    });
-  }
-  return out;
-}
-
-function restore(project, p, blob) {
-  const abs = absPath(project, p);
-  if (!blob) {
-    rmSync(abs, { force: true });
-    return;
-  }
-  const r = spawnSync('git', ['cat-file', 'blob', blob], { cwd: project.root, maxBuffer: 64 * 1024 * 1024 });
-  if (r.status !== 0) return;
-  mkdirSync(dirname(abs), { recursive: true });
-  writeFileSync(abs, r.stdout);
-}
-
+/** How a file changed, for the message: added, changed or removed. */
 function change(before, after) {
   if (!before) return 'added';
   return after ? 'changed' : 'removed';
 }
 
-function blobText(project, blob) {
-  if (!blob) return null;
-  const r = spawnSync('git', ['cat-file', 'blob', blob], { cwd: project.root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  return r.status === 0 ? r.stdout : null;
-}
-
-function readText(abs) {
-  try {
-    return readFileSync(abs, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
-/** Repo-relative paths are the guarded files; absolute ones the harness's. */
-function absPath(project, p) {
-  return p.startsWith('/') ? p : project.abs(p);
-}
-
+/** The sha256 of a blob's bytes, to compare with a lock.json hash; null for no blob. */
 function blobSha(project, blob) {
   if (!blob) return null;
   const r = spawnSync('git', ['cat-file', 'blob', blob], { cwd: project.root, maxBuffer: 64 * 1024 * 1024 });
   return r.status === 0 ? sha256(r.stdout) : null;
-}
-
-function revParse(project, rev) {
-  try {
-    return git(['rev-parse', '-q', '--verify', rev], project.root) || null;
-  } catch {
-    return null;
-  }
-}
-
-function refs(project) {
-  const out = git(['for-each-ref', '--format=%(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'], project.root);
-  return [...new Set(out.split('\n').filter(Boolean))];
-}
-
-function blobOrNull(id) {
-  return !id || /^0+$/.test(id) ? null : id;
-}
-
-function isFile(abs) {
-  try {
-    return statSync(abs).isFile();
-  } catch {
-    return false;
-  }
 }
 
 /** One snapshot per tool call, outside the repository, so the check finds it whatever the command's cwd. */
@@ -356,10 +303,119 @@ function prune(dir) {
   }
 }
 
-function readJson(file) {
+// ── evaluator ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/*
+ * The evaluator is the plugin's agent, which Claude Code names `feature-workflow:evaluator` (a project agent cannot
+ * take a name with a colon). It runs `fw judge` only when it was started the one way the verify skill starts it:
+ *   PreToolUse (Agent)  the call names only the prompt "Evaluate <id>" (no model, effort or other override);
+ *                       recordSpawn notes it for this session and prompt
+ *   SubagentStart       recordStart pairs the evaluator that starts with that note and keeps its agent id
+ *   PreToolUse (Bash)   fw judge runs only inside a kept agent id; SendMessage to one is blocked, so nobody adds
+ *                       to its instructions
+ * An evaluator started any other way (another prompt, a workflow script) has no note and cannot judge.
+ */
+
+/** The evaluator agent's name, as Claude Code gives it in `subagent_type` and `agent_type`. */
+export const EVALUATOR = 'feature-workflow:evaluator';
+const EVALUATORS_FILE = 'fw-evaluators.json';
+const SPAWN_KEYS = new Set(['description', 'prompt', 'subagent_type', 'run_in_background']);
+const HOUR = 60 * 60;
+const KEEP_EVALUATORS = 50;
+
+/**
+ * Why this Agent call may not start the evaluator.
+ * @param {Project} project
+ * @param {Record<string, unknown>} args the Agent tool's input
+ * @returns {string | null} null when it may, and for any other agent
+ */
+export function spawnProblem(project, args) {
+  if (args.subagent_type !== EVALUATOR) return null;
+  const extra = Object.keys(args).filter((k) => !SPAWN_KEYS.has(k));
+  if (extra.length) return `start ${EVALUATOR} as its definition sets it up: no ${extra.join(', ')}.`;
+  const m = /^Evaluate ([a-z0-9][a-z0-9-]*)$/.exec(String(args.prompt ?? '').trim());
+  if (!m || !project.featureIds().includes(m[1])) {
+    return `the evaluator's prompt is "Evaluate <id>" for a feature with a spec, and nothing else: it reads the rest itself.`;
+  }
+  return null;
+}
+
+/**
+ * After spawnProblem allowed an Agent call that starts the evaluator: notes it for this session and prompt.
+ * @param {Project} project
+ * @param {object} input the PreToolUse hook's JSON
+ */
+export function recordSpawn(project, input) {
+  updateEvaluators(project, (state) => {
+    state.pending.push({ key: spawnKey(input), at: nowSeconds() });
+  });
+}
+
+/**
+ * SubagentStart: an evaluator that a recorded spawn started is kept; any other is not.
+ * @param {Project} project
+ * @param {object} input the SubagentStart hook's JSON
+ */
+export function recordStart(project, input) {
+  if (input.agent_type !== EVALUATOR || !input.agent_id) return;
+  updateEvaluators(project, (state) => {
+    const i = state.pending.findIndex((p) => p.key === spawnKey(input));
+    if (i === -1) return;
+    state.pending.splice(i, 1);
+    state.agents.push({ id: String(input.agent_id), at: nowSeconds() });
+  });
+}
+
+/**
+ * True for a tool call made inside an evaluator that was started the verify skill's way.
+ * @param {Project} project
+ * @param {{ agent_type?: string, agent_id?: string }} input the hook's JSON
+ * @returns {boolean}
+ */
+export function isStartedEvaluator(project, input) {
+  return input.agent_type === EVALUATOR && Boolean(input.agent_id) && readEvaluators(project).agents.some((a) => a.id === String(input.agent_id));
+}
+
+/**
+ * True when SendMessage's `to` names a kept evaluator.
+ * @param {Project} project
+ * @param {unknown} to an agent id, maybe with " [ref]"
+ * @returns {boolean}
+ */
+export function isEvaluatorAddress(project, to) {
+  const id = String(to ?? '').trim().split(/\s+/)[0];
+  return Boolean(id) && readEvaluators(project).agents.some((a) => a.id === id);
+}
+
+/** Pairs a spawn with the SubagentStart it causes: the same session and prompt. */
+function spawnKey(input) {
+  return `${input.session_id ?? ''}\0${input.prompt_id ?? ''}`;
+}
+
+/** The time in seconds, as the record stores it. */
+function nowSeconds() {
+  return Math.floor(Date.now() / 1000);
+}
+
+/** The record: spawns waiting for their SubagentStart, and the evaluators kept. */
+function readEvaluators(project) {
   try {
-    return JSON.parse(readFileSync(file, 'utf8'));
+    const state = JSON.parse(readFileSync(gitPath(EVALUATORS_FILE, project.root), 'utf8'));
+    return { pending: Array.isArray(state.pending) ? state.pending : [], agents: Array.isArray(state.agents) ? state.agents : [] };
   } catch {
-    return null;
+    return { pending: [], agents: [] };
+  }
+}
+
+/** Applies `change` to the record and writes it, dropping spawns older than an hour. Never throws. */
+function updateEvaluators(project, change) {
+  try {
+    const state = readEvaluators(project);
+    change(state);
+    state.pending = state.pending.filter((p) => nowSeconds() - p.at < HOUR);
+    state.agents = state.agents.slice(-KEEP_EVALUATORS);
+    writeFileSync(gitPath(EVALUATORS_FILE, project.root), `${JSON.stringify(state)}\n`);
+  } catch {
+    // without the record the evaluator cannot judge; fw judge's block message says why
   }
 }

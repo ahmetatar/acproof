@@ -1,5 +1,5 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { EXIT, FwError } from './errors.js';
+import { EXIT, FwError } from './core.js';
 import { git, gitPath } from './git.js';
 import { CONFIG_FILE } from './project.js';
 
@@ -10,18 +10,36 @@ import { CONFIG_FILE } from './project.js';
  * A root's entry: { mode, object } (a tree for a folder, a blob for a file), or null when it did not exist.
  */
 
+/** @typedef {import('./project.js').Project} Project */
+/** @typedef {{ mode: string, object: string } | null} RootEntry */
+
+/**
+ * The test roots in config.json, normalised (no `./`, no trailing `/`, no repeats).
+ * @param {Project} project
+ * @returns {string[]}
+ */
 export function testRoots(project) {
   const roots = project.config.testRoots;
   if (!Array.isArray(roots)) return [];
   return [...new Set(roots.map((r) => String(r).trim().replace(/^\.\//, '').replace(/\/+$/, '')).filter(Boolean))];
 }
 
-/** True when `file` (repo-relative) is a root or inside one. */
+/**
+ * True when `file` is a root or inside one.
+ * @param {string} file repo-relative
+ * @param {string[]} roots
+ * @returns {boolean}
+ */
 export function inRoots(file, roots) {
   return roots.some((r) => file === r || file.startsWith(`${r}/`));
 }
 
-/** Each root as the working tree has it now (untracked files included, ignored ones not). Writes the objects. */
+/**
+ * Each root as the working tree has it now (untracked files included, ignored ones not). Writes the objects.
+ * @param {Project} project
+ * @param {string[]} roots
+ * @returns {Record<string, RootEntry>}
+ */
 export function snapshotRoots(project, roots) {
   return withIndex(project, 'snapshot', (env) => {
     const present = roots.filter((r) => project.exists(r));
@@ -41,6 +59,12 @@ export function snapshotRoots(project, roots) {
  * Runs `fn(swapped)` with the approved test roots of `lock` in the working tree, then puts the working tree's back
  * (uncommitted changes in them included). `swapped`: the roots that differed. Ignored files are left alone.
  * A run killed before it puts them back leaves a marker; the next run puts them back, if nothing touched them since.
+ * @template T
+ * @param {Project} project
+ * @param {string} id
+ * @param {{ tests?: Record<string, RootEntry> }} lock the feature's lock.json
+ * @param {(swapped: string[]) => T} fn
+ * @returns {T} what `fn` returns
  */
 export function withApprovedTests(project, id, lock, fn) {
   restoreTests(project);
@@ -72,6 +96,8 @@ export function withApprovedTests(project, id, lock, fn) {
 /**
  * Puts the working tree's test roots back after a run that was killed mid-swap. True when it did.
  * Refuses when the swapped roots changed since: putting them back would overwrite that work.
+ * @param {Project} project
+ * @returns {boolean}
  */
 export function restoreTests(project) {
   const marker = readMarker(project);
@@ -97,12 +123,22 @@ export function restoreTests(project) {
   return true;
 }
 
-/** True when an fw run left (or has) the approved test roots in place of the working tree's. */
+/**
+ * True when an fw run left (or has) the approved test roots in place of the working tree's.
+ * @param {Project} project
+ * @returns {boolean}
+ */
 export function swapPending(project) {
   return existsSync(markerPath(project));
 }
 
-/** The approved roots of a lock; a lock made before test roots existed needs a new approval. */
+/**
+ * The approved roots of a lock; throws for a lock made before test roots existed (it needs a new approval).
+ * @param {Project} project
+ * @param {string} id
+ * @param {{ tests?: Record<string, RootEntry> }} lock
+ * @returns {Record<string, RootEntry>}
+ */
 export function approvedTests(project, id, lock) {
   if (!lock.tests || typeof lock.tests !== 'object') {
     throw new FwError(`${id} was approved before fw recorded the test roots: a human re-approves it (fw reopen ${id}, fw approve ${id}).`, EXIT.NEEDS_HUMAN);
@@ -110,14 +146,24 @@ export function approvedTests(project, id, lock) {
   return lock.tests;
 }
 
-/** The roots (root → entry) whose approved object this repository does not have. */
+/**
+ * The roots whose approved object this repository does not have.
+ * @param {Project} project
+ * @param {Record<string, RootEntry>} entries root → entry
+ * @returns {string[]} `root (object)`
+ */
 export function missingObjects(project, entries) {
   return Object.entries(entries)
     .filter(([, entry]) => entry && !objectExists(project, entry.object))
     .map(([root, entry]) => `${root} (${entry.object.slice(0, 12)})`);
 }
 
-/** Checks for fw approve: roots are set, do not overlap, and every AC test is inside one. */
+/**
+ * Checks for fw approve: roots are set, do not overlap, and every AC test is inside one. Throws if not.
+ * @param {Project} project
+ * @param {{ acs: Array<{ tests: string[] }> }} spec the parsed spec.md
+ * @returns {string[]} the roots
+ */
 export function requireRoots(project, spec) {
   const roots = testRoots(project);
   if (!roots.length) {
@@ -132,6 +178,7 @@ export function requireRoots(project, spec) {
   return roots;
 }
 
+/** The marker an interrupted run left: { from, to } (root → entry), or null. */
 function readMarker(project) {
   const file = markerPath(project);
   if (!existsSync(file)) return null;
@@ -158,6 +205,7 @@ function swap(project, from, to) {
   });
 }
 
+/** The files of one root's entry, repo-relative. */
 function files(project, root, entry) {
   if (!entry) return [];
   if (entry.mode !== '040000') return [root];
@@ -165,6 +213,7 @@ function files(project, root, entry) {
   return out.split('\0').filter(Boolean).map((f) => `${root}/${f}`);
 }
 
+/** Runs `fn(env)` with a temporary git index (GIT_INDEX_FILE in env), so the real index is left alone. */
 function withIndex(project, name, fn) {
   const index = gitPath(`fw-index-${name}-${process.pid}`, project.root);
   rmSync(index, { force: true });
@@ -175,6 +224,7 @@ function withIndex(project, name, fn) {
   }
 }
 
+/** True when the repository has the git object. */
 function objectExists(project, object) {
   try {
     git(['cat-file', '-e', object], project.root);
@@ -184,14 +234,17 @@ function objectExists(project, object) {
   }
 }
 
+/** True when two entries are the same object with the same mode (null: absent). */
 function same(a, b) {
   return (a?.object ?? null) === (b?.object ?? null) && (a?.mode ?? null) === (b?.mode ?? null);
 }
 
+/** The entries of `keys` only; a missing one is null. */
 function pick(entries, keys) {
   return Object.fromEntries(keys.map((k) => [k, entries[k] ?? null]));
 }
 
+/** Where a run that swapped the test roots records what it swapped, until it puts them back. */
 function markerPath(project) {
   return gitPath('fw-test-swap', project.root);
 }

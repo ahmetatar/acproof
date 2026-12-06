@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { parseVerdicts } from '../src/lib/evaluator.js';
-import { field, parseFrontmatter } from '../src/lib/markdown.js';
-import { buildOrder, parsePlan, validatePlan } from '../src/lib/plan.js';
-import { parseSpec } from '../src/lib/spec.js';
+import { parseVerdicts } from '../src/lib/approval.js';
+import { buildOrder, field, parseFrontmatter, parsePlan, parseSpec, validatePlan } from '../src/lib/docs.js';
 
 describe('markdown', () => {
   it('reads plain and bold list fields, without backticks', () => {

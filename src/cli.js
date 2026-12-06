@@ -1,23 +1,12 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import approve from './commands/approve.js';
-import check from './commands/check.js';
-import design from './commands/design.js';
-import gates from './commands/gates.js';
-import hook from './commands/hook.js';
-import init from './commands/init.js';
-import judge from './commands/judge.js';
-import lint from './commands/lint.js';
-import newFeature from './commands/new.js';
-import next from './commands/next.js';
-import plan from './commands/plan.js';
-import reopen from './commands/reopen.js';
-import signoff from './commands/signoff.js';
-import start from './commands/start.js';
-import status from './commands/status.js';
-import verify from './commands/verify.js';
-import { EXIT, FwError } from './lib/errors.js';
-import { print, warn } from './lib/output.js';
+import { approve, reopen, signoff } from './commands/approval.js';
+import { design } from './commands/design.js';
+import { hook } from './commands/hook.js';
+import { lint, next, plan, status } from './commands/info.js';
+import { init, newFeature, start } from './commands/setup.js';
+import { check, gates, judge, verify } from './commands/verify.js';
+import { EXIT, FwError, print, warn } from './lib/core.js';
 
 /** Grouped as they appear in `fw help`. */
 const GROUPS = [
@@ -30,10 +19,17 @@ const GROUPS = [
   ['Integration', [hook]],
 ];
 
+/** Every command by name: { name, summary, usage, description, options, run }. */
 export const COMMANDS = new Map(GROUPS.flatMap(([, cmds]) => cmds.map((c) => [c.name, c])));
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
+/**
+ * Runs fw with its arguments: help, version, or a command, its options parsed.
+ * @param {string[]} argv the arguments after `fw`
+ * @param {{ cwd?: string }} [options] where the command runs
+ * @returns {Promise<number>} the exit code
+ */
 export async function main(argv, { cwd = process.cwd() } = {}) {
   const [first, ...rest] = argv;
   if (!first || first === 'help' || first === '--help' || first === '-h') {
@@ -77,10 +73,12 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
   }
 }
 
+/** A command's options as node:util parseArgs takes them. */
 function toParseOptions(options) {
   return Object.fromEntries(Object.entries(options).map(([name, o]) => [name, { type: o.type, ...(o.short ? { short: o.short } : {}) }]));
 }
 
+/** `fw help`: every command by group, the flow and the exit codes. */
 function overview() {
   const width = Math.max(...[...COMMANDS.keys()].map((n) => n.length));
   const lines = [
@@ -106,6 +104,7 @@ function overview() {
   return lines.join('\n');
 }
 
+/** `fw help <command>`: its usage, description and options. */
 function commandHelp(name) {
   const c = COMMANDS.get(name);
   if (!c) {

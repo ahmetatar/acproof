@@ -1,13 +1,34 @@
 import { spawnSync } from 'node:child_process';
-import { FwError } from './errors.js';
+import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { dirname } from 'node:path';
+import { FwError } from './core.js';
 
+/**
+ * Everything fw asks git:
+ *   commands   running git, the repository, branches and commits
+ *   branches   the feature branch a feature is built on
+ *   objects    blobs of files (in the working tree, in a commit) and putting a file back from one; the Bash guard
+ *              (guard.js) compares them before and after a command
+ */
+
+/** @typedef {import('./project.js').Project} Project */
+
+// ── commands ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** Runs git and returns spawnSync's result, whatever the exit code; throws only when git cannot start. */
 function run(args, cwd, env, input) {
   const r = spawnSync('git', args, { cwd, env: env && { ...process.env, ...env }, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
   if (r.error) throw new FwError(`git is not available: ${r.error.message}`);
   return r;
 }
 
-/** Runs git and returns trimmed stdout; throws on a non-zero exit. `env`: extra variables (GIT_INDEX_FILE). */
+/**
+ * Runs git and returns trimmed stdout; throws on a non-zero exit.
+ * @param {string[]} args
+ * @param {string} cwd
+ * @param {Record<string, string>} [env] extra variables (GIT_INDEX_FILE)
+ * @returns {string}
+ */
 export function git(args, cwd, env) {
   const r = run(args, cwd, env);
   if (r.status !== 0) {
@@ -16,47 +37,86 @@ export function git(args, cwd, env) {
   return r.stdout.trim();
 }
 
-/** Like git(), with `input` on stdin (`--stdin`, `--stdin-paths`). */
+/**
+ * Like git(), with `input` on stdin (`--stdin`, `--stdin-paths`).
+ * @param {string[]} args
+ * @param {string} input
+ * @param {string} cwd
+ * @returns {string}
+ */
 export function gitInput(args, input, cwd) {
   const r = run(args, cwd, undefined, input);
   if (r.status !== 0) throw new FwError(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
   return r.stdout.trim();
 }
 
-/** The repository root containing `cwd`, or null outside a repository. */
+/**
+ * The repository root containing `cwd`.
+ * @param {string} cwd
+ * @returns {string | null} null outside a repository
+ */
 export function repoRoot(cwd) {
   const r = run(['rev-parse', '--show-toplevel'], cwd);
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
-/** The checked-out branch (also before its first commit), or null when HEAD is detached. */
+/**
+ * The checked-out branch (also before its first commit).
+ * @param {string} cwd
+ * @returns {string | null} null when HEAD is detached
+ */
 export function currentBranch(cwd) {
   const r = run(['symbolic-ref', '--short', '-q', 'HEAD'], cwd);
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : null;
 }
 
+/**
+ * The commit HEAD points at; throws before the first commit.
+ * @param {string} cwd
+ * @returns {string}
+ */
 export function head(cwd) {
   return git(['rev-parse', 'HEAD'], cwd);
 }
 
+/**
+ * git's user.name, recorded as who approved or signed off.
+ * @param {string} cwd
+ * @returns {string} `unknown` when it is not set
+ */
 export function userName(cwd) {
   const r = run(['config', 'user.name'], cwd);
   return r.status === 0 && r.stdout.trim() ? r.stdout.trim() : 'unknown';
 }
 
-/** Paths whose content differs between `commit` and the working tree, untracked files included. */
+/**
+ * Paths whose content differs between `commit` and the working tree, untracked files included.
+ * @param {string} commit
+ * @param {string} cwd
+ * @returns {string[]} repo-relative
+ */
 export function changedSince(commit, cwd) {
   const tracked = git(['diff', '--name-only', commit, '--'], cwd);
   const untracked = git(['ls-files', '--others', '--exclude-standard'], cwd);
   return [...new Set([...lines(tracked), ...lines(untracked)])];
 }
 
-/** True when `ref` names a commit. */
+/**
+ * True when `ref` names a commit.
+ * @param {string} ref
+ * @param {string} cwd
+ * @returns {boolean}
+ */
 export function refExists(ref, cwd) {
   return run(['rev-parse', '-q', '--verify', `${ref}^{commit}`], cwd).status === 0;
 }
 
-/** Commits in `base..HEAD`, oldest first: [{ sha, subject, files }]. Merge commits list no files. */
+/**
+ * Commits in `base..HEAD`, oldest first. Merge commits list no files.
+ * @param {string} base
+ * @param {string} cwd
+ * @returns {Array<{ sha: string, subject: string, files: string[] }>}
+ */
 export function commitsSince(base, cwd) {
   const out = git(['log', '--reverse', '--no-renames', '--name-only', '--format=%x00%H%x09%s', `${base}..HEAD`], cwd);
   return out.split('\0').filter((c) => c.trim()).map((c) => {
@@ -66,7 +126,11 @@ export function commitsSince(base, cwd) {
   });
 }
 
-/** Uncommitted paths: staged, unstaged and untracked. */
+/**
+ * Uncommitted paths: staged, unstaged and untracked.
+ * @param {string} cwd
+ * @returns {string[]} repo-relative; a rename gives its new path
+ */
 export function dirtyPaths(cwd) {
   const out = run(['status', '--porcelain', '--untracked-files=all'], cwd).stdout;
   return out.split('\n').filter(Boolean).map((line) => {
@@ -76,19 +140,29 @@ export function dirtyPaths(cwd) {
   });
 }
 
-/** Absolute path of a file inside the repository's git directory (per worktree). */
+/**
+ * Absolute path of a file inside the repository's git directory (per worktree), where fw keeps its own records.
+ * @param {string} name
+ * @param {string} cwd
+ * @returns {string}
+ */
 export function gitPath(name, cwd) {
   const p = git(['rev-parse', '--git-path', name], cwd);
   return p.startsWith('/') ? p : `${cwd}/${p}`;
 }
 
+/** The text's non-empty lines, trimmed. */
 function lines(text) {
   return text.split('\n').map((l) => l.trim()).filter(Boolean);
 }
 
+// ── branches ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+
 /**
  * Switches to the feature's branch (`<featureBranch><id>`), creating it from the base branch when it does not exist.
- * Returns { branch, action: 'on' | 'switched' | 'created' }.
+ * @param {Project} project
+ * @param {string} id
+ * @returns {{ branch: string, action: 'on' | 'switched' | 'created' }}
  */
 export function switchToFeature(project, id) {
   const branch = `${project.config.featureBranch}${id}`;
@@ -103,4 +177,121 @@ export function switchToFeature(project, id) {
   return { branch, action: 'created' };
 }
 
+/** How fw new and fw start say what switchToFeature did. */
 export const BRANCH_ACTION = { on: 'On', switched: 'Switched to', created: 'Created from the base and switched to' };
+
+// ── objects ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Each path's blob in the working tree. Repo-relative paths are the project's files; absolute ones anywhere else
+ * (the harness's).
+ * @param {Project} project
+ * @param {string[]} paths
+ * @param {boolean} [write] also store the content in the object store, so it can be restored
+ * @returns {Record<string, string | null>} null: absent
+ */
+export function blobs(project, paths, write = false) {
+  const out = Object.fromEntries(paths.map((p) => [p, null]));
+  const files = paths.filter((p) => isFile(absPath(project, p)));
+  if (files.length) {
+    const ids = gitInput(['hash-object', ...(write ? ['-w'] : []), '--stdin-paths'], `${files.join('\n')}\n`, project.root).split('\n');
+    files.forEach((p, i) => {
+      out[p] = ids[i];
+    });
+  }
+  return out;
+}
+
+/**
+ * Each path's blob in `rev`.
+ * @param {Project} project
+ * @param {string} rev
+ * @param {string[]} paths repo-relative
+ * @returns {Record<string, string>} a path absent in `rev` is missing from it
+ */
+export function treeBlobs(project, rev, paths) {
+  const out = {};
+  const raw = git(['ls-tree', '-z', rev, '--', ...paths], project.root);
+  for (const entry of raw.split('\0').filter(Boolean)) {
+    const [meta, path] = entry.split('\t');
+    out[path] = meta.split(/\s+/)[2];
+  }
+  return out;
+}
+
+/**
+ * Puts a file back as `blob` has it, or removes it when `blob` is null.
+ * @param {Project} project
+ * @param {string} p repo-relative or absolute
+ * @param {string | null} blob
+ */
+export function restore(project, p, blob) {
+  const abs = absPath(project, p);
+  if (!blob) {
+    rmSync(abs, { force: true });
+    return;
+  }
+  const r = spawnSync('git', ['cat-file', 'blob', blob], { cwd: project.root, maxBuffer: 64 * 1024 * 1024 });
+  if (r.status !== 0) return;
+  mkdirSync(dirname(abs), { recursive: true });
+  writeFileSync(abs, r.stdout);
+}
+
+/**
+ * A blob's content as text.
+ * @param {Project} project
+ * @param {string | null} blob
+ * @returns {string | null} null for no blob, or one git does not have
+ */
+export function blobText(project, blob) {
+  if (!blob) return null;
+  const r = spawnSync('git', ['cat-file', 'blob', blob], { cwd: project.root, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
+  return r.status === 0 ? r.stdout : null;
+}
+
+/**
+ * The commit `rev` names.
+ * @param {Project} project
+ * @param {string} rev
+ * @returns {string | null} null when it names none (HEAD before the first commit)
+ */
+export function revParse(project, rev) {
+  try {
+    return git(['rev-parse', '-q', '--verify', rev], project.root) || null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The commits every branch, remote branch and tag points at.
+ * @param {Project} project
+ * @returns {string[]}
+ */
+export function refs(project) {
+  const out = git(['for-each-ref', '--format=%(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'], project.root);
+  return [...new Set(out.split('\n').filter(Boolean))];
+}
+
+/**
+ * An object id from `git log --raw`, or null for the all-zero id of an absent file.
+ * @param {string | undefined} id
+ * @returns {string | null}
+ */
+export function blobOrNull(id) {
+  return !id || /^0+$/.test(id) ? null : id;
+}
+
+/** True for a regular file (not a folder, not missing). */
+function isFile(abs) {
+  try {
+    return statSync(abs).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/** Repo-relative paths are the guarded files; absolute ones the harness's. */
+function absPath(project, p) {
+  return p.startsWith('/') ? p : project.abs(p);
+}

@@ -7,7 +7,9 @@
  * A color may differ by mode: `"$value": { "light": "#111111", "dark": "{color.palette.gray.50}" }`.
  */
 
+/** The token types fw knows (DTCG names). */
 export const TOKEN_TYPES = ['color', 'dimension', 'number', 'fontFamily', 'fontWeight', 'duration', 'typography'];
+/** The modes a color can differ by. */
 export const MODES = ['light', 'dark'];
 /** iOS Dynamic Type text styles a typography token can scale with (`textStyle`). */
 export const TEXT_STYLES = ['largeTitle', 'title', 'title2', 'title3', 'headline', 'subheadline', 'body', 'callout', 'footnote', 'caption', 'caption2'];
@@ -59,6 +61,7 @@ export function loadTokens(text) {
   return { tokens, errors: [...new Set(errors)] };
 }
 
+/** Walks a group: every token into `out` (path → { path, type, raw, description }), every bad name or shape into `errors`. */
 function collect(node, path, inheritedType, out, errors) {
   const type = node.$type ?? inheritedType;
   for (const [key, child] of Object.entries(node)) {
@@ -84,6 +87,7 @@ function collect(node, path, inheritedType, out, errors) {
   }
 }
 
+/** A token's value in `mode`, aliases followed; cached in `resolved`. `stack`: the aliases being followed, to find a cycle. */
 function resolve(path, mode, raw, resolved, stack) {
   const key = `${path}@${mode}`;
   if (resolved.has(key)) return resolved.get(key);
@@ -137,6 +141,7 @@ function resolveValue(value, type, mode, raw, resolved, stack) {
   }
 }
 
+/** A typography value: each part resolved and checked, letterSpacing 0 and textStyle body by default. */
 function typography(value, mode, raw, resolved, stack) {
   if (!isObject(value)) throw new Error('typography must be an object with fontFamily, fontSize, fontWeight and lineHeight');
   const part = (name, type) => {
@@ -163,6 +168,7 @@ function typography(value, mode, raw, resolved, stack) {
   return out;
 }
 
+/** A dimension in points: 16, "16", "16px", "16pt" or { value: 16, unit: "px" }. */
 function dimension(value) {
   let n = null;
   if (typeof value === 'number') n = value;
@@ -172,13 +178,21 @@ function dimension(value) {
   return n;
 }
 
+/** A font weight 100–900, from a number or a name. */
 function weight(value) {
   const n = typeof value === 'number' ? value : WEIGHT_NAMES[String(value).toLowerCase()];
   if (!Number.isInteger(n) || n < 100 || n > 900 || n % 100 !== 0) throw new Error(`fontWeight must be 100–900 in steps of 100, or a name (regular, bold…), got ${JSON.stringify(value)}`);
   return n;
 }
 
-/** WCAG 2 contrast ratio of a foreground color over a background (`#rrggbbaa`); translucent colors are composited first. */
+/**
+ * WCAG 2 contrast ratio of a foreground color over a background; translucent colors are composited first (over
+ * white in light mode, black in dark mode).
+ * @param {string} fg `#rrggbbaa`
+ * @param {string} bg `#rrggbbaa`
+ * @param {'light' | 'dark'} [mode]
+ * @returns {number} from 1 to 21
+ */
 export function contrastRatio(fg, bg, mode = 'light') {
   const backdrop = mode === 'dark' ? [0, 0, 0] : [255, 255, 255];
   const b = over(rgba(bg), backdrop);
@@ -187,16 +201,19 @@ export function contrastRatio(fg, bg, mode = 'light') {
   return (l1 + 0.05) / (l2 + 0.05);
 }
 
+/** `#rrggbbaa` → [r, g, b, a], 0–255. */
 function rgba(hex) {
   const v = hex.slice(1);
   return [0, 2, 4, 6].map((i) => parseInt(v.slice(i, i + 2), 16));
 }
 
+/** A translucent color composited over an opaque one. */
 function over([r, g, b, a], under) {
   const alpha = a / 255;
   return [r, g, b].map((c, i) => c * alpha + under[i] * (1 - alpha));
 }
 
+/** WCAG relative luminance of an sRGB color. */
 function luminance(rgb) {
   const [r, g, b] = rgb.map((c) => {
     const s = c / 255;
@@ -205,6 +222,7 @@ function luminance(rgb) {
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
+/** True for a plain object (not null, not an array). */
 function isObject(v) {
   return v !== null && typeof v === 'object' && !Array.isArray(v);
 }

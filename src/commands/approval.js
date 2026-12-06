@@ -1,0 +1,188 @@
+import { rmSync } from 'node:fs';
+import { commitHuman, filesToLock, hashFile, readLock, readReport, requireSigningSetup, writeLock, writeReport } from '../lib/approval.js';
+import { EXIT, FwError, print, runShell, tail, warn } from '../lib/core.js';
+import { designState } from '../lib/design.js';
+import { automatedAcs } from '../lib/docs.js';
+import { userName } from '../lib/git.js';
+import { recordWrites } from '../lib/guard.js';
+import { loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
+import { exitCodeFor, featureState } from '../lib/state.js';
+import { requireRoots, snapshotRoots } from '../lib/testroots.js';
+
+/**
+ * The human's commands; the hook blocks the agent from running them. Each commits what it changes, signed when the
+ * project has .feature-workflow/allowed_signers:
+ *   fw approve  lock a spec's done criteria
+ *   fw reopen   unlock an approved spec
+ *   fw signoff  sign off an AC the report marks needs-human
+ */
+
+// ── fw approve ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** fw approve <id>: lints the spec, checks every automated AC test fails, then writes and commits lock.json. */
+export const approve = {
+  name: 'approve',
+  summary: 'Human only: approve a spec and lock its done criteria',
+  usage: 'fw approve <id> [--allow-green <AC-01,AC-02|all>]',
+  description: [
+    'Lints the spec, then runs every automated AC test. Each must FAIL: a test that passes',
+    'before the feature exists does not prove the feature. Read the failure output: it should',
+    'fail because the behaviour is missing, not because of a typo.',
+    'With a design system (fw design), it must be approved first.',
+    'Then writes lock.json with the sha256 of spec.md and every AC test file, and the git',
+    'object of each test root in config.json ("testRoots": tests, helpers, fixtures, runner',
+    'config). fw verify always runs the AC tests with those roots as approved here.',
+    'Also records the gates: removing or changing one afterwards breaks the lock (adding one does not).',
+    'Commits spec.md, lock.json and the test roots, so the approved roots are in the history (fw',
+    'verify reads them from there); signed, when .feature-workflow/allowed_signers exists.',
+    'The agent cannot run this command (the hook blocks it).',
+  ],
+  options: {
+    'allow-green': { type: 'string', description: 'ACs whose test may already pass (an existing behaviour that is re-specified)' },
+  },
+  run({ positionals, values, cwd }) {
+    const project = loadProject(cwd);
+    const id = requireFeatureId(positionals, this.usage);
+    const { spec } = loadSpec(project, id);
+    requireCleanSpec(project, id, spec);
+    requireSigningSetup(project);
+    const design = designState(project);
+    if (design && design.state !== 'approved') {
+      throw new FwError(`the design system is ${design.state}: approve it first (fw design status), so the feature builds on settled tokens.`, EXIT.NEEDS_HUMAN);
+    }
+
+    const allowGreen = parseAllowGreen(values['allow-green'], spec);
+    const files = filesToLock(project, id, spec);
+    const missing = files.filter((f) => !project.exists(f));
+    if (missing.length) throw new FwError(`files to lock do not exist yet: ${missing.join(', ')}`);
+    const roots = requireRoots(project, spec);
+    const tests = snapshotRoots(project, roots);
+
+    const red = {};
+    const unexpectedGreen = [];
+    for (const ac of automatedAcs(spec)) {
+      print(`Running ${ac.id}: ${ac.run}`);
+      const r = runShell(ac.run, { cwd: project.root });
+      red[ac.id] = r.code;
+      print(indent(tail(r.output, 15)), `→ exit ${r.code}`, '');
+      if (r.code === 0 && !allowGreen.has(ac.id)) unexpectedGreen.push(ac.id);
+    }
+    if (unexpectedGreen.length) {
+      warn(
+        `Not approved: ${unexpectedGreen.join(', ')} already pass${unexpectedGreen.length === 1 ? 'es' : ''}.`,
+        'A test that passes before the feature exists does not prove the feature.',
+        'Fix the test, or pass --allow-green if the behaviour already exists on purpose.',
+      );
+      return EXIT.NOT_DONE;
+    }
+
+    const after = snapshotRoots(project, roots);
+    const touched = roots.filter((r) => JSON.stringify(after[r]) !== JSON.stringify(tests[r]));
+    if (touched.length) {
+      throw new FwError(`running the AC tests changed files under ${touched.join(', ')}: put test output in an ignored folder (.gitignore), so the approved roots are what gets committed.`);
+    }
+
+    const previous = readLock(project, id);
+    writeLock(project, id, {
+      feature: id,
+      approvedBy: userName(project.root),
+      approvedAt: new Date().toISOString(),
+      files: Object.fromEntries(files.map((f) => [f, hashFile(project, f)])),
+      tests,
+      gates: [...project.config.gates],
+      redExitCodes: red,
+    });
+    const commit = commitHuman(project, [project.feature(id).spec, project.feature(id).lock, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
+    print(
+      `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length} files locked in ${project.feature(id).lock}; test roots recorded: ${Object.keys(tests).join(', ')}.`,
+      `Committed the spec, lock.json and the test roots as approved${commit ? ` in ${commit.slice(0, 12)}` : ''}.`,
+    );
+    return EXIT.OK;
+  },
+};
+
+/** --allow-green's AC ids (`all` or a list) as a Set; throws on an AC the spec does not have. */
+function parseAllowGreen(value, spec) {
+  if (!value) return new Set();
+  if (value === 'all') return new Set(spec.acs.map((a) => a.id));
+  const ids = value.split(',').map((s) => s.trim()).filter(Boolean);
+  const unknown = ids.filter((i) => !spec.acs.some((a) => a.id === i));
+  if (unknown.length) throw new FwError(`--allow-green: no such AC: ${unknown.join(', ')}`);
+  return new Set(ids);
+}
+
+/** The text indented by four spaces, under the command that printed it. */
+function indent(text) {
+  return text.split('\n').map((l) => `    ${l}`).join('\n');
+}
+
+// ── fw reopen ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** fw reopen <id>: removes lock.json and the report and commits that; the feature is a draft again. */
+export const reopen = {
+  name: 'reopen',
+  summary: 'Human only: unlock an approved spec so it can change',
+  usage: 'fw reopen <id>',
+  description: [
+    'Removes lock.json and the report, and commits that (signed, when .feature-workflow/allowed_signers',
+    'exists). The feature goes back to draft: change the spec and its tests, then fw approve it again.',
+    'The agent cannot run this command.',
+  ],
+  options: {},
+  run({ positionals, cwd }) {
+    const project = loadProject(cwd);
+    const id = requireFeatureId(positionals, this.usage);
+    const f = project.feature(id);
+    if (!project.exists(f.lock)) throw new FwError(`${id} is not approved; nothing to reopen.`);
+    requireSigningSetup(project);
+    for (const rel of [f.lock, f.report, f.reportMd]) rmSync(project.abs(rel), { force: true });
+    recordWrites(project, [f.lock, f.report, f.reportMd], 'human');
+    commitHuman(project, [f.lock, f.report, f.reportMd], `Reopen ${id}`);
+    print(`Reopened ${id}: it is a draft again. Change the spec, then: fw approve ${id}`);
+    return EXIT.OK;
+  },
+};
+
+// ── fw signoff ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** fw signoff <id> <AC-NN>: records the human's sign-off in the report and commits it. */
+export const signoff = {
+  name: 'signoff',
+  summary: 'Human only: sign off an AC the report marks needs-human',
+  usage: 'fw signoff <id> <AC-NN> --note "<what you checked>"',
+  description: [
+    'For manual ACs (real device, payment, third-party login) and evaluator questions.',
+    'Only for the verified commit: check the app built from exactly that code.',
+    'Commits the report (signed, when .feature-workflow/allowed_signers exists).',
+    'The agent cannot run this command (the hook blocks it).',
+  ],
+  options: {
+    note: { type: 'string', description: 'what you checked and saw (required)' },
+  },
+  run({ positionals, values, cwd }) {
+    const project = loadProject(cwd);
+    const id = requireFeatureId(positionals, this.usage);
+    const acId = positionals[1];
+    if (!acId) throw new FwError(`an AC id is needed. Usage: ${this.usage}`, EXIT.USAGE);
+    if (!values.note?.trim()) throw new FwError('--note is required: say what you checked.', EXIT.USAGE);
+
+    const { state, reasons } = featureState(project, id, { strict: true });
+    if (state !== 'needs-human') {
+      throw new FwError(`${id} is ${state}, not needs-human.${reasons.length ? `\n  - ${reasons.join('\n  - ')}` : ''}`);
+    }
+    const report = readReport(project, id);
+    const ac = report.acs.find((a) => a.id === acId);
+    if (!ac) throw new FwError(`${acId} is not in the report.`);
+    if (ac.verdict !== 'needs-human') throw new FwError(`${acId} is ${ac.verdict}; only needs-human can be signed off.`);
+
+    requireSigningSetup(project);
+    report.signoffs = { ...report.signoffs, [acId]: { by: userName(project.root), at: new Date().toISOString(), note: values.note.trim() } };
+    writeReport(project, id, report, 'human');
+    const f = project.feature(id);
+    const commit = commitHuman(project, [f.report, f.reportMd], `Sign off ${id} ${acId}`);
+
+    const after = featureState(project, id, { strict: true }).state;
+    print(`Signed off ${id} ${acId}${commit ? ` in ${commit.slice(0, 12)}` : ''}. ${id}: ${after}`);
+    return exitCodeFor(after);
+  },
+};

@@ -1,22 +1,26 @@
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { EXIT, FwError, UsageError } from '../lib/errors.js';
-import { userName } from '../lib/git.js';
-import { recordWrites } from '../lib/guard.js';
+import { commitHuman, requireSigningSetup } from '../lib/approval.js';
+import { EXIT, FwError, UsageError, bullets, print, printJson, renderTemplate, table, warn } from '../lib/core.js';
 import {
   DESIGN_NEXT, TARGETS, contrastProblems, defaultForbidden, designLint, designPaths, designState, loadDesign, readDesignLock,
   writeDesignLock,
 } from '../lib/design.js';
-import { bullets, print, printJson, table, warn } from '../lib/output.js';
+import { userName } from '../lib/git.js';
+import { recordWrites } from '../lib/guard.js';
 import { CONFIG_FILE, loadProject } from '../lib/project.js';
 import { loadTokens } from '../lib/tokens.js';
-import { commitHuman, requireSigningSetup } from '../lib/signing.js';
-import { renderTemplate } from '../lib/templates.js';
+
+/**
+ * fw design and its subcommands, one function each: init, build, lint, status, tokens, and the human's approve and
+ * reopen. Each takes (project, values, args) and returns the exit code.
+ */
 
 const DEFAULT_DIR = 'docs/design';
 const SUBCOMMANDS = ['init', 'build', 'lint', 'status', 'tokens', 'approve', 'reopen'];
 
-export default {
+/** fw design <subcommand>: dispatches to the subcommand's function below. */
+export const design = {
   name: 'design',
   summary: 'The design system: tokens locked by a human, code generated from them, raw values refused',
   usage: 'fw design <init|build|lint|status|tokens|approve|reopen> [<token>] [--targets <target:folder,...>] [--dir <dir>] [--json]',
@@ -54,6 +58,7 @@ export default {
   },
 };
 
+/** fw design init: sets "design" in config.json and creates DESIGN.md and tokens.json; safe to run again. */
 function init(project, values) {
   const targets = parseTargets(values.targets);
   const dir = project.designDir || (values.dir || DEFAULT_DIR).replace(/\/+$/, '');
@@ -92,6 +97,7 @@ function init(project, values) {
   return EXIT.OK;
 }
 
+/** fw design build: writes the generated code and specimen.html; refused once approved. */
 function build(project) {
   const state = designState(project).state;
   if (state === 'approved' || state === 'lock-broken') {
@@ -117,6 +123,7 @@ function build(project) {
   return EXIT.OK;
 }
 
+/** fw design lint: every problem designLint finds. */
 function lint(project) {
   const { problems } = designLint(project);
   if (problems.length) {
@@ -128,6 +135,7 @@ function lint(project) {
   return EXIT.OK;
 }
 
+/** fw design status: the design system's state; exit 0 only when approved. */
 function status(project, values) {
   const { state, reasons } = designState(project);
   const code = state === 'approved' ? EXIT.OK : state === 'lock-broken' ? EXIT.NOT_DONE : EXIT.NEEDS_HUMAN;
@@ -140,6 +148,7 @@ function status(project, values) {
   return code;
 }
 
+/** fw design tokens [<token>]: tokens with their resolved values, all or one token or group. */
 function tokens(project, values, [name]) {
   const file = designPaths(project.designDir).tokens;
   const text = project.read(file);
@@ -163,6 +172,7 @@ function tokens(project, values, [name]) {
   return EXIT.OK;
 }
 
+/** fw design approve (human only): lint must pass; writes lock.json and commits the locked files. */
 function approve(project) {
   if (!project.exists(designPaths(project.designDir).doc)) throw new FwError('there is no DESIGN.md to approve yet (fw design init).');
   const lock = readDesignLock(project);
@@ -181,6 +191,7 @@ function approve(project) {
   return EXIT.OK;
 }
 
+/** fw design reopen (human only): removes lock.json and commits that. */
 function reopen(project) {
   const { lock } = designPaths(project.designDir);
   if (!project.exists(lock)) throw new FwError('the design system is not approved; nothing to reopen.');
@@ -192,6 +203,7 @@ function reopen(project) {
   return EXIT.OK;
 }
 
+/** --targets `swiftui:<folder>,css:<folder>` as [{ target, dir }]; throws on an unknown target. */
 function parseTargets(value) {
   if (!value) return [];
   return value.split(',').map((s) => s.trim()).filter(Boolean).map((pair) => {

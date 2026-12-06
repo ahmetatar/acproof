@@ -1,17 +1,24 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { EXIT } from '../lib/errors.js';
-import { git, gitPath } from '../lib/git.js';
-import { protectedPaths } from '../lib/lock.js';
-import { warn } from '../lib/output.js';
-import { CONFIG_FILE, findProject } from '../lib/project.js';
+import { protectedPaths } from '../lib/approval.js';
+import { EXIT, readJson, warn } from '../lib/core.js';
 import { designProtectedPaths } from '../lib/design.js';
-import { EVALUATOR, isEvaluatorAddress, isStartedEvaluator, recordSpawn, recordStart, spawnProblem } from '../lib/agents.js';
-import { checkBash, snapshotBash } from '../lib/guard.js';
+import { git, gitPath } from '../lib/git.js';
+import {
+  EVALUATOR, checkBash, isEvaluatorAddress, isStartedEvaluator, recordSpawn, recordStart, snapshotBash, spawnProblem,
+} from '../lib/guard.js';
 import { harnessEditProblem } from '../lib/harness.js';
+import { CONFIG_FILE, findProject } from '../lib/project.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 import { swapPending } from '../lib/testroots.js';
+
+/**
+ * fw hook: Claude Code's hooks call it with their JSON on stdin. It blocks what only the human or fw may do, guards
+ * the files only fw writes across Bash calls, and, as the Stop hook, keeps the agent on an unfinished feature.
+ */
+
+/** @typedef {import('../lib/project.js').Project} Project */
 
 /** Exit code that makes Claude Code block the tool call and show stderr to the agent. */
 const BLOCK = 2;
@@ -26,7 +33,8 @@ const AGENT_TOOLS = new Set(['Agent', 'Task']);
 /** A prompt that is one of the plugin's human commands (commands/): the turn reports its result, it does not build. */
 const HUMAN_PROMPT = /^\s*\/(?:feature-workflow:)?(?:approve|reopen|signoff|design-approve|design-reopen)(?:\s|$)/;
 
-export default {
+/** fw hook: reads one hook event on stdin and answers it with an exit code (2 blocks) and stderr. */
+export const hook = {
   name: 'hook',
   summary: 'PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook for Claude Code (reads the hook JSON on stdin)',
   usage: 'fw hook',
@@ -103,6 +111,13 @@ export default {
   },
 };
 
+/**
+ * Why the agent may not make this tool call (PreToolUse).
+ * @param {Project} project
+ * @param {{ tool_name?: string, tool_input?: Record<string, any>, agent_type?: string }} input the hook's JSON
+ * @param {string} cwd where relative paths in the call start
+ * @returns {string | null} null when it may
+ */
 export function blockReason(project, input, cwd) {
   const tool = input.tool_name;
   const args = input.tool_input || {};
@@ -139,6 +154,7 @@ export function blockReason(project, input, cwd) {
   return null;
 }
 
+/** Why a locked file may not be edited, and who can change it. */
 function lockedMessage(project, rel) {
   if (project.designDir && (rel.startsWith(`${project.designDir}/`) || designProtectedPaths(project).includes(rel))) {
     return `${rel} is part of the approved design system: tokens and generated code change only through a human (fw design reopen). Need a token that does not exist? Stop and ask for it.`;
@@ -147,7 +163,12 @@ function lockedMessage(project, rel) {
   return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
 }
 
-/** The feature a branch builds: `<featureBranch><id>`, e.g. feature/search. */
+/**
+ * The feature a branch builds: `<featureBranch><id>`, e.g. feature/search.
+ * @param {Project} project
+ * @param {string | null} branch
+ * @returns {string | null} null for any other branch, or a feature with no spec
+ */
 export function branchFeature(project, branch) {
   const prefix = project.config.featureBranch;
   if (!branch || !branch.startsWith(prefix)) return null;
@@ -157,7 +178,10 @@ export function branchFeature(project, branch) {
 
 /**
  * The loop (one feature per run, on its branch): what is left before the agent may end its turn
- * (the feature, then a progress entry), or null when it may. Never throws: a broken repository must not trap the agent.
+ * (the feature, then a progress entry). Never throws: a broken repository must not trap the agent.
+ * @param {Project} project
+ * @param {{ session_id?: string }} input the Stop hook's JSON
+ * @returns {string | null} null when it may stop
  */
 export function stopReason(project, input) {
   if (process.env.FW_LOOP === '0' || project.config.loop === false) return null;
@@ -204,7 +228,11 @@ function loopReason(project, input, id) {
   return `${message}\n(iteration ${count + 1} of ${project.config.maxIterations})`;
 }
 
-/** Whether this session's current prompt is a human command, so the Stop hook lets that turn end. */
+/**
+ * Records whether this session's current prompt is a human command, so the Stop hook lets that turn end.
+ * @param {Project} project
+ * @param {{ session_id?: string, prompt?: string }} input the UserPromptSubmit hook's JSON
+ */
 export function recordPrompt(project, input) {
   try {
     const human = HUMAN_PROMPT.test(String(input.prompt ?? ''));
@@ -214,7 +242,11 @@ export function recordPrompt(project, input) {
   }
 }
 
-/** Where a session started: { session, head, startedAt } (seconds). A resumed or compacted session keeps its start. */
+/**
+ * Records where a session started: { session, head, startedAt } (seconds). A resumed or compacted session keeps its start.
+ * @param {Project} project
+ * @param {{ session_id?: string }} input the SessionStart hook's JSON
+ */
 export function recordSession(project, input) {
   try {
     const file = gitPath('fw-session', project.root);
@@ -251,12 +283,4 @@ function progressReason(project, input, id) {
     `Before you stop: this session committed work on ${id}, but no commit touched ${progress}.`,
     'Add an entry (Did, State, Next, Blocked on, Shortcuts) and commit it.',
   ].join('\n');
-}
-
-function readJson(file) {
-  try {
-    return JSON.parse(readFileSync(file, 'utf8'));
-  } catch {
-    return null;
-  }
 }

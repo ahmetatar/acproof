@@ -1,7 +1,8 @@
-import { existsSync, readdirSync, readFileSync, realpathSync } from 'node:fs';
+import { existsSync, readdirSync, realpathSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { readText } from './core.js';
 
 /**
  * The files that decide whether the workflow's hooks run at all: Claude Code's settings (a project's and the user's;
@@ -11,6 +12,9 @@ import { fileURLToPath } from 'node:url';
  * change to "permissions" alone is allowed.
  */
 
+/** @typedef {import('./project.js').Project} Project */
+
+/** A project's Claude Code settings files, repo-relative. */
 export const PROJECT_SETTINGS = ['.claude/settings.json', '.claude/settings.local.json'];
 
 /** The plugin's folder (the package root, holding bin/, src/, hooks/, agents/, skills/). */
@@ -21,16 +25,27 @@ export const PLUGIN_IS_CHECKOUT = existsSync(join(PLUGIN_ROOT, '.git'));
 
 const SKIP = new Set(['.git', 'node_modules']);
 
+/**
+ * The user's Claude Code settings file.
+ * @returns {string} absolute; under CLAUDE_CONFIG_DIR when it is set
+ */
 export function userSettings() {
   return join(process.env.CLAUDE_CONFIG_DIR || join(homedir(), '.claude'), 'settings.json');
 }
 
-/** Absolute paths of the settings files that can turn the hooks off. */
+/**
+ * The settings files that can turn the hooks off: the project's and the user's.
+ * @param {Project} project
+ * @returns {string[]} absolute, real paths
+ */
 export function settingsFiles(project) {
   return [...PROJECT_SETTINGS.map((p) => project.abs(p)), userSettings()].map(real);
 }
 
-/** Every file of the plugin, absolute. */
+/**
+ * Every file of the plugin (.git and node_modules left out).
+ * @returns {string[]} absolute, sorted
+ */
 export function pluginFiles() {
   const out = [];
   const walk = (dir) => {
@@ -45,25 +60,38 @@ export function pluginFiles() {
   return out.sort();
 }
 
+/**
+ * @param {string} abs
+ * @returns {boolean} true for the plugin's folder and anything in it
+ */
 export function isPluginFile(abs) {
   const p = real(abs);
   return p === PLUGIN_ROOT || p.startsWith(`${PLUGIN_ROOT}/`);
 }
 
-/** Why an Edit, Write or MultiEdit of `abs` may not happen, or null. */
+/**
+ * Why an Edit, Write or MultiEdit of `abs` may not happen: a plugin file, or a settings change beyond "permissions".
+ * @param {Project} project
+ * @param {string} abs the file the tool writes
+ * @param {string} tool the tool's name
+ * @param {Record<string, any>} args the tool's input
+ * @returns {string | null} null when it may
+ */
 export function harnessEditProblem(project, abs, tool, args) {
   const p = real(abs);
   if (isPluginFile(p)) return `${p} is part of the feature-workflow plugin: the agent does not change it.`;
   if (!settingsFiles(project).includes(p)) return null;
-  const before = read(p);
+  const before = readText(p);
   const after = applyEdit(before, tool, args);
   if (after === undefined || onlyPermissions(before, after)) return null;
   return `${p} can turn the workflow's hooks off: only its "permissions" may change here. Ask the human for anything else.`;
 }
 
 /**
- * True when `after` differs from `before` (file texts; null: absent) in "permissions" only.
- * Unparsable JSON is never "only permissions".
+ * True when `after` differs from `before` in "permissions" only. Unparsable JSON is never "only permissions".
+ * @param {string | null} before file text; null: absent
+ * @param {string | null} after file text; null: absent
+ * @returns {boolean}
  */
 export function onlyPermissions(before, after) {
   const a = withoutPermissions(before);
@@ -71,7 +99,12 @@ export function onlyPermissions(before, after) {
   return a !== undefined && b !== undefined && a === b;
 }
 
-/** `after` with everything but "permissions" put back as `before` had it; null: the file should not exist. */
+/**
+ * `after` with everything but "permissions" put back as `before` had it.
+ * @param {string | null} before file text; null: absent
+ * @param {string | null} after file text; null: absent
+ * @returns {string | null} the text to write; null: the file should not exist
+ */
 export function keepPermissionsOnly(before, after) {
   const base = parse(before);
   const now = parse(after);
@@ -91,6 +124,7 @@ function withoutPermissions(text) {
   return canonical(rest);
 }
 
+/** JSON with the keys of every object sorted, so equal values give equal text. */
 function canonical(value) {
   if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
   if (value && typeof value === 'object') {
@@ -111,6 +145,7 @@ function applyEdit(before, tool, args) {
   return text;
 }
 
+/** The parsed JSON; null for no text, undefined when it is not JSON. */
 function parse(text) {
   if (text == null) return null;
   try {
@@ -120,15 +155,11 @@ function parse(text) {
   }
 }
 
-function read(abs) {
-  try {
-    return readFileSync(abs, 'utf8');
-  } catch {
-    return null;
-  }
-}
-
-/** The real path, also of a file that does not exist yet (its folder resolved). */
+/**
+ * The real path, also of a file that does not exist yet (its folder resolved).
+ * @param {string} abs
+ * @returns {string}
+ */
 export function real(abs) {
   try {
     return realpathSync(abs);

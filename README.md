@@ -270,15 +270,30 @@ approval; features already done stay done. A lock from before gates were recorde
 `{"verdicts": [...]}` into `fw judge`.
 
 ```
-bin/fw.js              entry point (npm)
-bin/fw                 entry point on the agent's PATH (plugin bin/)
-src/cli.js             argument parsing, dispatch, help
-src/commands/*.js      one file per command
-src/lib/*.js           plan, spec, lock, guard, harness, agents, signing, testroots, report, state, evaluator, git, project, run, gates, design, tokens
-src/lib/gen/*.js       design system code generators: swiftui, css, specimen
-templates/             PLAN.md, REFERENCES.md, feature/*, design/DESIGN.md, design/tokens.json
-skills/                setup, design, plan, spec, implement, verify
-skills/setup/stacks/   stack contracts: tools, layout, gates and REFERENCES per project type (ios, node-api)
-agents/                spec-reviewer.md, evaluator.md
+bin/fw.js                 entry point (npm)
+bin/fw                    entry point on the agent's PATH (plugin bin/)
+src/cli.js                argument parsing, dispatch, help
+src/commands/setup.js     fw init, new, start
+src/commands/info.js      fw status, next, plan, lint
+src/commands/approval.js  fw approve, reopen, signoff (human only)
+src/commands/verify.js    fw gates, verify, judge, check
+src/commands/design.js    fw design and its subcommands
+src/commands/hook.js      fw hook (Claude Code's hooks)
+src/lib/core.js           exit codes and errors, console output, shell commands, templates
+src/lib/project.js        config.json, the project and its feature paths, loading the plan and specs
+src/lib/docs.js           Markdown helpers, spec.md and PLAN.md
+src/lib/approval.js       lock.json, signed human commits, the report, the evaluator's verdicts
+src/lib/state.js          a feature's state, and the gates
+src/lib/guard.js          the Bash guard, and the record of evaluators started the allowed way
+src/lib/git.js            git, feature branches, blobs
+src/lib/harness.js        Claude Code's settings and the plugin's files
+src/lib/testroots.js      the approved test roots
+src/lib/design.js         the design system: DESIGN.md, lint, lock
+src/lib/tokens.js         tokens.json (W3C design tokens), contrast
+src/lib/generate.js       design system code generators: css, swiftui, specimen
+templates/                PLAN.md, REFERENCES.md, feature/*, design/DESIGN.md, design/tokens.json
+skills/                   setup, design, plan, spec, implement, verify
+skills/setup/stacks/      stack contracts: tools, layout, gates and REFERENCES per project type (ios, node-api)
+agents/                   spec-reviewer.md, evaluator.md
 hooks/hooks.json
 ```

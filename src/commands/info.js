@@ -1,0 +1,208 @@
+import { DESIGN_NEXT, designState } from '../lib/design.js';
+import { EXIT, bullets, print, printJson, table, warn } from '../lib/core.js';
+import { buildOrder, parsePlan, validatePlan } from '../lib/docs.js';
+import { loadPlan, loadProject, loadSpec, specErrors } from '../lib/project.js';
+import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
+
+/**
+ * Commands that only read and report:
+ *   fw status  is a feature (or every feature) done
+ *   fw next    the features that can be worked on now
+ *   fw plan    PLAN.md checked, in build order
+ *   fw lint    PLAN.md and the specs checked for structure
+ */
+
+// ── fw status ────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** fw status [<id>]: a feature's state, or every feature's; exit 0 only when done. */
+export const status = {
+  name: 'status',
+  summary: 'Is the feature done? Exit 0 only when it is: use it as a /goal condition',
+  usage: 'fw status [<id>] [--json]',
+  description: [
+    'With an id: done only when every AC passed in a report for exactly the code in the',
+    'working tree (only report files may differ), made against the current approval.',
+    'Without an id: every feature in the plan (or every spec) and whether all are done,',
+    'and the design system\'s state when there is one (fw design status).',
+    '',
+    'Exit codes:',
+    '  0  done',
+    '  1  not done: the agent can move it on (implement, fix, verify again)',
+    '  2  needs a human: write or approve the spec, or sign off a manual check',
+  ],
+  options: {
+    json: { type: 'boolean', description: 'print machine-readable output' },
+  },
+  run({ positionals, values, cwd }) {
+    const project = loadProject(cwd);
+    return positionals[0] ? one(project, positionals[0], values.json) : all(project, values.json);
+  },
+};
+
+/** fw status <id>: one feature's state, reasons and next step. */
+function one(project, id, json) {
+  const { state, reasons } = featureState(project, id, { strict: true });
+  const code = exitCodeFor(state);
+  if (json) {
+    printJson({ id, state, done: state === 'done', reasons, next: NEXT_ACTION[state].replaceAll('<id>', id) });
+    return code;
+  }
+  print(`${id}: ${state.toUpperCase()}`, ...bullets(reasons));
+  if (state !== 'done') print(`Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`);
+  return code;
+}
+
+/** fw status: every feature in build order (or every spec), and the design system's state. */
+function all(project, json) {
+  const plan = loadPlan(project);
+  const ids = plan ? buildOrder(plan).map((f) => f.id) : project.featureIds();
+  const rows = ids.map((id) => ({ id, ...featureState(project, id) }));
+  const design = designState(project);
+  const code = rows.every((r) => r.state === 'done')
+    ? EXIT.OK
+    : rows.some((r) => exitCodeFor(r.state) === EXIT.NOT_DONE) ? EXIT.NOT_DONE : EXIT.NEEDS_HUMAN;
+  if (json) {
+    printJson({ done: code === EXIT.OK, ...(design ? { design: design.state } : {}), features: rows });
+    return code;
+  }
+  if (design) print(`Design system: ${design.state}`, '');
+  if (rows.length === 0) {
+    print('No features yet.');
+    return EXIT.OK;
+  }
+  print(...table([['FEATURE', 'STATE'], ...rows.map((r) => [r.id, r.state])]));
+  print('', code === EXIT.OK ? 'All done.' : `${rows.filter((r) => r.state === 'done').length}/${rows.length} done.`);
+  return code;
+}
+
+// ── fw next ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Features that can be worked on now: not done, with every dependency done.
+ * @param {import('../lib/project.js').Project} project
+ * @returns {Array<{ id: string, title: string, state: string, action: string }>} in build order; empty without a plan
+ */
+export function nextFeatures(project) {
+  const plan = loadPlan(project);
+  if (!plan) return [];
+  const states = new Map(plan.features.map((f) => [f.id, featureState(project, f.id).state]));
+  return buildOrder(plan)
+    .filter((f) => states.get(f.id) !== 'done' && f.dependsOn.every((d) => states.get(d) === 'done'))
+    .map((f) => ({ id: f.id, title: f.title, state: states.get(f.id), action: NEXT_ACTION[states.get(f.id)].replaceAll('<id>', f.id) }));
+}
+
+/** fw next: the features whose dependencies are done, and what each needs. */
+export const next = {
+  name: 'next',
+  summary: 'List the features that can be worked on now, and what each needs',
+  usage: 'fw next [--json]',
+  description: [
+    'A feature is ready when every feature it depends on is done.',
+    'Features listed together do not depend on each other and can be built in parallel.',
+    'With a design system that is not approved yet, it says so first: features wait for it.',
+  ],
+  options: {
+    json: { type: 'boolean', description: 'print machine-readable output' },
+  },
+  run({ values, cwd }) {
+    const project = loadProject(cwd);
+    const next = nextFeatures(project);
+    const design = designState(project);
+    if (values.json) {
+      printJson(next);
+      return EXIT.OK;
+    }
+    if (design && design.state !== 'approved') {
+      print(`Design system: ${design.state}. ${DESIGN_NEXT[design.state]}`, ...bullets(design.reasons), 'Features are approved only on top of an approved design system.', '');
+    }
+    if (next.length === 0) {
+      print(loadPlan(project) ? 'Nothing to do: every feature in the plan is done.' : `No features in ${project.planPath} yet.`);
+      return EXIT.OK;
+    }
+    print(...table([['FEATURE', 'STATE', 'NEXT'], ...next.map((f) => [f.id, f.state, f.action])]));
+    return EXIT.OK;
+  },
+};
+
+// ── fw plan ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** fw plan: checks PLAN.md and lists its features in build order with their state. */
+export const plan = {
+  name: 'plan',
+  summary: 'Check PLAN.md and show the build order with each feature\'s state',
+  usage: 'fw plan [--json]',
+  description: [
+    'Checks ids, dependencies and cycles, then lists the features dependencies first.',
+    'Exits 1 when the plan has problems.',
+  ],
+  options: {
+    json: { type: 'boolean', description: 'print machine-readable output' },
+  },
+  run({ values, cwd }) {
+    const project = loadProject(cwd);
+    const text = project.read(project.planPath);
+    if (text == null) {
+      warn(`no ${project.planPath}. Run: fw init`);
+      return EXIT.NOT_DONE;
+    }
+    const plan = parsePlan(text);
+    const errors = validatePlan(plan);
+    if (errors.length) {
+      warn(`${project.planPath} has problems:`, ...bullets(errors));
+      return EXIT.NOT_DONE;
+    }
+    const rows = buildOrder(plan).map((f) => ({ ...f, state: featureState(project, f.id).state }));
+    if (values.json) {
+      printJson(rows);
+      return EXIT.OK;
+    }
+    if (rows.length === 0) {
+      print(`${project.planPath} lists no features yet (## <id>: <title>).`);
+      return EXIT.OK;
+    }
+    print(...table([
+      ['#', 'FEATURE', 'STATE', 'DEPENDS ON'],
+      ...rows.map((f, i) => [i + 1, f.id, f.state, f.dependsOn.join(', ') || '—']),
+    ]));
+    return EXIT.OK;
+  },
+};
+
+// ── fw lint ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** fw lint [<id>...]: structure problems of PLAN.md and the specs. */
+export const lint = {
+  name: 'lint',
+  summary: 'Check the structure of PLAN.md and feature specs',
+  usage: 'fw lint [<id>...]',
+  description: [
+    'Without ids: PLAN.md and every feature that has a spec.md.',
+    'Checks structure only (fields, Given/When/Then, test paths). Whether the criteria are good is a review job.',
+  ],
+  options: {},
+  run({ positionals, cwd }) {
+    const project = loadProject(cwd);
+    const problems = [];
+
+    if (positionals.length === 0) {
+      const text = project.read(project.planPath);
+      if (text != null) problems.push(...validatePlan(parsePlan(text)).map((e) => `${project.planPath}: ${e}`));
+    }
+    const ids = positionals.length ? positionals : project.featureIds();
+    for (const id of ids) {
+      try {
+        const { spec } = loadSpec(project, id);
+        problems.push(...specErrors(project, id, spec).map((e) => `${id}: ${e}`));
+      } catch (e) {
+        problems.push(`${id}: ${e.message}`);
+      }
+    }
+
+    if (problems.length) {
+      warn('Problems:', ...bullets(problems));
+      return EXIT.NOT_DONE;
+    }
+    print(`Clean (${ids.length} feature${ids.length === 1 ? '' : 's'}).`);
+    return EXIT.OK;
+  },
+};
