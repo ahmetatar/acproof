@@ -301,6 +301,24 @@ describe('verify and status', () => {
     assert.match(repo.read('docs/features/search/report.md'), /\| AC-01 \| integration \| 0 \| pass \|/);
   });
 
+  it('refuses to verify again until the last report is committed, so git keeps every run', () => {
+    approvedFeature(repo);
+    repo.write('code.txt', 'not yet\n');
+    repo.commit();
+    assert.equal(repo.fw(['verify', 'search']).code, 1);
+    repo.write('feature.txt', 'on\n');
+    repo.git('add', 'feature.txt');
+    repo.git('commit', '-q', '-m', 'fix, report left out');
+    const again = repo.fw(['verify', 'search']);
+    assert.equal(again.code, 1);
+    assert.match(again.err, /commit the last report first/);
+    assert.match(again.err, /docs\/features\/search\/report\.json/);
+    assert.match(repo.read('docs/features/search/report.md'), /test exited 1/, 'the failing report is untouched');
+    repo.commit('failing report');
+    assert.match(repo.fw(['verify', 'search']).out, /search: unevaluated/);
+    assert.match(repo.git('log', '-p', '--', 'docs/features/search/report.md'), /test exited 1/, 'git keeps the failing run');
+  });
+
   it('stays done when progress.md and tasks.md change after verification', () => {
     approvedFeature(repo);
     repo.write('feature.txt', 'on\n');
@@ -1206,6 +1224,49 @@ describe('stop hook (the loop)', () => {
       work('one', true);
       assert.equal(stop().code, 2);
       assert.equal(stop().code, 0);
+    });
+
+    const notes = (text) => {
+      repo.write('src/app.js', `${text}\n`);
+      repo.write('docs/features/search/progress.md', text);
+      repo.commit(text.slice(0, 20));
+    };
+    const REWRITTEN = /changed or deleted earlier entries of docs\/features\/search\/progress\.md/;
+
+    it('asks once per commit for earlier entries the session changed, naming the lost lines', () => {
+      approvedFeature(repo);
+      onBranch();
+      notes('# Progress\n\n## day 1\n- Did: one\n- Next: two\n');
+      sessionStart();
+      notes('# Progress\n\n## day 1\n- Did: one, all fine\n- Next: two\n\n## day 2\n- Did: two\n');
+      assert.match(stop().err, /NOT FINISHED/);
+      const r = stop();
+      assert.equal(r.code, 2);
+      assert.match(r.err, REWRITTEN);
+      assert.match(r.err, /^ {2}- Did: one$/m);
+      assert.doesNotMatch(r.err, /^ {2}- Next: two$/m, 'a kept line is not listed');
+      assert.equal(stop().code, 0, 'asked once at this commit');
+    });
+
+    it('lets entries be added anywhere, as long as the earlier ones stay', () => {
+      approvedFeature(repo);
+      onBranch();
+      notes('# Progress\n<!-- example -->\n## day 1\n- Did: one\n');
+      sessionStart();
+      notes('# Progress\n## day 0\n- Did: setup\n<!-- example -->\n## day 1\n- Did: one\n\n## day 2\n- Did: two\n');
+      assert.match(stop().err, /NOT FINISHED/);
+      assert.equal(stop().code, 0);
+    });
+
+    it('counts a deleted progress.md as rewritten', () => {
+      approvedFeature(repo);
+      onBranch();
+      notes('- Did: one\n');
+      sessionStart();
+      repo.rm('docs/features/search/progress.md');
+      repo.commit('gone');
+      assert.match(stop().err, /NOT FINISHED/);
+      assert.match(stop().err, REWRITTEN);
     });
 
     it('does not count commits from before the session', () => {

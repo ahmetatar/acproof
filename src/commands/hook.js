@@ -265,8 +265,9 @@ export function recordSession(project, input) {
 }
 
 /**
- * Asks for a progress.md entry when this session committed work but no commit touched progress.md.
- * Once per HEAD, so an agent that cannot write one is not trapped. Null without a recorded session start.
+ * Asks for a progress.md entry when this session committed work but no commit touched progress.md, and for the
+ * earlier entries back when the session changed or deleted them (progress.md only grows; git keeps the record).
+ * Once per HEAD, so an agent that cannot do it is not trapped. Null without a recorded session start.
  */
 function progressReason(project, input, id) {
   const file = gitPath('fw-session', project.root);
@@ -275,12 +276,51 @@ function progressReason(project, input, id) {
   const range = ['--format=%H', `--since=@${start.startedAt}`, start.head ? `${start.head}..HEAD` : 'HEAD'];
   if (!git(['log', ...range], project.root)) return null;
   const progress = project.feature(id).progress;
-  if (git(['log', ...range, '--', progress], project.root)) return null;
+  const touched = Boolean(git(['log', ...range, '--', progress], project.root));
+  const lost = touched && start.head ? lostLines(fileAt(project, start.head, progress), fileAt(project, 'HEAD', progress)) : [];
+  if (touched && !lost.length) return null;
   const headSha = git(['rev-parse', 'HEAD'], project.root);
   if (start.askedAt === headSha) return null;
   writeFileSync(file, `${JSON.stringify({ ...start, askedAt: headSha })}\n`);
+  if (touched) {
+    return [
+      `Before you stop: this session changed or deleted earlier entries of ${progress}. Add new entries; never rewrite old ones.`,
+      `Put these lines back as they were (git show ${start.head.slice(0, 12)}:${progress}) and commit:`,
+      ...lost.slice(0, 10).map((l) => `  ${l}`),
+      ...(lost.length > 10 ? [`  … and ${lost.length - 10} more`] : []),
+    ].join('\n');
+  }
   return [
     `Before you stop: this session committed work on ${id}, but no commit touched ${progress}.`,
     'Add an entry (Did, State, Next, Blocked on, Shortcuts) and commit it.',
   ].join('\n');
+}
+
+/** A file's text at a commit, or null when the commit does not have it. */
+function fileAt(project, rev, path) {
+  try {
+    return git(['show', `${rev}:${path}`], project.root);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The non-blank lines of `before` that `now` no longer has in the same order: what an edit removed or rewrote.
+ * Lines added anywhere do not count.
+ * @param {string | null} before
+ * @param {string | null} now
+ * @returns {string[]}
+ */
+export function lostLines(before, now) {
+  const old = (before ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
+  const kept = (now ?? '').split('\n').map((l) => l.trimEnd());
+  let i = 0;
+  const lost = [];
+  for (const line of old) {
+    const at = kept.indexOf(line, i);
+    if (at === -1) lost.push(line);
+    else i = at + 1;
+  }
+  return lost;
 }

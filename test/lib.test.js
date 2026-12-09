@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
+import { lostLines } from '../src/commands/hook.js';
 import { parseVerdicts } from '../src/lib/approval.js';
 import { buildOrder, field, parseFrontmatter, parsePlan, parseSpec, validatePlan } from '../src/lib/docs.js';
 
@@ -45,5 +46,16 @@ describe('evaluator verdicts', () => {
     assert.throws(() => parseVerdicts('{"result":"x"}'), /expected/);
     assert.throws(() => parseVerdicts(JSON.stringify({ verdicts: [{ ac: 'AC-01', verdict: 'maybe', reason: 'x' }] })), /unknown verdict/);
     assert.throws(() => parseVerdicts(JSON.stringify({ verdicts: [{ ac: 'AC-01', verdict: 'pass' }] })), /needs a reason/);
+  });
+});
+
+describe('progress entries', () => {
+  it('finds the earlier lines an edit removed, changed or moved, and ignores added lines and blank space', () => {
+    assert.deepEqual(lostLines('a\nb\nc\n', 'x\na\ny\nb\nc\nz\n'), []);
+    assert.deepEqual(lostLines('a\nb\nc\n', 'a\nB\nc\n'), ['b']);
+    assert.deepEqual(lostLines('a\nb\n', 'b\na\n'), ['b'], 'moving an entry is rewriting it');
+    assert.deepEqual(lostLines('a  \n\n\nb\n', 'a\nb\n'), []);
+    assert.deepEqual(lostLines('a\nb\n', null), ['a', 'b']);
+    assert.deepEqual(lostLines(null, 'a\n'), []);
   });
 });

@@ -57,10 +57,11 @@ docs/features/
   <id>/spec.md                  goal, scope, contracts, edge cases, ## AC-NN sections   (locked)
   <id>/tasks.md                 the agent's build plan; not locked
   <id>/progress.md              the agent's notes between sessions: did, state, next, blocked on, shortcuts;
-                                not locked
+                                not locked; entries are only added
   <id>/lock.json                sha256 of spec.md and every AC test; one git object per test root;
                                 the gates                                              (written by fw approve)
-  <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge)
+  <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge;
+                                committed after every run, so git keeps each one)
 ```
 
 An AC:
@@ -140,7 +141,10 @@ needs under "Blocked on" in `progress.md`), or after `maxIterations` blocks in o
 Other branches are not affected. Each session starts from `progress.md` and `git log`, and ends with an entry
 there and a commit; lessons for the whole project go into its `CLAUDE.md`. When the loop would let the agent stop
 but the session committed work and no commit touched `progress.md`, the Stop hook asks for the entry, once per
-commit (the SessionStart hook records where the session began).
+commit (the SessionStart hook records where the session began). It also asks, once per commit, for earlier entries
+the session changed or deleted to be put back: `progress.md` is a summary that only grows, and git is the record.
+`fw verify` refuses while the last report is uncommitted, so every run's gates, test runs and verdicts stay in the
+history, failing ones included.
 Off with `"loop": false` in `config.json`, or `FW_LOOP=0 claude` for one interactive session.
 After `/feature-workflow:approve feature-03`, "build feature-03" is all it takes; use auto mode for unattended runs.
 

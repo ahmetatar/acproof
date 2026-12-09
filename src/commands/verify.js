@@ -77,7 +77,8 @@ export const verify = {
   summary: 'Run the gates and AC tests on this commit; write the report for the evaluator',
   usage: 'fw verify <id>',
   description: [
-    'Needs an approved spec, intact locked files and a clean working tree (commit first).',
+    'Needs an approved spec, intact locked files and a clean working tree (commit first), the last',
+    'report included: a new run replaces it, and git keeps every earlier one.',
     '  1. runs the gates from config.json (and fw design lint, with a design system) and every',
     '     automated AC test, on this commit; the AC tests run with the test roots as approved',
     '     (lock.json): a helper or fixture changed since approval does not change the result;',
@@ -105,8 +106,13 @@ export const verify = {
     if (broken.length) throw new FwError(`locked files changed:\n${bullets(broken).join('\n')}\nRestore them; only a human can change the spec (fw reopen).`);
 
     const notes = new Set(noteFiles(project, id));
-    const dirty = dirtyPaths(project.root).filter((p) => !notes.has(p));
+    const uncommitted = dirtyPaths(project.root);
+    const dirty = uncommitted.filter((p) => !notes.has(p));
     if (dirty.length) throw new FwError(`commit your work first; uncommitted:\n${bullets(dirty).join('\n')}`);
+    const unsaved = uncommitted.filter((p) => p === f.report || p === f.reportMd);
+    if (unsaved.length) {
+      throw new FwError(`commit the last report first, so its gates, test runs and verdicts stay in the history:\n${bullets(unsaved).join('\n')}`);
+    }
 
     const commit = head(project.root);
     print(`Verifying ${id} at ${commit.slice(0, 12)}`);

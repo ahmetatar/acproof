@@ -20,7 +20,7 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 | Hook | `SubagentStart` → `fw hook` | records an evaluator started the allowed way; only it may run `fw judge` |
 | Hook | `SessionStart` → `fw hook` | records the session's starting HEAD and time (`.git/fw-session`) |
 | Hook | `UserPromptSubmit` → `fw hook` | records whether the prompt is a human slash command (`.git/fw-prompt`); the Stop hook lets that turn end |
-| Hook | `Stop` → `fw hook` | the loop: sends the agent back while `fw status <id>` exits 1; asks for a `progress.md` entry |
+| Hook | `Stop` → `fw hook` | the loop: sends the agent back while `fw status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back |
 | Skill | `setup`, `design`, `plan` | once per project, before any feature |
 | Skill | `spec` | spec and AC tests, before code |
 | Skill | `implement` | builds the feature on `feature/<id>` |
