@@ -61,8 +61,7 @@ xcodebuild test -project <App>.xcodeproj -scheme <App> -destination 'platform=iO
 
 `testRoots`: `["<App>Tests", "<App>UITests"]`.
 
-The gates leave out the UI tests, so `ci.fw.yml` runs them in its "Every AC test" step, on a macOS runner (`runs-on: macos-latest`, which also has `xcodebuild` for the gates):
-`xcodebuild test -project <App>.xcodeproj -scheme <App> -destination 'platform=iOS Simulator,name=<sim>' -only-testing:<App>UITests -quiet`.
+The gates leave out the UI tests; `ci.fw.yml` runs them through `--rerun all --regression all`, each AC's Run, on a macOS runner (`runs-on: macos-latest`, which also has `xcodebuild` for the gates).
 
 ## REFERENCES.md
 

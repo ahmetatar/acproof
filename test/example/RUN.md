@@ -23,9 +23,9 @@ Created:
 Next:
   1. Put your build, lint and unit test commands in "gates" in .feature-workflow/config.json, and the folders holding the tests in "testRoots".
   2. Fill docs/features/REFERENCES.md (how to build, start, drive and stop the app).
-  3. Fill the TODOs in .github/workflows/ci.fw.yml (what the gates and AC tests need; the command that runs every AC test),
-     set --rerun to the AC types CI can run, and make it a required check. With CI of your own, move its steps
-     there instead: fw check --rerun <types>, with the full git history (fetch-depth: 0), and every AC test;
+  3. Fill the TODO in .github/workflows/ci.fw.yml (what the gates and AC tests need), set --rerun and --regression to the AC types
+     CI can run, and make it a required check. With CI of your own, move its steps there instead:
+     fw check --rerun <types> --regression <types>, with the full git history (fetch-depth: 0);
      install: npm install -g github:ahmetatar/feature-workflow.
 [exit 0]
 ```
@@ -36,7 +36,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1
-c1ea64b Set up the feature workflow
+bbd3465 Set up the feature workflow
 ```
 
 ## 2. Plan
@@ -59,7 +59,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Plan: orders, create-order" && git log --oneline -1
-5e91e8d Plan: orders, create-order
+a250715 Plan: orders, create-order
 ```
 
 _agent:_
@@ -105,7 +105,7 @@ _human (in Claude Code: /feature-workflow:approve):_
 $ fw approve orders
 Running AC-01: node --test tests/orders/find.test.js
     …
-    ✖ tests/orders/find.test.js (59.26075ms)
+    ✖ tests/orders/find.test.js (49.755625ms)
     ℹ tests 1
     ℹ suites 0
     ℹ pass 0
@@ -113,18 +113,18 @@ Running AC-01: node --test tests/orders/find.test.js
     ℹ cancelled 0
     ℹ skipped 0
     ℹ todo 0
-    ℹ duration_ms 64.265375
+    ℹ duration_ms 54.1655
     
     ✖ failing tests:
     
     test at tests/orders/find.test.js:1:1
-    ✖ tests/orders/find.test.js (59.26075ms)
+    ✖ tests/orders/find.test.js (49.755625ms)
       'test failed'
 → exit 1
 
 Running AC-02: node --test tests/orders/not-found.test.js
     …
-    ✖ tests/orders/not-found.test.js (47.947333ms)
+    ✖ tests/orders/not-found.test.js (59.05875ms)
     ℹ tests 1
     ℹ suites 0
     ℹ pass 0
@@ -132,17 +132,17 @@ Running AC-02: node --test tests/orders/not-found.test.js
     ℹ cancelled 0
     ℹ skipped 0
     ℹ todo 0
-    ℹ duration_ms 52.444
+    ℹ duration_ms 63.42875
     
     ✖ failing tests:
     
     test at tests/orders/not-found.test.js:1:1
-    ✖ tests/orders/not-found.test.js (47.947333ms)
+    ✖ tests/orders/not-found.test.js (59.05875ms)
       'test failed'
 → exit 1
 
 Approved orders: 3 files locked in docs/features/orders/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in b83ebf2b8c1e.
+Committed the spec, lock.json and the test roots as approved in 2e1dd859c65e.
 [exit 0]
 ```
 
@@ -166,7 +166,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: implement" && git log --oneline -1
-5437c8b orders: implement
+7333aac orders: implement
 ```
 
 _agent:_
@@ -187,7 +187,7 @@ _agent:_
 
 ```console
 $ fw verify orders
-Verifying orders at 5437c8b86389
+Verifying orders at 7333aac86693
   gate  ok    node --test tests/
   test  ok    AC-01  node --test tests/orders/find.test.js
   test  ok    AC-02  node --test tests/orders/not-found.test.js
@@ -250,7 +250,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: verified" && git log --oneline -1
-aa503e6 orders: verified
+eb41313 orders: verified
 ```
 
 ## orders: CI and merge
@@ -262,7 +262,7 @@ _CI:_
 ```console
 $ fw check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - orders: docs/features/orders/lock.json changed in b83ebf2b8c1e "Approve orders" together with code
+  - orders: docs/features/orders/lock.json changed in 2e1dd859c65e "Approve orders" together with code
 fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
 fw check: 1 locked feature intact.
 [exit 0]
@@ -272,7 +272,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/orders -m "Merge feature/orders" && git log --oneline -1
-e045393 Merge feature/orders
+5d86676 Merge feature/orders
 ```
 
 _agent:_
@@ -356,7 +356,7 @@ Running AC-02: node --test tests/create-order/invalid.test.js
 → exit 1
 
 Approved create-order: 3 files locked in docs/features/create-order/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in ef18a47ae0e2.
+Committed the spec, lock.json and the test roots as approved in f262c457de91.
 [exit 0]
 ```
 
@@ -380,7 +380,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: implement" && git log --oneline -1
-9387904 create-order: implement
+420a46a create-order: implement
 ```
 
 _agent:_
@@ -401,7 +401,7 @@ _agent:_
 
 ```console
 $ fw verify create-order
-Verifying create-order at 9387904d71d4
+Verifying create-order at 420a46a1a393
   gate  ok    node --test tests/
   test  ok    AC-01  node --test tests/create-order/create.test.js
   test  ok    AC-02  node --test tests/create-order/invalid.test.js
@@ -465,7 +465,7 @@ _human (in Claude Code: /feature-workflow:signoff):_
 
 ```console
 $ fw signoff create-order AC-03 --note "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
-Signed off create-order AC-03 in 485027ed7a26. create-order: done
+Signed off create-order AC-03 in 8cb92cc125e4. create-order: done
 [exit 0]
 ```
 
@@ -491,7 +491,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: verified" && git log --oneline -1
-bf429ce create-order: verified
+5db6d7e create-order: verified
 ```
 
 ## create-order: CI and merge
@@ -503,7 +503,7 @@ _CI:_
 ```console
 $ fw check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - create-order: docs/features/create-order/lock.json changed in ef18a47ae0e2 "Approve create-order"
+  - create-order: docs/features/create-order/lock.json changed in f262c457de91 "Approve create-order"
 fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
 fw check: 2 locked features intact.
 [exit 0]
@@ -513,7 +513,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/create-order -m "Merge feature/create-order" && git log --oneline -1
-607b2cc Merge feature/create-order
+1b2cb9f Merge feature/create-order
 ```
 
 _agent:_

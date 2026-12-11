@@ -172,19 +172,20 @@ export function regressionTypes(project) {
 }
 
 /**
- * Every other feature's AC tests of the `regression` types, when that feature is done: a change that breaks one is a
- * failure of the feature at hand. Each runs with its own feature's test roots as approved. Another feature whose
- * locked files changed is a failure too. Prints one line each.
+ * The AC tests of `types` of each done feature: a change that breaks one is a failure of the feature at hand (fw verify,
+ * fw gates) or of the pull request (fw check --regression). Each runs with its own feature's test roots as approved.
+ * A feature whose locked files changed is a failure too. Prints one line each.
  * @param {Project} project
- * @param {string} id the feature at hand
+ * @param {{ ids?: string[], exclude?: string[], types?: string[] }} [options] ids: the features to look at (default
+ *   all); exclude: features to leave out (the one at hand); types: default `regression` in config.json
  * @returns {Array<{ feature: string, ac: string | null, type: string | null, run: string | null, code: number, output: string }>}
  *   ac null: the feature's locked files changed (output says which)
  */
-export function runRegressions(project, id) {
-  const types = regressionTypes(project);
+export function runRegressions(project, { ids = project.featureIds(), exclude = [], types = regressionTypes(project) } = {}) {
   const results = [];
-  for (const other of project.featureIds()) {
-    if (other === id) continue;
+  if (!types.length) return results;
+  for (const other of ids) {
+    if (exclude.includes(other)) continue;
     const { state, reasons } = featureState(project, other);
     if (state === 'lock-broken') {
       print(`  regr  FAIL  ${other}  locked files changed`);

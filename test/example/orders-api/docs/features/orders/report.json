@@ -1,8 +1,8 @@
 {
   "feature": "orders",
-  "commit": "5437c8b86389a882ab968428b57ff5d45d3bf761",
-  "lockHash": "3db170cf9cc55457f455f7d474dbb7c0ab4ffea16997779ebfb394985d359f6a",
-  "createdAt": "2026-12-11T10:49:35.136Z",
+  "commit": "7333aac866939625df0c04e55359d9898a551568",
+  "lockHash": "bd9ce184dbce14443ce39e2fb8887d475dc7a68e526ee5727a4ddae981b8cc27",
+  "createdAt": "2026-12-11T11:40:42.794Z",
   "gates": [
     {
       "command": "node --test tests/",
@@ -16,6 +16,7 @@
       "object": "a3a2eefa9282a412b1d2ee48b01b455f0324d3ae"
     }
   },
+  "regressions": [],
   "acs": [
     {
       "id": "AC-01",
@@ -26,7 +27,7 @@
       ],
       "run": "node --test tests/orders/find.test.js",
       "code": 0,
-      "output": "✔ AC-01: staff get an order by its id (17.443ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 100.227625",
+      "output": "✔ AC-01: staff get an order by its id (16.280833ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 95.524167",
       "verdict": "pass",
       "reason": "Started the server, GET /orders/1001 returned 200 with the order as JSON; the test asserts the full body."
     },
@@ -39,7 +40,7 @@
       ],
       "run": "node --test tests/orders/not-found.test.js",
       "code": 0,
-      "output": "✔ AC-02: an unknown id is a 404 (17.209125ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 106.416209",
+      "output": "✔ AC-02: an unknown id is a 404 (16.964ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 103.978833",
       "verdict": "pass",
       "reason": "GET /orders/9999 returned 404 with { \"error\": \"order not found\" }, the test checks status and body."
     }
@@ -47,6 +48,6 @@
   "signoffs": {},
   "evaluator": {
     "ran": true,
-    "at": "2026-12-11T10:49:35.314Z"
+    "at": "2026-12-11T11:40:42.988Z"
   }
 }

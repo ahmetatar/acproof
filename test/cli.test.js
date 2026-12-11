@@ -99,8 +99,8 @@ describe('init', () => {
       r.fw(['init']);
       const ci = r.read('.github/workflows/ci.fw.yml');
       assert.match(ci, /fetch-depth: 0/);
-      assert.match(ci, /fw check --base "origin\/\$\{\{ github\.base_ref \}\}" --rerun all/);
-      assert.match(ci, /- name: Every AC test\n\s+run: echo "Fill in .*" && exit 1/, 'an unfilled every-AC-test step fails, never passes');
+      assert.match(ci, /fw check --base "origin\/\$\{\{ github\.base_ref \}\}" --rerun all --regression all/);
+      assert.match(ci, /- name: Install what the gates and AC tests need\n\s+run: echo "Fill in .*" && exit 1/, 'an unfilled install step fails, never passes');
       assert.match(r.git('show', '--name-only', '--format=', 'HEAD'), /\.github\/workflows\/ci\.fw\.yml/);
 
       r.write('.github/workflows/ci.fw.yml', 'mine');
@@ -539,6 +539,24 @@ describe('earlier features (regression)', () => {
     const config = JSON.parse(repo.read('.feature-workflow/config.json'));
     repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, ...patch }));
   };
+  beforeEach(() => {
+    setConfig({ regression: ['unit', 'integration', 'e2e'] });
+    repo.commit('run every automated type of the done features');
+  });
+
+  it('by default runs no done feature\'s tests locally: CI does, with fw check --regression', () => {
+    setConfig({ regression: undefined });
+    repo.commit('default');
+    doneFeature('core', 'core.txt');
+    approved('search', 'search.txt');
+    repo.write('search.txt', 'on\n');
+    repo.write('core.txt', 'off\n');
+    repo.commit('build search, break core');
+    const v = repo.fw(['verify', 'search']);
+    assert.match(v.out, /search: unevaluated/);
+    assert.doesNotMatch(v.out, /regr/);
+    assert.equal(repo.fw(['gates', 'search']).code, 0);
+  });
 
   it('fw verify fails a feature whose change breaks a done feature, and passes it once fixed', () => {
     doneFeature('core', 'core.txt');
@@ -643,6 +661,31 @@ describe('earlier features (regression)', () => {
     assert.equal(r.code, 1);
     assert.match(r.err, /regression: core AC-01 fails \(exit 1\): sh tests\/core\.sh/);
     assert.equal(repo.fw(['gates']).code, 1, 'without an id: only the gates (none set)');
+  });
+
+  it('check --regression runs every done feature\'s tests of the listed types', () => {
+    setConfig({ regression: [] });
+    repo.commit('nothing locally');
+    doneFeature('core', 'core.txt');
+    repo.git('switch', '-q', '-c', 'feature/search');
+    approved('search', 'search.txt');
+    repo.write('search.txt', 'on\n');
+    repo.commit('build search');
+    assert.equal(verifyAndPass(repo, 'search').code, 0);
+    repo.commit('report');
+    let r = repo.fw(['check', '--base', 'main', '--rerun', 'all', '--regression', 'all']);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /regr {2}ok {4}core AC-01/);
+    assert.doesNotMatch(r.out, /regr .*search/, 'search ran once, under --rerun');
+
+    repo.write('core.txt', 'off\n');
+    repo.commit('break core');
+    r = repo.fw(['check', '--base', 'main', '--rerun', 'all', '--regression', 'all']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /regression: core AC-01 fails \(exit 1\): sh tests\/core\.sh/);
+    assert.equal(repo.fw(['check', '--base', 'main', '--rerun', 'all']).code, 0, 'without --regression, core is not run');
+    assert.equal(repo.fw(['check', '--base', 'main', '--regression', 'unit']).code, 0, 'only the listed types');
+    assert.equal(repo.fw(['check', '--regression', 'manual']).code, 64);
   });
 
   it('check --rerun runs again the earlier features\' tests a report says passed', () => {

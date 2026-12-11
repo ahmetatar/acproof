@@ -1,8 +1,8 @@
 {
   "feature": "create-order",
-  "commit": "9387904d71d49aba153b0520140b649e1c1fb3cb",
-  "lockHash": "104655ffd0d99e504e09f617fa69bfb74a933d613c84475fdfb5378864f82bad",
-  "createdAt": "2026-12-11T10:49:38.268Z",
+  "commit": "420a46a1a393e675587009843da7c4ef56dd082e",
+  "lockHash": "aeb1d0c3ea258f6067b658e26682fb5dac4c78d759dd02d6b5eb83dd2be14b0a",
+  "createdAt": "2026-12-11T11:40:45.966Z",
   "gates": [
     {
       "command": "node --test tests/",
@@ -16,6 +16,7 @@
       "object": "f22b3e387a4453c3669d97c9844c01a2e47e9bce"
     }
   },
+  "regressions": [],
   "acs": [
     {
       "id": "AC-01",
@@ -26,7 +27,7 @@
       ],
       "run": "node --test tests/create-order/create.test.js",
       "code": 0,
-      "output": "✔ AC-01: a valid order is created and can be read back (20.866333ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 119.416958",
+      "output": "✔ AC-01: a valid order is created and can be read back (21.186834ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 114.507167",
       "verdict": "pass",
       "reason": "POST /orders { \"total\": 19.9 } returned 201 with id \"1\"; GET /orders/1 returned the same order."
     },
@@ -39,7 +40,7 @@
       ],
       "run": "node --test tests/create-order/invalid.test.js",
       "code": 0,
-      "output": "✔ AC-02: an invalid total is refused (22.373333ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 119.831208",
+      "output": "✔ AC-02: an invalid total is refused (22.527833ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 118.677584",
       "verdict": "pass",
       "reason": "A negative total, a string total and a non-JSON body each returned 400 with the error from the contract."
     },
@@ -58,12 +59,12 @@
   "signoffs": {
     "AC-03": {
       "by": "Example Human",
-      "at": "2026-12-11T10:49:38.754Z",
+      "at": "2026-12-11T11:40:46.454Z",
       "note": "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
     }
   },
   "evaluator": {
     "ran": true,
-    "at": "2026-12-11T10:49:38.453Z"
+    "at": "2026-12-11T11:40:46.159Z"
   }
 }

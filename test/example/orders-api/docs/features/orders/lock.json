@@ -1,7 +1,7 @@
 {
   "feature": "orders",
   "approvedBy": "Example Human",
-  "approvedAt": "2026-12-11T10:49:33.849Z",
+  "approvedAt": "2026-12-11T11:40:41.495Z",
   "files": {
     "docs/features/orders/spec.md": "6214cc0fdb9450a47806d7b091176fc3e800037dee2cac527466f1980acd1a96",
     "tests/orders/find.test.js": "a961ea04cbba3f79c237f1256f53c5372707199482fb192ef063f833d3fa6bd6",

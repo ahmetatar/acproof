@@ -59,7 +59,7 @@ npm test
 
 `testRoots`: `["test"]`.
 
-`npm test` runs every AC test, so delete the "Every AC test" step from `ci.fw.yml`.
+`npm test` runs every AC test, so `ci.fw.yml` can leave out `--regression`.
 
 ## REFERENCES.md
 

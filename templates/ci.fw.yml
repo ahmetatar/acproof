@@ -22,15 +22,11 @@ jobs:
 
       # TODO: install what the gates and AC tests need (toolchain, dependencies),
       # the same as your normal CI: e.g. `npm ci`, `pip install -r requirements.txt`.
+      - name: Install what the gates and AC tests need
+        run: echo "Fill in the install steps in .github/workflows/ci.fw.yml" && exit 1
 
-      # --rerun runs the gates and the reported AC tests again. Keep `all` if CI can drive the app;
-      # else list the types it can run, e.g. `--rerun integration,unit`.
+      # --rerun runs the gates and the reported AC tests again; --regression runs the AC tests of every done feature,
+      # so a branch that breaks an earlier feature fails here. Keep `all` if CI can drive the app; else list the types
+      # it can run, e.g. `integration,unit`.
       - name: fw check
-        run: fw check --base "origin/${{ github.base_ref }}" --rerun all
-
-      # Every AC test of every feature, on the merge result: fw verify already ran the done features' AC tests of the
-      # types "regression" in config.json names; this step runs them all here, the rest included.
-      # TODO: the command that runs every test under testRoots, e2e included (start the app first if they need it).
-      # Delete the step only when the gates already run every AC test, or when CI cannot run the e2e ones.
-      - name: Every AC test
-        run: echo "Fill in the command that runs every AC test in .github/workflows/ci.fw.yml" && exit 1
+        run: fw check --base "origin/${{ github.base_ref }}" --rerun all --regression all

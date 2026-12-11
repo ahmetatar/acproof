@@ -21,9 +21,9 @@ CLI (Node 20+, no dependencies): inside Claude Code the plugin's `bin/` is on th
 and the human's commands are slash commands (see [Human commands](#human-commands)).
 CI, and your own terminal if you want `fw` there: `npm install -g github:ahmetatar/feature-workflow`.
 Then in a project: `fw init`, or ask Claude to "set up the feature workflow". `fw init` also writes
-`.github/workflows/ci.fw.yml`, a GitHub Actions job that runs `fw check --rerun` and every AC test (an existing file is
-left alone): fill in what your gates and tests need and the command that runs every AC test, and make it a required
-check, or move its steps into your own CI.
+`.github/workflows/ci.fw.yml`, a GitHub Actions job that runs `fw check --rerun all --regression all` (an existing
+file is left alone): fill in what your gates and tests need, and make it a required check, or move its steps into
+your own CI.
 
 ## Flow
 
@@ -36,7 +36,7 @@ check, or move its steps into your own CI.
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
 | Approve | **human** | `/feature-workflow:approve <id>` | every AC test must fail first; spec and tests locked in `lock.json`, committed (signed, with `allowed_signers`) |
 | Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
-| Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates, AC tests and the done features' AC tests on this commit; then a separate agent checks each AC, drives the app and records its verdicts |
+| Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit (with `regression` set, the done features' too); then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
 | Merge | **human** | — | reviews the feature's PR and merges it |
 
@@ -132,7 +132,7 @@ Nothing stores a feature's state; `fw` computes it from the files.
 | `approved` | locked, not verified | 1 |
 | `lock-broken` | a locked file changed | 1 |
 | `stale` | report is for other code, or an older approval | 1 |
-| `failing` | a gate, test, done feature's test or evaluator verdict failed | 1 |
+| `failing` | a gate, test or evaluator verdict failed (or a done feature's test, with `regression` set) | 1 |
 | `unevaluated` | tests pass; the evaluator agent has not judged yet | 1 |
 | `needs-human` | a manual AC or an evaluator question is open | 2 |
 | `done` | every AC passed for this code and this approval | 0 |
@@ -189,11 +189,11 @@ The same `fw` commands work in a terminal.
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
 | `start <id>` | switch to `feature/<id>` (created from the base) and print its state |
-| `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report and the done features' AC tests |
-| `verify <id>` | gates, AC tests and the done features' AC tests on this commit; writes the report for the evaluator |
+| `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report (and the done features', with `regression` set) |
+| `verify <id>` | gates and AC tests (and the done features', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
-| `check [--base <ref>] [--rerun <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; with `--rerun`, the gates and the reported AC tests pass here; lists the branch's approvals and changed settings |
+| `check [--base <ref>] [--rerun <types>] [--regression <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here; lists the branch's approvals and changed settings |
 | `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
 | `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
 
@@ -242,20 +242,20 @@ The same `fw` commands work in a terminal.
   the command made with such content is reported. Content is vouched for when fw wrote it (fw keeps a ledger in
   `.git/fw-written.json`), when it matches its `lock.json` hash, when it is in the file's history on a ref that
   existed before the command (`git switch`, `git checkout --`, a rebase), or when it is what HEAD has.
-- **Earlier features stay done.** A feature is done only when it breaks none before it. `fw verify <id>` and
-  `fw gates <id>` also run the AC tests of every other done feature, of the types `"regression"` in `config.json`
-  names (default `["unit", "integration", "e2e"]`; `[]` for none), each with its own test roots as approved, and the
-  report records them: one that fails makes the feature `failing`, so the Stop hook keeps the agent on it. Another
-  feature whose locked files changed fails it too. A change an earlier AC no longer allows is a human's decision: they
-  reopen that feature and approve it again (`--allow-green` for its ACs that still pass).
+- **Earlier features stay done, checked in CI.** `fw check --regression <types>` runs the AC tests of every done
+  feature, each with its own test roots as approved: a branch that breaks an earlier feature fails the check, so a
+  required check keeps it out of the base branch, and the fix lands on the same branch. A change an earlier AC no
+  longer allows is a human's decision: they reopen that feature and approve it again (`--allow-green` for its ACs
+  that still pass).
+- **And locally, when it is cheap enough.** `"regression"` in `config.json` (default `[]`) lists the AC types
+  `fw verify <id>` and `fw gates <id>` run of every other done feature, the same way; the report records them, and
+  one that fails makes the feature `failing`, so the Stop hook keeps the agent on it. Another feature whose locked
+  files changed fails it too. Each AC runs as its own command, so the time grows with the done features: list only
+  the fast types (`["unit", "integration"]`) and leave the rest to CI.
 - **Re-run in CI.** `fw check --rerun <types>` runs the gates, and the AC tests of every report changed in the
   branch that the report does not mark failed, with the approved test roots, and the earlier features' AC tests
   the report says passed: a report that claims what the code does not do fails the check. It cannot re-run the
   evaluator's judgement.
-- **Every AC test in CI.** The CI job's "Every AC test" step runs every feature's AC tests on the merge result,
-  the types `"regression"` leaves out included. They run with the test roots as the branch has them, not as each
-  feature approved them: the AC tests themselves are locked, but a helper or fixture a later feature changed is in
-  the PR diff for the reviewer.
 - **Signed approvals (optional, for a team with a security key or Touch ID).** `fw approve`, `fw signoff`,
   `fw reopen` and `fw design approve`/`reopen` commit what they change. With `.feature-workflow/allowed_signers`
   (git's SSH format) they sign the commit, and `fw check` fails a commit in the branch that changes a `lock.json` or

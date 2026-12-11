@@ -60,7 +60,7 @@ export const gates = {
           }
         });
       }
-      for (const r of runRegressions(project, id)) {
+      for (const r of runRegressions(project, { exclude: [id] })) {
         if (r.code !== 0) failed.push({ command: regressionProblem(r), code: r.code, output: r.ac ? r.output : '' });
       }
     }
@@ -138,7 +138,7 @@ export const verify = {
       });
     });
 
-    const regressions = runRegressions(project, id);
+    const regressions = runRegressions(project, { exclude: [id] });
 
     const testsPass = gates.every((g) => g.code === 0) && regressions.every((r) => r.code === 0)
       && results.every((r) => r.code === null || r.code === 0);
@@ -224,7 +224,7 @@ export const judge = {
 export const check = {
   name: 'check',
   summary: 'CI check: every locked file matches its approval; approvals made after code are listed',
-  usage: 'fw check [<id>...] [--base <ref>] [--rerun <all|e2e,integration,unit>]',
+  usage: 'fw check [<id>...] [--base <ref>] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit>]',
   description: [
     'Fails when spec.md or an AC test of an approved feature no longer matches lock.json.',
     'Run it in CI on every pull request. Helpers and fixtures may change: fw verify runs the',
@@ -251,10 +251,15 @@ export const check = {
     'the report says passed, each with its own approved roots. Fails when one fails here: the report claimed',
     'what this checkout does not do. The AC tests need the tools REFERENCES.md names; list only the',
     'types CI can run. It cannot re-check the evaluator\'s verdicts; the PR reviewer reads those.',
+    '',
+    'With --regression: runs the AC tests of the listed types of every done feature (those --rerun',
+    'already ran left out), each with its test roots as approved. Fails when one fails here: the branch',
+    'breaks a feature that was done.',
   ],
   options: {
     base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
     rerun: { type: 'string', description: 'run the gates and these AC types again: all, or a list such as integration,unit' },
+    regression: { type: 'string', description: 'run these AC types of every done feature: all, or a list such as integration,unit' },
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
@@ -276,7 +281,8 @@ export const check = {
       else print(`fw check: the design system in ${project.designDir} is not approved yet.`);
     }
 
-    const types = values.rerun === undefined ? null : rerunTypes(values.rerun);
+    const types = values.rerun === undefined ? null : rerunTypes(values.rerun, '--rerun');
+    const regression = values.regression === undefined ? null : rerunTypes(values.regression, '--regression');
     let reported = [...locks.keys()];
     const base = values.base || [`origin/${project.config.base}`, project.config.base].find((r) => refExists(r, project.root));
     if (base && refExists(base, project.root)) {
@@ -301,9 +307,17 @@ export const check = {
       print(`fw check: no base branch to compare with (${values.base || `origin/${project.config.base}`}); approval history not checked.`);
     }
 
+    let rerunIds = [];
     if (types) {
-      const intact = reported.filter((id) => !problems.some((p) => p.startsWith(`${id}: `)) && readReport(project, id));
-      problems.push(...rerun(project, intact, locks, types));
+      rerunIds = reported.filter((id) => !problems.some((p) => p.startsWith(`${id}: `)) && readReport(project, id));
+      problems.push(...rerun(project, rerunIds, locks, types));
+    }
+    if (regression) {
+      print(`Running the ${regression.join(', ')} AC tests of every done feature`);
+      // a feature whose locked files changed is already a problem above
+      const exclude = regression.every((t) => types?.includes(t)) ? rerunIds : [];
+      const results = runRegressions(project, { ids, exclude, types: regression }).filter((r) => r.ac);
+      problems.push(...results.filter((r) => r.code !== 0).map(regressionProblem));
     }
 
     if (problems.length) {
@@ -342,13 +356,13 @@ function reportAt(project, rev, file) {
   }
 }
 
-/** --rerun's AC types: `all` or a list of automated types; throws a usage error on anything else. */
-function rerunTypes(value) {
+/** --rerun's (or --regression's) AC types: `all` or a list of automated types; throws a usage error on anything else. */
+function rerunTypes(value, flag) {
   const automated = AC_TYPES.filter((t) => t !== 'manual');
   if (value === 'all') return automated;
   const types = value.split(',').map((t) => t.trim()).filter(Boolean);
   const unknown = types.filter((t) => !automated.includes(t));
-  if (!types.length || unknown.length) throw new UsageError(`--rerun takes all, or a list of ${automated.join(', ')}${unknown.length ? ` (not ${unknown.join(', ')})` : ''}.`);
+  if (!types.length || unknown.length) throw new UsageError(`${flag} takes all, or a list of ${automated.join(', ')}${unknown.length ? ` (not ${unknown.join(', ')})` : ''}.`);
   return types;
 }
 
