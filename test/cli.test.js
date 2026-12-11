@@ -783,7 +783,10 @@ describe('fw check: the features a branch builds', () => {
   });
 });
 
-describe('signed approvals', () => {
+// These tests make a key with ssh-keygen; without it (a minimal container or CI image) they are skipped, not failed.
+const noSshKeygen = spawnSync('ssh-keygen', ['-?']).error ? 'ssh-keygen is not installed' : false;
+
+describe('signed approvals', { skip: noSshKeygen }, () => {
   // A key in allowed_signers on main, and git set up to sign with it.
   const signing = () => {
     const key = `${repo.claudeConfig}/id_ed25519`;
