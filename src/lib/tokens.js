@@ -13,6 +13,10 @@ export const TOKEN_TYPES = ['color', 'dimension', 'number', 'fontFamily', 'fontW
 export const MODES = ['light', 'dark'];
 /** iOS Dynamic Type text styles a typography token can scale with (`textStyle`). */
 export const TEXT_STYLES = ['largeTitle', 'title', 'title2', 'title3', 'headline', 'subheadline', 'body', 'callout', 'footnote', 'caption', 'caption2'];
+/** Each text style's size in points at the default Dynamic Type size (Large): the system font's size on iOS. */
+export const TEXT_STYLE_SIZES = {
+  largeTitle: 34, title: 28, title2: 22, title3: 20, headline: 17, subheadline: 15, body: 17, callout: 16, footnote: 13, caption: 12, caption2: 11,
+};
 
 const WEIGHT_NAMES = {
   thin: 100, hairline: 100, 'extra-light': 200, 'ultra-light': 200, light: 300, normal: 400, regular: 400, book: 400,

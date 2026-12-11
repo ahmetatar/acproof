@@ -5,7 +5,7 @@ import { CSS_FILE, SPECIMEN_FILE, SWIFTUI_FILE, css, specimen, swiftui } from '.
 import { git } from './git.js';
 import { recordWrites } from './guard.js';
 import { schemas, tmd } from './schemas.js';
-import { contrastRatio, loadTokens } from './tokens.js';
+import { TEXT_STYLE_SIZES, contrastRatio, loadTokens } from './tokens.js';
 
 /**
  * The design system: one per project, locked by a human like a spec, binding on every feature.
@@ -181,6 +181,25 @@ export function contrastProblems(doc, tokens) {
 }
 
 /**
+ * Typography tokens in the system font whose fontSize SwiftUI would not show: it sizes the system font by the token's
+ * textStyle, to scale with Dynamic Type, so the specimen and CSS would show one size and iOS another. Only with a
+ * swiftui output; a custom font scales relative to its textStyle at any size.
+ * @param {ReturnType<typeof parseDesign>} doc
+ * @param {ReturnType<typeof loadDesign>['tokens']} tokens
+ * @returns {string[]}
+ */
+export function systemFontProblems(doc, tokens) {
+  if (!doc.outputs.some((o) => o.target === 'swiftui')) return [];
+  return tokens.filter((t) => t.type === 'typography' && t.value.light.fontFamily.toLowerCase() === 'system').flatMap((t) => {
+    const { fontSize, textStyle } = t.value.light;
+    const size = TEXT_STYLE_SIZES[textStyle];
+    if (fontSize === size) return [];
+    const fits = Object.keys(TEXT_STYLE_SIZES).filter((s) => TEXT_STYLE_SIZES[s] === fontSize);
+    return [`${t.path}: SwiftUI sizes the system font by its textStyle, ${textStyle} (${size} pt), not by fontSize ${fontSize}, so iOS would show ${size} pt where the specimen and CSS show ${fontSize}. ${fits.length ? `Set textStyle to ${fits.join(' or ')}` : `No text style is ${fontSize} pt: set fontSize to ${size}, pick another textStyle`}, or use a custom font (it scales from any size).`];
+  });
+}
+
+/**
  * Generated files that are missing or differ from what tokens.json gives.
  * @param {Project} project
  * @param {ReturnType<typeof loadDesign>} design
@@ -225,16 +244,22 @@ export function scanCode(project, design) {
  * Every problem lint knows, the code scan included.
  * @param {Project} project
  * @param {{ checkLock?: boolean }} [options] checkLock: also the lock (fw design approve leaves it out)
- * @returns {{ design: ReturnType<typeof loadDesign>, problems: string[] }}
+ * @returns {{ design: ReturnType<typeof loadDesign>, problems: string[], warnings: string[] }} warnings: what an
+ *   approved design system has that a new one may not
  */
 export function designLint(project, { checkLock = true } = {}) {
   const design = loadDesign(project);
   const problems = [...design.problems, ...contrastProblems(design.doc, design.tokens)];
+  // a design system approved before this check keeps passing (a gate of every feature); it is reported, not failed
+  const fonts = systemFontProblems(design.doc, design.tokens);
+  const warnings = [];
+  if (checkLock && readDesignLock(project)) warnings.push(...fonts);
+  else problems.push(...fonts);
   if (design.buildable) problems.push(...syncProblems(project, design));
   const lock = checkLock && readDesignLock(project);
   if (lock) problems.push(...lockProblems(project, lock).map((p) => `design system: ${p}`));
   if (!design.doc.errors.length && design.doc.forbidden.length) problems.push(...scanCode(project, design));
-  return { design, problems };
+  return { design, problems, warnings };
 }
 
 /**

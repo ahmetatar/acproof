@@ -155,6 +155,48 @@ describe('fw design', () => {
     assert.doesNotMatch(l.err, /in light mode/);
   });
 
+  // The starter tokens use the system font; a title made bigger, and a display style with no textStyle (body).
+  const resize = () => {
+    const tokens = JSON.parse(repo.read('docs/design/tokens.json'));
+    tokens.typography.title.$value.fontSize = 34;
+    tokens.typography.display = { $value: { fontFamily: '{font.family.base}', fontSize: 40, fontWeight: 700, lineHeight: 1.1 } };
+    repo.write('docs/design/tokens.json', JSON.stringify(tokens));
+  };
+
+  it('build, lint and approve refuse a system-font size SwiftUI would not show', () => {
+    ready();
+    resize();
+    const b = repo.fw(['design', 'build']);
+    assert.equal(b.code, 1);
+    assert.match(b.err, /typography\.title: SwiftUI sizes the system font by its textStyle, title \(28 pt\), not by fontSize 34, so iOS would show 28 pt where the specimen and CSS show 34\. Set textStyle to largeTitle, or use a custom font/);
+    assert.match(b.err, /typography\.display: .*body \(17 pt\), not by fontSize 40.*No text style is 40 pt: set fontSize to 17, pick another textStyle, or use a custom font/);
+    assert.equal(repo.fw(['design', 'lint']).code, 1);
+    assert.equal(repo.fw(['design', 'approve']).code, 1);
+  });
+
+  it('takes any system-font size without a SwiftUI output', () => {
+    assert.equal(repo.fw(['design', 'init', '--targets', 'css:web/styles']).code, 0);
+    fillIntent();
+    resize();
+    const b = repo.fw(['design', 'build']);
+    assert.equal(b.code, 0, b.out + b.err);
+  });
+
+  it('only warns of it in a design system approved before the check, so the gate keeps passing', async () => {
+    ready();
+    resize();
+    repo.fw(['design', 'build']);
+    // approved by an fw without the check: the lock written as fw design approve writes it
+    const { loadProject } = await import('../src/lib/project.js');
+    const { loadDesign, writeDesignLock } = await import('../src/lib/design.js');
+    const project = loadProject(repo.dir);
+    writeDesignLock(project, loadDesign(project), 'Someone');
+    repo.commit('design system');
+    const l = repo.fw(['design', 'lint']);
+    assert.equal(l.code, 0, l.err);
+    assert.match(l.err, /the approved design system has \(a human fixes it: fw design reopen\):\n {2}- typography\.title: SwiftUI sizes/);
+  });
+
   it('lint fails generated code edited by hand, and raw values in the code, with file and line', () => {
     ready();
     repo.write('App/DS/DesignTokens.swift', `${repo.read('App/DS/DesignTokens.swift')}// tweak\n`);

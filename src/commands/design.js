@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 import { commitHuman, requireSigningSetup } from '../lib/approval.js';
 import { EXIT, FwError, UsageError, bullets, print, printJson, renderTemplate, table, warn } from '../lib/core.js';
 import {
-  DESIGN_NEXT, TARGETS, contrastProblems, defaultForbidden, designLint, designPaths, designState, loadDesign, readDesignLock,
+  DESIGN_NEXT, TARGETS, contrastProblems, systemFontProblems, defaultForbidden, designLint, designPaths, designState, loadDesign, readDesignLock,
   writeDesignLock,
 } from '../lib/design.js';
 import { userName } from '../lib/git.js';
@@ -114,7 +114,7 @@ function build(project) {
   }
   recordWrites(project, [...design.generated.keys()]);
   print('Generated:', ...bullets([...design.generated.keys()]));
-  const left = [...design.problems, ...contrastProblems(design.doc, design.tokens)];
+  const left = [...design.problems, ...contrastProblems(design.doc, design.tokens), ...systemFontProblems(design.doc, design.tokens)];
   if (left.length) {
     warn('Still to fix before approval:', ...bullets(left));
     return EXIT.NOT_DONE;
@@ -125,7 +125,8 @@ function build(project) {
 
 /** fw design lint: every problem designLint finds. */
 function lint(project) {
-  const { problems } = designLint(project);
+  const { problems, warnings } = designLint(project);
+  if (warnings.length) warn('fw design lint: the approved design system has (a human fixes it: fw design reopen):', ...bullets(warnings));
   if (problems.length) {
     warn(`fw design lint: ${problems.length} problem${problems.length === 1 ? '' : 's'}:`, ...bullets(problems));
     warn('Generated code: fw design build. Raw values: use the tokens. A token that does not exist yet is a question for the human, not a new value.');
