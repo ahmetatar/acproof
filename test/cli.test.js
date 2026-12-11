@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { chmodSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, claimHead, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
@@ -1004,6 +1004,59 @@ describe('lock', () => {
     const v = repo.fw(['verify', 'search']);
     assert.match(v.out, /Restored the test roots an interrupted run left swapped/);
     assert.equal(repo.read('tests/helper.sh'), 'echo changed\n');
+  });
+
+  // An approved fixture, then ignored and changed in the working tree: no snapshot of the roots holds it.
+  const ignoredAfterApproval = (test, kill = 'true\n') => {
+    repo.write('docs/features/search/spec.md', specText('search'));
+    repo.write('tests/search.sh', test);
+    repo.write('tests/kill.sh', kill);
+    repo.write('tests/fixtures/a.json', '{"approved":true}\n');
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+    repo.write('.gitignore', 'tests/fixtures/\n');
+    repo.git('rm', '-q', '--cached', 'tests/fixtures/a.json');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build, and ignore the fixtures');
+    repo.write('tests/fixtures/a.json', '{"mine":"local work"}\n');
+    chmodSync(`${repo.dir}/tests/fixtures/a.json`, 0o755);
+  };
+  const isMine = () => {
+    assert.equal(repo.read('tests/fixtures/a.json'), '{"mine":"local work"}\n');
+    assert.ok(statSync(`${repo.dir}/tests/fixtures/a.json`).mode & 0o100, 'still executable');
+  };
+
+  it('keeps an ignored file the approved roots overwrite while the AC tests run', () => {
+    ignoredAfterApproval('grep -q approved tests/fixtures/a.json && grep -q on feature.txt\n');
+    const v = repo.fw(['verify', 'search']);
+    assert.match(v.out, /test {2}ok {4}AC-01/, 'the test ran with the approved fixture');
+    isMine();
+  });
+
+  it('keeps it through a run killed mid-swap', () => {
+    const killer = `test -e kill-me || exit 1; p=$$; while [ "$p" -gt 1 ]; do case "$(ps -o command= -p $p)" in *fw.js*) kill -KILL $p; exit 1;; esac; p=$(ps -o ppid= -p $p | tr -d " "); done\n`;
+    ignoredAfterApproval('grep -q approved tests/fixtures/a.json && sh tests/kill.sh\n', killer);
+    repo.write('kill-me', '');
+    repo.commit('kill');
+    repo.fw(['verify', 'search']);
+    assert.equal(repo.read('tests/fixtures/a.json'), '{"approved":true}\n', 'killed with the approved fixture in place');
+    repo.git('rm', '-q', 'kill-me');
+    repo.git('commit', '-q', '-m', 'no more kills');
+    const v = repo.fw(['verify', 'search']);
+    assert.match(v.out, /Restored the test roots an interrupted run left swapped/);
+    isMine();
+  });
+
+  it('will not put back roots whose ignored approved file changed after an interrupted run', () => {
+    const killer = `test -e kill-me || exit 1; p=$$; while [ "$p" -gt 1 ]; do case "$(ps -o command= -p $p)" in *fw.js*) kill -KILL $p; exit 1;; esac; p=$(ps -o ppid= -p $p | tr -d " "); done\n`;
+    ignoredAfterApproval('grep -q approved tests/fixtures/a.json && sh tests/kill.sh\n', killer);
+    repo.write('kill-me', '');
+    repo.commit('kill');
+    repo.fw(['verify', 'search']);
+    repo.write('tests/fixtures/a.json', '{"newer":"work"}\n');
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 2);
+    assert.match(v.err, /tests changed since: fw will not overwrite that/);
+    assert.equal(repo.read('tests/fixtures/a.json'), '{"newer":"work"}\n');
   });
 
   it('will not overwrite roots that changed after an interrupted run', () => {

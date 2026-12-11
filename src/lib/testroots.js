@@ -1,6 +1,6 @@
-import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { EXIT, FwError } from './core.js';
-import { git, gitPath } from './git.js';
+import { git, gitPath, restore } from './git.js';
 import { CONFIG_FILE } from './project.js';
 
 /**
@@ -38,12 +38,23 @@ export function inRoots(file, roots) {
  * Each root as the working tree has it now (untracked files included, ignored ones not). Writes the objects.
  * @param {Project} project
  * @param {string[]} roots
+ * @param {string[]} [force] files to include even if ignored, when they are there
  * @returns {Record<string, RootEntry>}
  */
-export function snapshotRoots(project, roots) {
+export function snapshotRoots(project, roots, force = []) {
   return withIndex(project, 'snapshot', (env) => {
     const present = roots.filter((r) => project.exists(r));
     if (present.length) git(['add', '-A', '--', ...present], project.root, env);
+    const forced = force.filter((f) => isFile(project, f));
+    if (forced.length) {
+      const list = gitPath(`fw-force-${process.pid}`, project.root);
+      writeFileSync(list, `${forced.join('\0')}\0`);
+      try {
+        git(['add', '-f', `--pathspec-from-file=${list}`, '--pathspec-file-nul'], project.root, env);
+      } finally {
+        rmSync(list, { force: true });
+      }
+    }
     const tree = git(['write-tree'], project.root, env);
     const entries = {};
     for (const r of roots) {
@@ -83,13 +94,45 @@ export function withApprovedTests(project, id, lock, fn) {
   }
   const from = pick(now, swapped);
   const to = pick(approved, swapped);
-  writeFileSync(markerPath(project), `${JSON.stringify({ from, to })}\n`);
+  const kept = keepOverwritten(project, from, to);
+  writeFileSync(markerPath(project), `${JSON.stringify({ from, to, kept })}\n`);
   try {
     swap(project, from, to);
     return fn(swapped);
   } finally {
     swap(project, to, from);
+    putBack(project, kept);
     rmSync(markerPath(project), { force: true });
+  }
+}
+
+/**
+ * The files the approved roots would overwrite that the working tree's snapshot does not hold: ignored ones (a path
+ * approved, then ignored and changed). Their bytes go to the object store, so they are put back after the run.
+ * @param {Project} project
+ * @param {Record<string, RootEntry>} from the working tree's roots
+ * @param {Record<string, RootEntry>} to the approved roots
+ * @returns {Record<string, { executable: boolean, object: string }>} path → its content
+ */
+function keepOverwritten(project, from, to) {
+  const held = new Set(Object.entries(from).flatMap(([root, entry]) => files(project, root, entry)));
+  const kept = {};
+  for (const [root, entry] of Object.entries(to)) {
+    for (const file of files(project, root, entry)) {
+      if (held.has(file)) continue;
+      if (!isFile(project, file)) continue; // not there: nothing to overwrite
+      const executable = Boolean(lstatSync(project.abs(file)).mode & 0o111);
+      kept[file] = { executable, object: git(['hash-object', '-w', '--no-filters', '--', file], project.root) };
+    }
+  }
+  return kept;
+}
+
+/** Writes back the files keepOverwritten kept. */
+function putBack(project, kept = {}) {
+  for (const [file, { executable, object }] of Object.entries(kept)) {
+    restore(project, file, object);
+    if (executable) chmodSync(project.abs(file), 0o755);
   }
 }
 
@@ -104,7 +147,9 @@ export function restoreTests(project) {
   if (!marker) return false;
   const file = markerPath(project);
   const roots = Object.keys(marker.to);
-  const now = snapshotRoots(project, roots);
+  // the approved files are compared even where they are ignored now: as approved, they are what the run left
+  const approvedFiles = Object.entries(marker.to).flatMap(([root, entry]) => files(project, root, entry));
+  const now = snapshotRoots(project, roots, approvedFiles);
   const changed = roots.filter((r) => !same(now[r], marker.to[r]));
   if (changed.length) {
     const saved = roots.filter((r) => marker.from[r]).map((r) => `  ${r}: ${marker.from[r].mode === '040000' ? `git archive ${marker.from[r].object} | tar -x -C ${r}` : `git cat-file blob ${marker.from[r].object} > ${r}`}`);
@@ -119,6 +164,7 @@ export function restoreTests(project) {
     );
   }
   swap(project, marker.to, marker.from);
+  putBack(project, marker.kept);
   rmSync(file, { force: true });
   return true;
 }
@@ -221,6 +267,15 @@ function withIndex(project, name, fn) {
     return fn({ GIT_INDEX_FILE: index });
   } finally {
     rmSync(index, { force: true });
+  }
+}
+
+/** True for a regular file (not a link, folder or nothing). */
+function isFile(project, file) {
+  try {
+    return lstatSync(project.abs(file)).isFile();
+  } catch {
+    return false;
   }
 }
 
