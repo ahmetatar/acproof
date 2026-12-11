@@ -253,7 +253,8 @@ The same `fw` commands work in a terminal.
   feature, each with its own test roots as approved: a branch that breaks an earlier feature fails the check, so a
   required check keeps it out of the base branch, and the fix lands on the same branch. A change an earlier AC no
   longer allows is a human's decision: they reopen that feature and approve it again (`--allow-green` for its ACs
-  that still pass).
+  that still pass). Every feature with a `lock.json` is checked, its `spec.md` there or not, and `fw check` lists
+  each feature approved on the base that the branch un-approves or removes, whose tests then no longer run.
 - **And locally, when it is cheap enough.** `"regression"` in `config.json` (default `[]`) lists the AC types
   `fw verify <id>` and `fw gates <id>` run of every other done feature, the same way; the report records them, and
   one that fails makes the feature `failing`, so the Stop hook keeps the agent on it. Another feature whose locked

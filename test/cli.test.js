@@ -689,6 +689,33 @@ describe('earlier features (regression)', () => {
     assert.equal(repo.fw(['check', '--regression', 'manual']).code, 64);
   });
 
+  // core is done on main; the branch builds search, breaks core, then hides core from fw check
+  const hidingCore = (hide) => {
+    doneFeature('core', 'core.txt');
+    repo.git('switch', '-q', '-c', 'feature/search');
+    approved('search', 'search.txt');
+    repo.write('search.txt', 'on\n');
+    repo.commit('build search');
+    assert.equal(verifyAndPass(repo, 'search').code, 0);
+    repo.commit('report');
+    repo.write('core.txt', 'off\n');
+    hide();
+    repo.commit('break core');
+    claimHead(repo);
+    return repo.fw(['check', '--base', 'main', '--rerun', 'all', '--regression', 'all']);
+  };
+
+  it('check fails a done feature whose spec the branch deletes', () => {
+    const r = hidingCore(() => repo.git('rm', '-q', 'docs/features/core/spec.md'));
+    assert.equal(r.code, 1);
+    assert.match(r.err, /core: docs\/features\/core\/spec\.md is missing/);
+  });
+
+  it('check lists a done feature the branch un-approves or removes', () => {
+    const r = hidingCore(() => repo.git('rm', '-q', '-r', 'docs/features/core'));
+    assert.match(r.out, /Features approved on main that this branch un-approves or removes[\s\S]*core: docs\/features\/core\/lock\.json removed in [0-9a-f]{12} "break core"/);
+  });
+
   it('check --rerun runs again the earlier features\' tests a report says passed', () => {
     doneFeature('core', 'core.txt');
     repo.git('switch', '-q', '-c', 'feature/search');

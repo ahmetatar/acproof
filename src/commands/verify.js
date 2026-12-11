@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import {
   SIGNERS, judgeAc, lockHash, lockProblems, parseVerdicts, readLock, readReport, renderReport, unsignedHumanCommits,
   writeReport,
@@ -238,6 +238,8 @@ export const check = {
     'Also lists every approval (lock.json change) in this branch, marking those made after (or',
     'together with) code: nothing proves who ran fw approve, so the reviewer confirms each was',
     'theirs. It does not fail the check, since a human may reopen and re-approve a spec mid-build.',
+    'Lists every feature approved on the base that the branch un-approves or removes (its AC tests no',
+    'longer run). A feature with a lock.json and no spec.md fails: its lock is broken.',
     'Lists every setting in config.json that differs from the base (gates, loop, design ...), every',
     'commit that changes .claude/settings.json or .claude/settings.local.json, and every file the CI job,',
     'the gates, the Run commands or the evaluator rely on that the branch changed: .github/workflows,',
@@ -272,7 +274,8 @@ export const check = {
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
-    const ids = positionals.length ? positionals : project.featureIds();
+    // every approved feature, a spec.md or not: a lock whose spec is gone is a broken lock, not one to skip
+    const ids = positionals.length ? positionals : [...new Set([...project.featureIds(), ...lockedIds(project)])].sort();
     const problems = [];
     const locks = new Map();
 
@@ -305,6 +308,12 @@ export const check = {
       }
       const approvals = approvalsInBranch(project, commits, locks, design);
       if (approvals.length) print(`Approvals in this branch (confirm each was a human's; review them in the PR):`, ...bullets(approvals));
+      if (!positionals.length) {
+        const unapproved = unapprovedInBranch(project, base, commits, locks);
+        if (unapproved.length) {
+          print(`Features approved on ${base} that this branch un-approves or removes (their AC tests no longer run in CI; confirm a human reopened each):`, ...bullets(unapproved));
+        }
+      }
       const unsigned = unsignedHumanCommits(project, base, commits, (c) => isHumanCommit(project, c));
       if (unsigned) problems.push(...unsigned);
       else print(`fw check: no ${SIGNERS} on ${base}, so approvals are not checked for signatures.`);
@@ -536,6 +545,35 @@ export function approvalsInBranch(project, commits, locks, designLock = null) {
     codeSeen ||= hasCode;
   }
   return out;
+}
+
+/** The features with a lock.json in the working tree, whether or not their spec.md is there. */
+function lockedIds(project) {
+  const dir = project.abs(project.featuresDir);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isDirectory() && project.exists(project.feature(d.name).lock))
+    .map((d) => d.name);
+}
+
+/**
+ * The features approved on the base that have no lock.json here, each with the commit that removed it: a reopen, or
+ * a feature taken out of fw check's sight (its AC tests no longer run in CI).
+ */
+function unapprovedInBranch(project, base, commits, locks) {
+  let onBase;
+  try {
+    onBase = git(['ls-tree', '-r', '--name-only', base, '--', `${project.featuresDir}/`], project.root).split('\n');
+  } catch {
+    return [];
+  }
+  const ids = onBase.map((p) => p.slice(project.featuresDir.length + 1).split('/'))
+    .filter((parts) => parts.length === 2 && parts[1] === 'lock.json').map(([id]) => id);
+  return ids.filter((id) => !locks.has(id)).map((id) => {
+    const file = project.feature(id).lock;
+    const c = [...commits].reverse().find((x) => x.files.includes(file));
+    return `${id}: ${file} ${c ? `removed in ${c.sha.slice(0, 12)} "${c.subject}"` : 'is gone'}`;
+  });
 }
 
 /** Each setting in config.json that differs from the base's (a removed gate, the loop switched off, the design system moved). */
