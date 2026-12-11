@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startApp } from '../helpers.js';
+import { startApp } from '../../helpers.js';
 
 test('AC-02: an invalid total is refused', async () => {
   const app = await startApp([]);

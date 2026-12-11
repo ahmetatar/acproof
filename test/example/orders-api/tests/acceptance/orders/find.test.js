@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startApp } from '../helpers.js';
+import { startApp } from '../../helpers.js';
 
 test('AC-01: staff get an order by its id', async () => {
   const app = await startApp([{ id: '1001', status: 'shipped', total: 42.5 }]);

@@ -1,20 +1,20 @@
 {
   "feature": "orders",
   "approvedBy": "Example Human",
-  "approvedAt": "2026-12-11T13:37:59.483Z",
+  "approvedAt": "2026-12-11T17:08:49.630Z",
   "files": {
-    "docs/features/orders/spec.md": "6214cc0fdb9450a47806d7b091176fc3e800037dee2cac527466f1980acd1a96",
-    "tests/orders/find.test.js": "a961ea04cbba3f79c237f1256f53c5372707199482fb192ef063f833d3fa6bd6",
-    "tests/orders/not-found.test.js": "510b4255ea26ea279db33dc3e88abd2afaa0a12a1077559af329cd9df2f92746"
+    "docs/features/orders/spec.md": "413ece19e277f87ea2ef296f11e3e2feee4b36962aae2b0f09d11df29acb96d1",
+    "tests/acceptance/orders/find.test.js": "1c89d9c823c6432a753aa6c36dae8ead52d76b9546516ef21b3f0455c4ed61f8",
+    "tests/acceptance/orders/not-found.test.js": "1742a940324c53d8080cd6eb89028470980506d6de24a0a1e510a41f8e543927"
   },
   "tests": {
     "tests": {
       "mode": "040000",
-      "object": "a3a2eefa9282a412b1d2ee48b01b455f0324d3ae"
+      "object": "f1d30576d7eaae1e478c7ba478e7ac83ee52e093"
     }
   },
   "gates": [
-    "node --test \"tests/**/*.test.js\""
+    "node --test \"tests/*.test.js\""
   ],
   "redExitCodes": {
     "AC-01": 1,

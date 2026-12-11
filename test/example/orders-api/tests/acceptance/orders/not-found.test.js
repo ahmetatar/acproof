@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startApp } from '../helpers.js';
+import { startApp } from '../../helpers.js';
 
 test('AC-02: an unknown id is a 404', async () => {
   const app = await startApp([]);

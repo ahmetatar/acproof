@@ -29,8 +29,8 @@ and returns it with its new id.
 ### `AC-01` A valid order is created and can be read back
 
 - **Type:** `integration`
-- **Tests:** `tests/create-order/create.test.js`
-- **Run:** `node --test tests/create-order/create.test.js`
+- **Tests:** `tests/acceptance/create-order/create.test.js`
+- **Run:** `node --test tests/acceptance/create-order/create.test.js`
 
 **Given** the API has no orders
 
@@ -43,8 +43,8 @@ and returns it with its new id.
 ### `AC-02` An invalid total is refused
 
 - **Type:** `integration`
-- **Tests:** `tests/create-order/invalid.test.js`
-- **Run:** `node --test tests/create-order/invalid.test.js`
+- **Tests:** `tests/acceptance/create-order/invalid.test.js`
+- **Run:** `node --test tests/acceptance/create-order/invalid.test.js`
 
 **Given** the API is running
 

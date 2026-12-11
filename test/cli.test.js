@@ -351,6 +351,21 @@ describe('approve', () => {
     assert.equal(lock.redExitCodes['AC-01'], 1);
   });
 
+  it('refuses when a gate fails with the new AC tests in place: a gate must not run AC tests', () => {
+    addFeature(repo, 'search');
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates: ['true', 'for t in tests/*.sh; do sh "$t" || exit 1; done'] }));
+    repo.commit('a gate that runs every test');
+    const r = repo.fw(['approve', 'search']);
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, /Not approved: with search's AC tests in place, a gate fails:\n {2}- for t in tests\/\*\.sh/);
+    assert.match(r.err, /A gate must not run AC tests/);
+    assert.throws(() => repo.read('docs/features/search/lock.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates: ['true'] }));
+    repo.commit('gates: build, lint, unit');
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+  });
+
   it('refuses an AC test that runs longer than commandTimeout', () => {
     addFeature(repo, 'search');
     repo.write('tests/search.sh', 'sleep 30\n');
@@ -549,9 +564,8 @@ describe('verify and status', () => {
   });
 
   it('fails when a gate fails', () => {
-    repo.write('.feature-workflow/config.json', JSON.stringify({ gates: ['exit 3'], testRoots: ['tests'] }));
-    repo.commit();
     approvedFeature(repo);
+    repo.write('.feature-workflow/config.json', JSON.stringify({ gates: ['exit 3'], testRoots: ['tests'] }));
     repo.write('feature.txt', 'on\n');
     repo.commit();
     assert.equal(repo.fw(['verify', 'search']).code, 1);
@@ -827,10 +841,10 @@ describe('fw check: the features a branch builds', () => {
   };
 
   it('fails a branch whose feature was never verified, and runs the gates without any report', () => {
+    build();
     const config = JSON.parse(repo.read('.feature-workflow/config.json'));
     repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates: ['test -f gate-ok'] }));
-    repo.commit('gates');
-    build();
+    repo.commit('a gate added after approval');
     const r = repo.fw(['check', '--rerun', 'all']);
     assert.equal(r.code, 1);
     assert.match(r.out, /no report changed in this branch/);

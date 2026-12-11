@@ -29,8 +29,8 @@ Support staff look up an order by its id to answer a customer. The plan's scope:
 ### `AC-01` Staff get an order by its id
 
 - **Type:** `integration`
-- **Tests:** `tests/orders/find.test.js`
-- **Run:** `node --test tests/orders/find.test.js`
+- **Tests:** `tests/acceptance/orders/find.test.js`
+- **Run:** `node --test tests/acceptance/orders/find.test.js`
 
 **Given** order 1001 exists with status "shipped" and total 42.5
 
@@ -41,8 +41,8 @@ Support staff look up an order by its id to answer a customer. The plan's scope:
 ### `AC-02` An unknown id is a 404
 
 - **Type:** `integration`
-- **Tests:** `tests/orders/not-found.test.js`
-- **Run:** `node --test tests/orders/not-found.test.js`
+- **Tests:** `tests/acceptance/orders/not-found.test.js`
+- **Run:** `node --test tests/acceptance/orders/not-found.test.js`
 
 **Given** no order 9999 exists
 

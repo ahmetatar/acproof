@@ -2,12 +2,18 @@
   "base": "main",
   "featuresDir": "docs/features",
   "gates": [
-    "node --test \"tests/**/*.test.js\""
+    "node --test \"tests/*.test.js\""
   ],
   "testRoots": [
     "tests"
   ],
   "featureBranch": "feature/",
   "loop": true,
-  "maxIterations": 10
+  "maxIterations": 10,
+  "commandTimeout": 600,
+  "regression": [
+    "e2e",
+    "integration",
+    "unit"
+  ]
 }

@@ -1,11 +1,11 @@
 {
   "feature": "orders",
-  "commit": "3621ff0c86a47b569acc2f1358af57a165e0b3a5",
-  "lockHash": "250b644f304924e9c816409a0dc685a9ab0eefcb00d6178f97eaa4487941d789",
-  "createdAt": "2026-12-11T13:38:00.608Z",
+  "commit": "e6935917341f2f4e4de7bce37a1f1b21b22dbb33",
+  "lockHash": "b7ab083c2a788e006fe8e18ae2c4258aead05a058f9d3776d3972846f192f260",
+  "createdAt": "2026-12-11T17:08:50.551Z",
   "gates": [
     {
-      "command": "node --test \"tests/**/*.test.js\"",
+      "command": "node --test \"tests/*.test.js\"",
       "code": 0,
       "output": ""
     }
@@ -13,7 +13,7 @@
   "tests": {
     "tests": {
       "mode": "040000",
-      "object": "a3a2eefa9282a412b1d2ee48b01b455f0324d3ae"
+      "object": "f1d30576d7eaae1e478c7ba478e7ac83ee52e093"
     }
   },
   "regressions": [],
@@ -23,11 +23,11 @@
       "title": "Staff get an order by its id",
       "type": "integration",
       "tests": [
-        "tests/orders/find.test.js"
+        "tests/acceptance/orders/find.test.js"
       ],
-      "run": "node --test tests/orders/find.test.js",
+      "run": "node --test tests/acceptance/orders/find.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-01: staff get an order by its id\nok 1 - AC-01: staff get an order by its id\n  ---\n  duration_ms: 25.134703\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 95.097747",
+      "output": "TAP version 13\n# Subtest: AC-01: staff get an order by its id\nok 1 - AC-01: staff get an order by its id\n  ---\n  duration_ms: 25.46541\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 88.237103",
       "verdict": "pass",
       "reason": "Started the server, GET /orders/1001 returned 200 with the order as JSON; the test asserts the full body."
     },
@@ -36,11 +36,11 @@
       "title": "An unknown id is a 404",
       "type": "integration",
       "tests": [
-        "tests/orders/not-found.test.js"
+        "tests/acceptance/orders/not-found.test.js"
       ],
-      "run": "node --test tests/orders/not-found.test.js",
+      "run": "node --test tests/acceptance/orders/not-found.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-02: an unknown id is a 404\nok 1 - AC-02: an unknown id is a 404\n  ---\n  duration_ms: 27.372651\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 102.163705",
+      "output": "TAP version 13\n# Subtest: AC-02: an unknown id is a 404\nok 1 - AC-02: an unknown id is a 404\n  ---\n  duration_ms: 20.965682\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 83.016557",
       "verdict": "pass",
       "reason": "GET /orders/9999 returned 404 with { \"error\": \"order not found\" }, the test checks status and body."
     }
@@ -48,6 +48,6 @@
   "signoffs": {},
   "evaluator": {
     "ran": true,
-    "at": "2026-12-11T13:38:00.694Z"
+    "at": "2026-12-11T17:08:50.686Z"
   }
 }

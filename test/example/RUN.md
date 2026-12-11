@@ -36,7 +36,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1
-5d0fcf3 Set up the feature workflow
+d67956f Set up the feature workflow
 ```
 
 ## 2. Plan
@@ -59,7 +59,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Plan: orders, create-order" && git log --oneline -1
-cf33a27 Plan: orders, create-order
+cd99ae0 Plan: orders, create-order
 ```
 
 _agent:_
@@ -85,7 +85,7 @@ Fill the spec (its format: fw card spec) and write the AC tests, then: fw lint o
 [exit 0]
 ```
 
-_agent writes:_ `docs/features/orders/spec.md`, `docs/features/orders/tasks.md`, `tests/helpers.js`, `tests/orders/find.test.js`, `tests/orders/not-found.test.js`
+_agent writes:_ `docs/features/orders/spec.md`, `docs/features/orders/tasks.md`, `tests/helpers.js`, `tests/acceptance/orders/find.test.js`, `tests/acceptance/orders/not-found.test.js`
 
 _agent:_
 
@@ -103,7 +103,7 @@ _human (in Claude Code: /feature-workflow:approve):_
 
 ```console
 $ fw approve orders
-Running AC-01: node --test tests/orders/find.test.js
+Running AC-01: node --test tests/acceptance/orders/find.test.js
     …
       failureType: 'testCodeFailure'
       exitCode: 1
@@ -119,10 +119,10 @@ Running AC-01: node --test tests/orders/find.test.js
     # cancelled 0
     # skipped 0
     # todo 0
-    # duration_ms 34.909621
+    # duration_ms 45.195842
 → exit 1
 
-Running AC-02: node --test tests/orders/not-found.test.js
+Running AC-02: node --test tests/acceptance/orders/not-found.test.js
     …
       failureType: 'testCodeFailure'
       exitCode: 1
@@ -138,11 +138,12 @@ Running AC-02: node --test tests/orders/not-found.test.js
     # cancelled 0
     # skipped 0
     # todo 0
-    # duration_ms 34.834564
+    # duration_ms 44.226447
 → exit 1
 
+  gate  ok    node --test "tests/*.test.js"
 Approved orders: 3 files locked in docs/features/orders/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in bb8aa39dfd92.
+Committed the spec, lock.json and the test roots as approved in ccf2bdf8a08b.
 [exit 0]
 ```
 
@@ -166,14 +167,14 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: implement" && git log --oneline -1
-3621ff0 orders: implement
+e693591 orders: implement
 ```
 
 _agent:_
 
 ```console
 $ fw gates orders
-  gate  ok    node --test "tests/**/*.test.js"
+  gate  ok    node --test "tests/*.test.js"
   orders has no report yet: no AC tests to re-run.
 All passed.
 [exit 0]
@@ -187,10 +188,10 @@ _agent:_
 
 ```console
 $ fw verify orders
-Verifying orders at 3621ff0c86a4
-  gate  ok    node --test "tests/**/*.test.js"
-  test  ok    AC-01  node --test tests/orders/find.test.js
-  test  ok    AC-02  node --test tests/orders/not-found.test.js
+Verifying orders at e6935917341f
+  gate  ok    node --test "tests/*.test.js"
+  test  ok    AC-01  node --test tests/acceptance/orders/find.test.js
+  test  ok    AC-02  node --test tests/acceptance/orders/not-found.test.js
   pending     AC-01  waiting for the evaluator
   pending     AC-02  waiting for the evaluator
 
@@ -250,7 +251,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: verified" && git log --oneline -1
-e77951c orders: verified
+981f86a orders: verified
 ```
 
 ## orders: CI and merge
@@ -262,10 +263,10 @@ _CI:_
 ```console
 $ fw check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - orders: docs/features/orders/lock.json changed in bb8aa39dfd92 "Approve orders" together with code
+  - orders: docs/features/orders/lock.json changed in ccf2bdf8a08b "Approve orders" together with code
 fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - orders: committed in e77951c7205e, for code 3621ff0c86a4: AC-01 pass, AC-02 pass
+  - orders: committed in 981f86a154cc, for code e6935917341f: AC-01 pass, AC-02 pass
 fw check: 1 locked feature intact.
 [exit 0]
 ```
@@ -274,7 +275,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/orders -m "Merge feature/orders" && git log --oneline -1
-a02cf31 Merge feature/orders
+be8d12e Merge feature/orders
 ```
 
 _agent:_
@@ -301,7 +302,7 @@ Fill the spec (its format: fw card spec) and write the AC tests, then: fw lint c
 [exit 0]
 ```
 
-_agent writes:_ `docs/features/create-order/spec.md`, `docs/features/create-order/tasks.md`, `tests/helpers.js`, `tests/create-order/create.test.js`, `tests/create-order/invalid.test.js`
+_agent writes:_ `docs/features/create-order/spec.md`, `docs/features/create-order/tasks.md`, `tests/helpers.js`, `tests/acceptance/create-order/create.test.js`, `tests/acceptance/create-order/invalid.test.js`
 
 _agent:_
 
@@ -319,10 +320,10 @@ _human (in Claude Code: /feature-workflow:approve):_
 
 ```console
 $ fw approve create-order
-Running AC-01: node --test tests/create-order/create.test.js
+Running AC-01: node --test tests/acceptance/create-order/create.test.js
     …
       stack: |-
-        TestContext.<anonymous> (file://orders-api/tests/create-order/create.test.js:9:12)
+        TestContext.<anonymous> (file://orders-api/tests/acceptance/create-order/create.test.js:9:12)
         process.processTicksAndRejections (node:internal/process/task_queues:103:5)
         async Test.run (node:internal/test_runner/test:1054:7)
         async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
@@ -335,13 +336,13 @@ Running AC-01: node --test tests/create-order/create.test.js
     # cancelled 0
     # skipped 0
     # todo 0
-    # duration_ms 76.857895
+    # duration_ms 79.624922
 → exit 1
 
-Running AC-02: node --test tests/create-order/invalid.test.js
+Running AC-02: node --test tests/acceptance/create-order/invalid.test.js
     …
       stack: |-
-        TestContext.<anonymous> (file://orders-api/tests/create-order/invalid.test.js:10:14)
+        TestContext.<anonymous> (file://orders-api/tests/acceptance/create-order/invalid.test.js:10:14)
         process.processTicksAndRejections (node:internal/process/task_queues:103:5)
         async Test.run (node:internal/test_runner/test:1054:7)
         async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
@@ -354,11 +355,12 @@ Running AC-02: node --test tests/create-order/invalid.test.js
     # cancelled 0
     # skipped 0
     # todo 0
-    # duration_ms 89.62333
+    # duration_ms 79.849597
 → exit 1
 
+  gate  ok    node --test "tests/*.test.js"
 Approved create-order: 3 files locked in docs/features/create-order/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in 479a8aec8ffc.
+Committed the spec, lock.json and the test roots as approved in 1a71a31e5cbb.
 [exit 0]
 ```
 
@@ -382,15 +384,17 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: implement" && git log --oneline -1
-3afea48 create-order: implement
+7668cea create-order: implement
 ```
 
 _agent:_
 
 ```console
 $ fw gates create-order
-  gate  ok    node --test "tests/**/*.test.js"
+  gate  ok    node --test "tests/*.test.js"
   create-order has no report yet: no AC tests to re-run.
+  regr  ok    orders AC-01  node --test tests/acceptance/orders/find.test.js
+  regr  ok    orders AC-02  node --test tests/acceptance/orders/not-found.test.js
 All passed.
 [exit 0]
 ```
@@ -403,10 +407,12 @@ _agent:_
 
 ```console
 $ fw verify create-order
-Verifying create-order at 3afea485907f
-  gate  ok    node --test "tests/**/*.test.js"
-  test  ok    AC-01  node --test tests/create-order/create.test.js
-  test  ok    AC-02  node --test tests/create-order/invalid.test.js
+Verifying create-order at 7668cea5abaf
+  gate  ok    node --test "tests/*.test.js"
+  test  ok    AC-01  node --test tests/acceptance/create-order/create.test.js
+  test  ok    AC-02  node --test tests/acceptance/create-order/invalid.test.js
+  regr  ok    orders AC-01  node --test tests/acceptance/orders/find.test.js
+  regr  ok    orders AC-02  node --test tests/acceptance/orders/not-found.test.js
   pending     AC-01  waiting for the evaluator
   pending     AC-02  waiting for the evaluator
   pending     AC-03  waiting for the evaluator
@@ -467,7 +473,7 @@ _human (in Claude Code: /feature-workflow:signoff):_
 
 ```console
 $ fw signoff create-order AC-03 --note "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
-Signed off create-order AC-03 in 2c1c4fdccfa1. create-order: done
+Signed off create-order AC-03 in de539ea31ff4. create-order: done
 [exit 0]
 ```
 
@@ -493,7 +499,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: verified" && git log --oneline -1
-679752a create-order: verified
+b56793e create-order: verified
 ```
 
 ## create-order: CI and merge
@@ -505,10 +511,10 @@ _CI:_
 ```console
 $ fw check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - create-order: docs/features/create-order/lock.json changed in 479a8aec8ffc "Approve create-order"
+  - create-order: docs/features/create-order/lock.json changed in 1a71a31e5cbb "Approve create-order"
 fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - create-order: committed in 2c1c4fdccfa1, for code 3afea485907f: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
+  - create-order: committed in de539ea31ff4, for code 7668cea5abaf: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
 fw check: 2 locked features intact.
 [exit 0]
 ```
@@ -517,7 +523,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/create-order -m "Merge feature/create-order" && git log --oneline -1
-fdbd759 Merge feature/create-order
+b404708 Merge feature/create-order
 ```
 
 _agent:_

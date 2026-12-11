@@ -36,8 +36,9 @@ src/
   db/                     connection and migrations, if there is a store
   shared/                 error handler, helpers used by more than one module
 test/
-  <name>.test.ts          tests for one module (imports src/app.ts, never a test helper from src/)
-  helpers/                test helpers and fixtures
+  <name>.test.ts          the builder's tests for one module (imports src/app.ts, never a test helper from src/)
+  acceptance/<feature>/   the feature's AC tests, one file per AC; only fw runs them, never `npm test`
+  helpers/                test helpers and fixtures, shared by both
 package.json
 tsconfig.json
 eslint.config.js
@@ -49,7 +50,7 @@ eslint.config.js
 
 ## Scripts and gates
 
-`package.json` scripts: `start` (`node src/server.ts`), `dev` (`node --watch src/server.ts`), `typecheck`, `lint`, `test` (`node --test "test/**/*.test.ts"`).
+`package.json` scripts: `start` (`node src/server.ts`), `dev` (`node --watch src/server.ts`), `typecheck`, `lint`, `test` (`node --test "test/*.test.ts"`: the module tests only).
 
 ```
 npm run typecheck
@@ -57,9 +58,9 @@ npm run lint
 npm test
 ```
 
-`testRoots`: `["test"]`.
+`testRoots`: `["test"]`. `regression`: `["e2e", "integration", "unit"]`.
 
-`npm test` runs every AC test, so `ci.fw.yml` can leave out `--regression`.
+An AC's Run is `node --test test/acceptance/<feature>/<file>.test.ts`. `npm test` never reaches `test/acceptance/`: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`fw approve` refuses such a gate). fw runs them instead: `fw verify` the feature's own, and with `regression` every done feature's on each verification (they run in-process, so this is cheap). `ci.fw.yml` keeps `--rerun all --regression all`.
 
 ## REFERENCES.md
 

@@ -6,7 +6,7 @@ import { automatedAcs } from '../lib/docs.js';
 import { userName } from '../lib/git.js';
 import { recordWrites } from '../lib/guard.js';
 import { loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
-import { exitCodeFor, featureState } from '../lib/state.js';
+import { exitCodeFor, featureState, runGates } from '../lib/state.js';
 import { requireRoots, snapshotRoots } from '../lib/testroots.js';
 
 /**
@@ -31,6 +31,7 @@ export const approve = {
     'test did not run (126, 127: a command not executable or not found; 128+: killed by a signal)',
     'is refused.',
     'With a design system (fw design), it must be approved first.',
+    'Then runs the gates: each must pass with the new AC tests in place (a gate must not run AC tests).',
     'Then writes lock.json with the sha256 of spec.md and every AC test file, and the git',
     'object of each test root in config.json ("testRoots": tests, helpers, fixtures, runner',
     'config). fw verify always runs the AC tests with those roots as approved here.',
@@ -86,6 +87,19 @@ export const approve = {
         `Not approved: ${unexpectedGreen.join(', ')} already pass${unexpectedGreen.length === 1 ? 'es' : ''}.`,
         'A test that passes before the feature exists does not prove the feature.',
         'Fix the test, or pass --allow-green if the behaviour already exists on purpose.',
+      );
+      return EXIT.NOT_DONE;
+    }
+
+    // the gates run on every verification of every feature: one that runs this spec's red AC tests fails them all
+    const failedGates = runGates(project).filter((g) => g.code !== 0);
+    if (failedGates.length) {
+      warn(
+        `Not approved: with ${id}'s AC tests in place, ${failedGates.length === 1 ? 'a gate fails' : 'gates fail'}:`,
+        ...failedGates.map((g) => `  - ${g.command} (exit ${g.code})`),
+        'A gate must not run AC tests: fw runs them (fw verify this feature\'s, "regression" in config.json the done',
+        'features\'). A gate that runs a red AC test fails every feature until this one is built. Narrow the gate to the',
+        'build, lint and unit tests, or, if the base is broken, fix that first.',
       );
       return EXIT.NOT_DONE;
     }

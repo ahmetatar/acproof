@@ -1,11 +1,11 @@
 {
   "feature": "create-order",
-  "commit": "3afea485907f72f241e116392a88228404422f7f",
-  "lockHash": "b840ffefbce21a5602ba13706adadcaab0b65a901adf1d84da5c54b943dc80f3",
-  "createdAt": "2026-12-11T13:38:03.328Z",
+  "commit": "7668cea5abaff6498f8c893ca8b1715772c46c58",
+  "lockHash": "aaf09c939f2b4d7c4504597b0357424aba6de6b90b673c815fa088725c00575c",
+  "createdAt": "2026-12-11T17:08:53.756Z",
   "gates": [
     {
-      "command": "node --test \"tests/**/*.test.js\"",
+      "command": "node --test \"tests/*.test.js\"",
       "code": 0,
       "output": ""
     }
@@ -13,21 +13,38 @@
   "tests": {
     "tests": {
       "mode": "040000",
-      "object": "f22b3e387a4453c3669d97c9844c01a2e47e9bce"
+      "object": "22ba005c518c34c37eded1935de6a2641d65d8e6"
     }
   },
-  "regressions": [],
+  "regressions": [
+    {
+      "feature": "orders",
+      "ac": "AC-01",
+      "type": "integration",
+      "run": "node --test tests/acceptance/orders/find.test.js",
+      "code": 0,
+      "output": ""
+    },
+    {
+      "feature": "orders",
+      "ac": "AC-02",
+      "type": "integration",
+      "run": "node --test tests/acceptance/orders/not-found.test.js",
+      "code": 0,
+      "output": ""
+    }
+  ],
   "acs": [
     {
       "id": "AC-01",
       "title": "A valid order is created and can be read back",
       "type": "integration",
       "tests": [
-        "tests/create-order/create.test.js"
+        "tests/acceptance/create-order/create.test.js"
       ],
-      "run": "node --test tests/create-order/create.test.js",
+      "run": "node --test tests/acceptance/create-order/create.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-01: a valid order is created and can be read back\nok 1 - AC-01: a valid order is created and can be read back\n  ---\n  duration_ms: 23.024626\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 79.423357",
+      "output": "TAP version 13\n# Subtest: AC-01: a valid order is created and can be read back\nok 1 - AC-01: a valid order is created and can be read back\n  ---\n  duration_ms: 26.189636\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 88.603681",
       "verdict": "pass",
       "reason": "POST /orders { \"total\": 19.9 } returned 201 with id \"1\"; GET /orders/1 returned the same order."
     },
@@ -36,11 +53,11 @@
       "title": "An invalid total is refused",
       "type": "integration",
       "tests": [
-        "tests/create-order/invalid.test.js"
+        "tests/acceptance/create-order/invalid.test.js"
       ],
-      "run": "node --test tests/create-order/invalid.test.js",
+      "run": "node --test tests/acceptance/create-order/invalid.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-02: an invalid total is refused\nok 1 - AC-02: an invalid total is refused\n  ---\n  duration_ms: 25.090782\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 124.366224",
+      "output": "TAP version 13\n# Subtest: AC-02: an invalid total is refused\nok 1 - AC-02: an invalid total is refused\n  ---\n  duration_ms: 28.454263\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 138.521747",
       "verdict": "pass",
       "reason": "A negative total, a string total and a non-JSON body each returned 400 with the error from the contract."
     },
@@ -59,12 +76,12 @@
   "signoffs": {
     "AC-03": {
       "by": "Example Human",
-      "at": "2026-12-11T13:38:03.540Z",
+      "at": "2026-12-11T17:08:54.219Z",
       "note": "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
     }
   },
   "evaluator": {
     "ran": true,
-    "at": "2026-12-11T13:38:03.405Z"
+    "at": "2026-12-11T17:08:53.912Z"
   }
 }

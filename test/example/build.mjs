@@ -80,7 +80,7 @@ const json = (v) => JSON.stringify(v, null, 2);
 
 // ── the project's files ──────────────────────────────────────────────────────────────────────────────────────────────
 
-const PACKAGE = `${json({ name: NAME, version: '0.1.0', private: true, type: 'module', scripts: { start: 'node src/server.js', test: 'node --test "tests/**/*.test.js"' } })}\n`;
+const PACKAGE = `${json({ name: NAME, version: '0.1.0', private: true, type: 'module', scripts: { start: 'node src/server.js', test: 'node --test "tests/*.test.js"' } })}\n`;
 
 const PLAN = `# Plan
 
@@ -142,8 +142,8 @@ Support staff look up an order by its id to answer a customer. The plan's scope:
 ### \`AC-01\` Staff get an order by its id
 
 - **Type:** \`integration\`
-- **Tests:** \`tests/orders/find.test.js\`
-- **Run:** \`node --test tests/orders/find.test.js\`
+- **Tests:** \`tests/acceptance/orders/find.test.js\`
+- **Run:** \`node --test tests/acceptance/orders/find.test.js\`
 
 **Given** order 1001 exists with status "shipped" and total 42.5
 
@@ -154,8 +154,8 @@ Support staff look up an order by its id to answer a customer. The plan's scope:
 ### \`AC-02\` An unknown id is a 404
 
 - **Type:** \`integration\`
-- **Tests:** \`tests/orders/not-found.test.js\`
-- **Run:** \`node --test tests/orders/not-found.test.js\`
+- **Tests:** \`tests/acceptance/orders/not-found.test.js\`
+- **Run:** \`node --test tests/acceptance/orders/not-found.test.js\`
 
 **Given** no order 9999 exists
 
@@ -165,9 +165,9 @@ Support staff look up an order by its id to answer a customer. The plan's scope:
 `;
 
 const ORDERS_TESTS = {
-  'tests/orders/find.test.js': `import assert from 'node:assert/strict';
+  'tests/acceptance/orders/find.test.js': `import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startApp } from '../helpers.js';
+import { startApp } from '../../helpers.js';
 
 test('AC-01: staff get an order by its id', async () => {
   const app = await startApp([{ id: '1001', status: 'shipped', total: 42.5 }]);
@@ -181,9 +181,9 @@ test('AC-01: staff get an order by its id', async () => {
   }
 });
 `,
-  'tests/orders/not-found.test.js': `import assert from 'node:assert/strict';
+  'tests/acceptance/orders/not-found.test.js': `import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startApp } from '../helpers.js';
+import { startApp } from '../../helpers.js';
 
 test('AC-02: an unknown id is a 404', async () => {
   const app = await startApp([]);
@@ -258,8 +258,8 @@ and returns it with its new id.
 ### \`AC-01\` A valid order is created and can be read back
 
 - **Type:** \`integration\`
-- **Tests:** \`tests/create-order/create.test.js\`
-- **Run:** \`node --test tests/create-order/create.test.js\`
+- **Tests:** \`tests/acceptance/create-order/create.test.js\`
+- **Run:** \`node --test tests/acceptance/create-order/create.test.js\`
 
 **Given** the API has no orders
 
@@ -272,8 +272,8 @@ and returns it with its new id.
 ### \`AC-02\` An invalid total is refused
 
 - **Type:** \`integration\`
-- **Tests:** \`tests/create-order/invalid.test.js\`
-- **Run:** \`node --test tests/create-order/invalid.test.js\`
+- **Tests:** \`tests/acceptance/create-order/invalid.test.js\`
+- **Run:** \`node --test tests/acceptance/create-order/invalid.test.js\`
 
 **Given** the API is running
 
@@ -293,9 +293,9 @@ and returns it with its new id.
 `;
 
 const CREATE_TESTS = {
-  'tests/create-order/create.test.js': `import assert from 'node:assert/strict';
+  'tests/acceptance/create-order/create.test.js': `import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startApp } from '../helpers.js';
+import { startApp } from '../../helpers.js';
 
 test('AC-01: a valid order is created and can be read back', async () => {
   const app = await startApp([]);
@@ -314,9 +314,9 @@ test('AC-01: a valid order is created and can be read back', async () => {
   }
 });
 `,
-  'tests/create-order/invalid.test.js': `import assert from 'node:assert/strict';
+  'tests/acceptance/create-order/invalid.test.js': `import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { startApp } from '../helpers.js';
+import { startApp } from '../../helpers.js';
 
 test('AC-02: an invalid total is refused', async () => {
   const app = await startApp([]);
@@ -388,7 +388,7 @@ try {
   step('1. Set up', 'An empty Node project (package.json only). The agent sets the workflow up.');
   fw('agent', ['init']);
   const config = JSON.parse(readFileSync(join(dir, '.feature-workflow/config.json'), 'utf8'));
-  writes('agent', { '.feature-workflow/config.json': `${json({ ...config, gates: ['node --test "tests/**/*.test.js"'], testRoots: ['tests'] })}\n` });
+  writes('agent', { '.feature-workflow/config.json': `${json({ ...config, gates: ['node --test "tests/*.test.js"'], testRoots: ['tests'], regression: ['e2e', 'integration', 'unit'] })}\n` });
   sh('agent', 'git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1');
 
   step('2. Plan', 'The agent writes PLAN.md from what the human asked for; fw derives the build order.');

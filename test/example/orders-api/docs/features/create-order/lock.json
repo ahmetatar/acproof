@@ -1,20 +1,20 @@
 {
   "feature": "create-order",
   "approvedBy": "Example Human",
-  "approvedAt": "2026-12-11T13:38:01.794Z",
+  "approvedAt": "2026-12-11T17:08:52.075Z",
   "files": {
-    "docs/features/create-order/spec.md": "702d091ef8458b62eceb1b535d8ce1b922c8dd9d47572ab1693eed615eaa6e5b",
-    "tests/create-order/create.test.js": "b4e501fa21ce5789789a7b5611777ac9bd0616ce08e6090674abb6f227ed544b",
-    "tests/create-order/invalid.test.js": "b88f82346583c1d1321974b7952864185d797ddef35c928638897018112dfc8c"
+    "docs/features/create-order/spec.md": "b3758887ce0a58b8a6548fd1a5d509df3c8586e783e12f292b1d56a8eaed8210",
+    "tests/acceptance/create-order/create.test.js": "54b72ec503002294cc75fb854fdbcca4e9fe2409e534feae0a3b41500e9bad36",
+    "tests/acceptance/create-order/invalid.test.js": "ec88053299b941332581f3508042fdac96901c07909f9dbbd098b5f9bc57a8a4"
   },
   "tests": {
     "tests": {
       "mode": "040000",
-      "object": "f22b3e387a4453c3669d97c9844c01a2e47e9bce"
+      "object": "22ba005c518c34c37eded1935de6a2641d65d8e6"
     }
   },
   "gates": [
-    "node --test \"tests/**/*.test.js\""
+    "node --test \"tests/*.test.js\""
   ],
   "redExitCodes": {
     "AC-01": 1,

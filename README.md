@@ -34,7 +34,7 @@ your own CI.
 | Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends`, build order |
 | Spec | agent + human | `fw new <id>`, `fw lint <id>` | on `feature/<id>`: `spec.md` with ACs, and each AC's test written before the code |
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
-| Approve | **human** | `/feature-workflow:approve <id>` | every AC test must fail first; spec and tests locked in `lock.json`, committed (signed, with `allowed_signers`) |
+| Approve | **human** | `/feature-workflow:approve <id>` | every AC test must fail first and every gate pass with them in place; spec and tests locked in `lock.json`, committed (signed, with `allowed_signers`) |
 | Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
 | Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit (with `regression` set, the done features' too); then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
@@ -204,6 +204,10 @@ The same `fw` commands work in a terminal.
 - **Tests before code.** AC tests are written with the spec and must fail at approval, so they can fail. They must
   fail an assertion, not fail to run: exit 126, 127 (a command not executable or not found) or 128+ (killed by a
   signal) is refused, and so is a test that runs longer than `commandTimeout`.
+- **Gates never run AC tests.** The gates run on every feature's verification, and an approved feature's AC tests
+  fail until it is built, so a gate that ran them would fail every other feature. `fw approve` runs the gates with
+  the new AC tests in place and refuses when one fails. fw runs AC tests itself: `fw verify` the feature's, and
+  `regression` (or `fw check --regression` in CI) the done features'.
 - **Nothing hangs.** Every gate and AC test is stopped after `commandTimeout` seconds (default 600; 0: no limit) and
   counts as failed (exit 124, "test timed out" in the report), so a hanging test cannot hold up an unattended run.
 - **Locked criteria.** `lock.json` holds the hashes of the spec and the AC tests; `fw status <id>` and `fw verify`
