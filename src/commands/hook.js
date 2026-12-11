@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { WORKFLOWS_DIR, protectedPaths } from '../lib/approval.js';
 import { EXIT, readJson, warn } from '../lib/core.js';
@@ -162,6 +162,8 @@ export function blockReason(project, input, cwd) {
     if (!target) return null;
     const rel = project.toRel(target, cwd);
     if (rel && locked.has(rel)) return lockedMessage(project, rel);
+    const linked = hardLinkTo(project, resolve(cwd, target), locked);
+    if (linked) return lockedMessage(project, linked);
     return harnessEditProblem(project, resolve(cwd, target), tool, args);
   }
 
@@ -183,6 +185,33 @@ export function blockReason(project, input, cwd) {
       return input.agent_type === EVALUATOR
         ? 'this evaluator was not started with only "Evaluate <id>": it cannot judge. Start a new one that way.'
         : `fw judge is for the ${EVALUATOR} agent. Start it with "Evaluate <id>"; do not judge your own work.`;
+    }
+  }
+  return null;
+}
+
+/**
+ * The locked file `abs` is a hard link of, if any: a link made in a Bash call (`ln`) changes no locked file, and an
+ * edit of the link would write into one under another name. realpath resolves symbolic links, not hard ones.
+ * @param {Project} project
+ * @param {string} abs
+ * @param {Set<string>} locked repo-relative
+ * @returns {string | null}
+ */
+function hardLinkTo(project, abs, locked) {
+  let stat;
+  try {
+    stat = statSync(abs);
+  } catch {
+    return null; // a new file links nothing
+  }
+  if (stat.nlink < 2) return null;
+  for (const rel of locked) {
+    try {
+      const other = statSync(project.abs(rel));
+      if (other.ino === stat.ino && other.dev === stat.dev) return rel;
+    } catch {
+      // not there
     }
   }
   return null;

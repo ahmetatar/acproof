@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, readFileSync, rmSync, statSync, symlinkSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, claimHead, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
@@ -1386,6 +1386,20 @@ describe('hook', () => {
       assert.match(r.err, /BLOCKED/);
     }
     assert.equal(hook('Write', { file_path: `${repo.dir}/src/app.js` }).code, 0);
+  });
+
+  it('blocks an edit of a link to a locked file, symbolic or hard', () => {
+    approvedFeature(repo);
+    symlinkSync(`${repo.dir}/docs/features/search/spec.md`, `${repo.dir}/soft.md`);
+    linkSync(`${repo.dir}/docs/features/search/spec.md`, `${repo.dir}/hard.md`);
+    for (const p of ['soft.md', 'hard.md']) {
+      const r = hook('Edit', { file_path: `${repo.dir}/${p}` });
+      assert.equal(r.code, 2, p);
+      assert.match(r.err, /docs\/features\/search\/spec\.md is locked/, p);
+    }
+    repo.write('other.md', 'x\n');
+    linkSync(`${repo.dir}/other.md`, `${repo.dir}/other-link.md`);
+    assert.equal(hook('Edit', { file_path: `${repo.dir}/other-link.md` }).code, 0, 'a hard link of an unlocked file');
   });
 
   it('lets the spec be edited while it is a draft', () => {
