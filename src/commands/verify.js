@@ -8,13 +8,13 @@ import { AC_TYPES } from '../lib/schemas.js';
 import { commitsSince, dirtyPaths, git, head, refExists } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
-import { exitCodeFor, featureState, noteFiles, runGates } from '../lib/state.js';
+import { exitCodeFor, featureState, noteFiles, regressionProblem, regressionTypes, runGates, runRegressions } from '../lib/state.js';
 import { approvedTests, missingObjects, restoreTests, withApprovedTests } from '../lib/testroots.js';
 
 /**
  * Commands that run the checks and record what they found:
- *   fw gates   the gates, and the AC tests that passed last time
- *   fw verify  the gates and AC tests on this commit, into the report
+ *   fw gates   the gates, the AC tests that passed last time, and the done features' AC tests
+ *   fw verify  the gates, the AC tests and the done features' AC tests on this commit, into the report
  *   fw judge   the evaluator's verdicts, into the report
  *   fw check   CI: locks intact, approvals listed and signed, tests run again
  */
@@ -24,13 +24,15 @@ import { approvedTests, missingObjects, restoreTests, withApprovedTests } from '
 /** fw gates [<id>]: runs the gates, and with an id the AC tests that passed in its last report; writes nothing. */
 export const gates = {
   name: 'gates',
-  summary: 'Run the gates; with an id, also the AC tests that passed in its last report',
+  summary: 'Run the gates; with an id, also the AC tests that passed in its last report and the done features\' AC tests',
   usage: 'fw gates [<id>]',
   description: [
     `Runs every gate in ${CONFIG_FILE} (and fw design lint, with a design system) on the working tree.`,
     'With an id, also re-runs the AC tests that passed in the feature\'s last report: start a session',
     'with it, to find what is already broken before new work. Like fw verify, it runs them with',
-    'the test roots as approved. Writes no report; fw verify does.',
+    'the test roots as approved. Also runs the AC tests of every other done feature, of the types',
+    `"regression" in ${CONFIG_FILE} names, each with its own test roots as approved.`,
+    'Writes no report; fw verify does.',
     'Without an id it fails when no gates are set: setup is not done.',
   ],
   options: {},
@@ -58,6 +60,9 @@ export const gates = {
           }
         });
       }
+      for (const r of runRegressions(project, id)) {
+        if (r.code !== 0) failed.push({ command: regressionProblem(r), code: r.code, output: r.ac ? r.output : '' });
+      }
     }
 
     if (failed.length) {
@@ -82,6 +87,9 @@ export const verify = {
     '  1. runs the gates from config.json (and fw design lint, with a design system) and every',
     '     automated AC test, on this commit; the AC tests run with the test roots as approved',
     '     (lock.json): a helper or fixture changed since approval does not change the result;',
+    '     It also runs the AC tests of every other done feature, of the types "regression" in',
+    '     config.json names, each with its own test roots as approved: one that fails here fails',
+    '     this feature, as does another feature whose locked files changed;',
     '  2. writes report.json and report.md for this commit;',
     '  3. if they pass, the feature is unevaluated: start the feature-workflow:evaluator agent.',
     '     It checks each test against its Given/When/Then, drives the app as REFERENCES.md says,',
@@ -92,6 +100,7 @@ export const verify = {
   run({ positionals, cwd }) {
     const project = loadProject(cwd);
     const id = requireFeatureId(positionals, this.usage);
+    regressionTypes(project);
 
     const f = project.feature(id);
     const { spec } = loadSpec(project, id);
@@ -129,7 +138,10 @@ export const verify = {
       });
     });
 
-    const testsPass = gates.every((g) => g.code === 0) && results.every((r) => r.code === null || r.code === 0);
+    const regressions = runRegressions(project, id);
+
+    const testsPass = gates.every((g) => g.code === 0) && regressions.every((r) => r.code === 0)
+      && results.every((r) => r.code === null || r.code === 0);
     const acs = results.map((r) => ({ ...r, ...firstVerdict(r, testsPass) }));
     writeReport(project, id, {
       feature: id,
@@ -138,9 +150,10 @@ export const verify = {
       createdAt: new Date().toISOString(),
       gates,
       tests,
+      regressions,
       acs,
       signoffs: {},
-      evaluator: testsPass ? { ran: false, pending: true } : { ran: false, skipped: 'gates or AC tests failed' },
+      evaluator: testsPass ? { ran: false, pending: true } : { ran: false, skipped: 'gates, AC tests or earlier features\' AC tests failed' },
     });
 
     for (const ac of acs) print(`  ${ac.verdict.padEnd(11)} ${ac.id}  ${ac.reason}`);
@@ -162,7 +175,7 @@ function pick(ac) {
 /** Before the evaluator: a failed test fails; with every test passing, the evaluator decides. */
 function firstVerdict(result, testsPass) {
   if (result.code !== null && result.code !== 0) return { verdict: 'fail', reason: `test exited ${result.code}` };
-  if (!testsPass) return { verdict: 'fail', reason: 'not evaluated: a gate or another AC test failed' };
+  if (!testsPass) return { verdict: 'fail', reason: 'not evaluated: a gate, another AC test or an earlier feature\'s AC test failed' };
   return { verdict: 'pending', reason: 'waiting for the evaluator' };
 }
 
@@ -234,7 +247,8 @@ export const check = {
     '',
     'With --rerun: runs the gates and, for each feature whose report.json changed in this branch (every',
     'feature with a report when there is no base), the AC tests of the listed types that the report does',
-    'not mark failed, with the test roots as approved. Fails when one fails here: the report claimed',
+    'not mark failed, with the test roots as approved, and the earlier features\' AC tests of those types',
+    'the report says passed, each with its own approved roots. Fails when one fails here: the report claimed',
     'what this checkout does not do. The AC tests need the tools REFERENCES.md names; list only the',
     'types CI can run. It cannot re-check the evaluator\'s verdicts; the PR reviewer reads those.',
   ],
@@ -360,6 +374,33 @@ function rerun(project, ids, locks, types) {
         if (r.code !== 0) problems.push(`${id}: ${ac.id} fails here (exit ${r.code}), but its report says ${claimed.get(ac.id) ?? 'nothing'}: ${ac.run}`);
       }
     });
+    problems.push(...rerunRegressions(project, id, types));
+  }
+  return problems;
+}
+
+/** The earlier features' AC tests of `types` that id's report says passed, run here with each feature's approved roots. */
+function rerunRegressions(project, id, types) {
+  const problems = [];
+  const byFeature = new Map();
+  for (const r of readReport(project, id).regressions ?? []) {
+    if (r.ac && r.code === 0 && types.includes(r.type)) byFeature.set(r.feature, [...(byFeature.get(r.feature) ?? []), r]);
+  }
+  for (const [feature, entries] of byFeature) {
+    const lock = readLock(project, feature);
+    if (!lock) {
+      problems.push(`${id}: its report ran ${feature}'s AC tests, but ${feature} is not approved here`);
+      continue;
+    }
+    const runAll = () => {
+      for (const e of entries) {
+        const r = runShell(e.run, { cwd: project.root });
+        print(`  regr  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${feature} ${e.ac}  ${e.run}`);
+        if (r.code !== 0) problems.push(`${id}: ${feature} ${e.ac} fails here (exit ${r.code}), but ${id}'s report says it passed: ${e.run}`);
+      }
+    };
+    if (lock.tests) withApprovedTests(project, feature, lock, runAll);
+    else runAll();
   }
   return problems;
 }

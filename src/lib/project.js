@@ -27,6 +27,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   gates: [],
   /** Folders (or files) holding the tests and what they rely on: helpers, fixtures, runner config. fw approve records them; fw verify runs the AC tests with them as approved. */
   testRoots: [],
+  /** The AC types of every done feature that fw verify and fw gates <id> run again, so a feature cannot break an earlier one. [] for none. */
+  regression: ['unit', 'integration', 'e2e'],
   /** One feature per run, on the branch `<featureBranch><id>`. */
   featureBranch: 'feature/',
   /** Stop hook: on a feature branch the agent may not end its turn while the feature is unfinished. FW_LOOP=0 turns it off for one session. */

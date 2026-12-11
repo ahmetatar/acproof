@@ -16,7 +16,8 @@ Report each problem you find:
 1. **Vague or unobservable AC**: a Then that cannot be checked from outside ("works", "is fast",
    "handles errors"). Say what observable result would pin it down.
 2. **Missing behaviour**: a goal or scope item no AC covers; an edge case or error the spec lists with
-   no AC; an obvious failure path (invalid input, no permission, empty state) left undefined.
+   no AC; an obvious failure path (invalid input, no permission, empty state) left undefined; existing
+   behaviour the change touches that no AC here or test elsewhere holds.
 3. **Missing contract**: a route, payload, screen, accessibility identifier or data field a test relies
    on that the Contracts section does not name.
 4. **Wrong level**: a user-visible flow tested below e2e, or an AC typed `manual` that could be automated

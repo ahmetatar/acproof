@@ -28,7 +28,7 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 | Skill | `verify` | `fw verify`, then the evaluator |
 | Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs before approval |
 | Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `fw judge` |
-| CI | `fw check [--rerun <types>]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), reported tests pass here; every approval and changed setting listed |
+| CI | `fw check [--rerun <types>]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), reported tests (and the earlier features' tests they ran) pass here; every approval and changed setting listed |
 
 ## Overview
 
@@ -61,7 +61,7 @@ flowchart TD
         ST["fw start &lt;id&gt;<br/>implement skill"]
         G["fw gates &lt;id&gt;"]
         CODE["code + commit per slice"]
-        V["fw verify &lt;id&gt;<br/>gates + AC tests<br/>with approved test roots"]
+        V["fw verify &lt;id&gt;<br/>gates + AC tests + done features' AC tests<br/>with approved test roots"]
         RJ[("report.json / report.md<br/>for this commit + this lock")]
         ST --> G --> CODE --> V --> RJ
     end
@@ -129,7 +129,7 @@ sequenceDiagram
         A->>Hk: edit a locked file (attempt)
         Hk-->>A: BLOCKED
         A->>F: fw verify ID
-        F->>F: swap in approved test roots, run gates + AC tests, swap back
+        F->>F: swap in approved test roots, run gates + AC tests + done features' AC tests, swap back
         F-->>A: report.json: failing or unevaluated
         A->>Hk: start evaluator (prompt "Evaluate ID" only)
         Hk-->>A: allowed; SubagentStart records it
@@ -192,6 +192,7 @@ stateDiagram-v2
 | Red check | `fw approve` | a test that passes before the feature exists |
 | `lock.json` hashes | `fw status`, `fw verify`, `fw check` | a changed spec or AC test, a removed gate |
 | Approved test roots | `fw verify`, `fw gates <id>` | a weakened helper or fixture changing a verdict |
+| Done features' AC tests | `fw verify`, `fw gates <id>` | a feature that breaks an earlier one being called done |
 | Clean tree, report per commit | `fw verify`, `fw judge`, `fw status` | a verdict for code other than the committed code |
 | PreToolUse hook | every Edit/Write/Bash | edits to locked files and reports, `fw approve/reopen/signoff`, `fw judge` by the builder, `fw verify` by the evaluator |
 | PostToolUse hook | every Bash | a shell write to a locked file, lock.json, a report, Claude Code settings or the plugin, however the command names it |

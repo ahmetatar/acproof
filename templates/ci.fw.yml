@@ -28,8 +28,8 @@ jobs:
       - name: fw check
         run: fw check --base "origin/${{ github.base_ref }}" --rerun all
 
-      # Every AC test of every feature, done ones included: fw check runs only the features this branch reports on,
-      # so this step is what catches a change that breaks an earlier feature.
+      # Every AC test of every feature, on the merge result: fw verify already ran the done features' AC tests of the
+      # types "regression" in config.json names; this step runs them all here, the rest included.
       # TODO: the command that runs every test under testRoots, e2e included (start the app first if they need it).
       # Delete the step only when the gates already run every AC test, or when CI cannot run the e2e ones.
       - name: Every AC test

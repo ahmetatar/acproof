@@ -36,7 +36,7 @@ check, or move its steps into your own CI.
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
 | Approve | **human** | `/feature-workflow:approve <id>` | every AC test must fail first; spec and tests locked in `lock.json`, committed (signed, with `allowed_signers`) |
 | Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
-| Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit; then a separate agent checks each AC, drives the app and records its verdicts |
+| Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates, AC tests and the done features' AC tests on this commit; then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
 | Merge | **human** | — | reviews the feature's PR and merges it |
 
@@ -49,7 +49,7 @@ and `fw check` fails it in CI. `fw check` also lists every `lock.json` change in
 ## Files
 
 ```
-.feature-workflow/config.json   base branch, features dir, gates, testRoots, featureBranch, loop, maxIterations
+.feature-workflow/config.json   base branch, features dir, gates, testRoots, regression, featureBranch, loop, maxIterations
 .feature-workflow/allowed_signers  optional: the keys that may sign approvals and sign-offs (git's SSH format)
 docs/features/
   PLAN.md                       intent and features (### `<id>` <title>, - **Depends:**, the scope)
@@ -132,7 +132,7 @@ Nothing stores a feature's state; `fw` computes it from the files.
 | `approved` | locked, not verified | 1 |
 | `lock-broken` | a locked file changed | 1 |
 | `stale` | report is for other code, or an older approval | 1 |
-| `failing` | a gate, test or evaluator verdict failed | 1 |
+| `failing` | a gate, test, done feature's test or evaluator verdict failed | 1 |
 | `unevaluated` | tests pass; the evaluator agent has not judged yet | 1 |
 | `needs-human` | a manual AC or an evaluator question is open | 2 |
 | `done` | every AC passed for this code and this approval | 0 |
@@ -189,8 +189,8 @@ The same `fw` commands work in a terminal.
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
 | `start <id>` | switch to `feature/<id>` (created from the base) and print its state |
-| `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report |
-| `verify <id>` | gates and AC tests on this commit; writes the report for the evaluator |
+| `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report and the done features' AC tests |
+| `verify <id>` | gates, AC tests and the done features' AC tests on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
 | `check [--base <ref>] [--rerun <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; with `--rerun`, the gates and the reported AC tests pass here; lists the branch's approvals and changed settings |
@@ -242,13 +242,20 @@ The same `fw` commands work in a terminal.
   the command made with such content is reported. Content is vouched for when fw wrote it (fw keeps a ledger in
   `.git/fw-written.json`), when it matches its `lock.json` hash, when it is in the file's history on a ref that
   existed before the command (`git switch`, `git checkout --`, a rebase), or when it is what HEAD has.
+- **Earlier features stay done.** A feature is done only when it breaks none before it. `fw verify <id>` and
+  `fw gates <id>` also run the AC tests of every other done feature, of the types `"regression"` in `config.json`
+  names (default `["unit", "integration", "e2e"]`; `[]` for none), each with its own test roots as approved, and the
+  report records them: one that fails makes the feature `failing`, so the Stop hook keeps the agent on it. Another
+  feature whose locked files changed fails it too. A change an earlier AC no longer allows is a human's decision: they
+  reopen that feature and approve it again (`--allow-green` for its ACs that still pass).
 - **Re-run in CI.** `fw check --rerun <types>` runs the gates, and the AC tests of every report changed in the
-  branch that the report does not mark failed, with the approved test roots: a report that claims what the code does
-  not do fails the check. It cannot re-run the evaluator's judgement.
-- **Earlier features in CI.** `fw verify` and `--rerun` run only the feature at hand, so the CI job's "Every AC test"
-  step runs every feature's AC tests, the done ones too: a change that breaks an earlier feature fails the PR. They
-  run with the test roots as the branch has them, not as each feature approved them: the AC tests themselves are
-  locked, but a helper or fixture a later feature changed is in the PR diff for the reviewer.
+  branch that the report does not mark failed, with the approved test roots, and the earlier features' AC tests
+  the report says passed: a report that claims what the code does not do fails the check. It cannot re-run the
+  evaluator's judgement.
+- **Every AC test in CI.** The CI job's "Every AC test" step runs every feature's AC tests on the merge result,
+  the types `"regression"` leaves out included. They run with the test roots as the branch has them, not as each
+  feature approved them: the AC tests themselves are locked, but a helper or fixture a later feature changed is in
+  the PR diff for the reviewer.
 - **Signed approvals (optional, for a team with a security key or Touch ID).** `fw approve`, `fw signoff`,
   `fw reopen` and `fw design approve`/`reopen` commit what they change. With `.feature-workflow/allowed_signers`
   (git's SSH format) they sign the commit, and `fw check` fails a commit in the branch that changes a `lock.json` or
@@ -275,7 +282,11 @@ root (`package.json`, `tsconfig.json`, an `.xcodeproj`) is outside the roots unl
 history (`fetch-depth: 0`): `fw check` fails a branch whose new approval records roots it does not contain, and
 `fw verify` asks a human (exit 2). A deleted, squash-merged branch cannot re-verify an old approval.
 A lock from before test roots (no `"tests"` in `lock.json`) makes `fw verify` and `fw gates <id>` ask for a new
-approval; features already done stay done. A lock from before gates were recorded (no `"gates"`) does not check them.
+approval; features already done stay done, and a later feature runs their AC tests with the roots as they are.
+A lock from before gates were recorded (no `"gates"`) does not check them.
+What must stay unchanged is held only by tests: behaviour no AC test or gate covers, and properties nothing here
+measures (speed, memory, compatibility with a client no test plays), are not checked. The spec skill and the spec
+reviewer ask for an AC for existing behaviour a feature touches; the rest is for the PR reviewer.
 
 ## Development
 

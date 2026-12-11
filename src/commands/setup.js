@@ -43,6 +43,7 @@ export const init = {
         featuresDir,
         gates: [],
         testRoots: [],
+        regression: DEFAULT_CONFIG.regression,
         featureBranch: DEFAULT_CONFIG.featureBranch,
         loop: DEFAULT_CONFIG.loop,
         maxIterations: DEFAULT_CONFIG.maxIterations,

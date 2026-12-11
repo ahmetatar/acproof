@@ -1,12 +1,15 @@
 import { designLint, designState } from './design.js';
-import { EXIT, print, runShell, tail } from './core.js';
+import { EXIT, FwError, print, runShell, tail } from './core.js';
 import { changedSince } from './git.js';
 import { effectiveVerdict, lockHash, lockProblems, readLock, readReport } from './approval.js';
+import { CONFIG_FILE, loadSpec } from './project.js';
+import { AC_TYPES } from './schemas.js';
+import { withApprovedTests } from './testroots.js';
 
 /**
  * Where a feature stands, and the checks that decide it:
  *   state  a feature's state, computed from its files, and what moves it on
- *   gates  the project-wide commands every verification runs first
+ *   gates  the project-wide commands every verification runs first, and the done features' AC tests
  */
 
 /** @typedef {import('./project.js').Project} Project */
@@ -86,10 +89,13 @@ export function featureState(project, id, { strict = false } = {}) {
   }
 
   const gateFailures = report.gates.filter((g) => g.code !== 0).map((g) => `gate failed: ${g.command} (exit ${g.code})`);
+  const regressions = (report.regressions ?? []).filter((r) => r.code !== 0).map(regressionProblem);
   const failures = report.acs
     .filter((ac) => effectiveVerdict(report, ac) === 'fail')
     .map((ac) => `${ac.id}: ${ac.reason}`);
-  if (gateFailures.length || failures.length) return { state: 'failing', reasons: [...gateFailures, ...failures] };
+  if (gateFailures.length || regressions.length || failures.length) {
+    return { state: 'failing', reasons: [...gateFailures, ...regressions, ...failures] };
+  }
 
   if (report.acs.some((ac) => ac.verdict === 'pending')) {
     return { state: 'unevaluated', reasons: ['the tests pass; the evaluator has not judged the ACs yet'] };
@@ -149,4 +155,60 @@ export function runGates(project) {
     results.push({ command: 'fw design lint', code: problems.length ? 1 : 0, output: tail(problems.join('\n')) });
   }
   return results;
+}
+
+/**
+ * The AC types of the done features that every verification runs again (`regression` in config.json).
+ * @param {Project} project
+ * @returns {string[]}
+ */
+export function regressionTypes(project) {
+  const value = project.config.regression;
+  const automated = AC_TYPES.filter((t) => t !== 'manual');
+  if (!Array.isArray(value) || value.some((t) => !automated.includes(t))) {
+    throw new FwError(`"regression" in ${CONFIG_FILE} is a list of AC types (${automated.join(', ')}), or [] for none; it is ${JSON.stringify(value)}.`);
+  }
+  return value;
+}
+
+/**
+ * Every other feature's AC tests of the `regression` types, when that feature is done: a change that breaks one is a
+ * failure of the feature at hand. Each runs with its own feature's test roots as approved. Another feature whose
+ * locked files changed is a failure too. Prints one line each.
+ * @param {Project} project
+ * @param {string} id the feature at hand
+ * @returns {Array<{ feature: string, ac: string | null, type: string | null, run: string | null, code: number, output: string }>}
+ *   ac null: the feature's locked files changed (output says which)
+ */
+export function runRegressions(project, id) {
+  const types = regressionTypes(project);
+  const results = [];
+  for (const other of project.featureIds()) {
+    if (other === id) continue;
+    const { state, reasons } = featureState(project, other);
+    if (state === 'lock-broken') {
+      print(`  regr  FAIL  ${other}  locked files changed`);
+      results.push({ feature: other, ac: null, type: null, run: null, code: 1, output: tail(reasons.join('\n')) });
+      continue;
+    }
+    if (state !== 'done') continue;
+    const acs = loadSpec(project, other).spec.acs.filter((ac) => types.includes(ac.type));
+    if (!acs.length) continue;
+    const runAll = () => acs.map((ac) => {
+      const r = runShell(ac.run, { cwd: project.root });
+      print(`  regr  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${other} ${ac.id}  ${ac.run}`);
+      return { feature: other, ac: ac.id, type: ac.type, run: ac.run, code: r.code, output: r.code === 0 ? '' : tail(r.output) };
+    });
+    // a lock from before test roots were recorded: its feature stays done, its tests run with the roots as they are
+    const lock = readLock(project, other);
+    results.push(...(lock.tests ? withApprovedTests(project, other, lock, runAll) : runAll()));
+  }
+  return results;
+}
+
+/** A failed entry of runRegressions, as a reason. */
+export function regressionProblem(r) {
+  return r.ac
+    ? `regression: ${r.feature} ${r.ac} fails (exit ${r.code}): ${r.run}`
+    : `regression: ${r.feature}'s locked files changed: ${r.output}`;
 }

@@ -516,6 +516,156 @@ describe('verify and status', () => {
   });
 });
 
+describe('earlier features (regression)', () => {
+  /** A feature whose AC-01 test passes once `file` says on, built and judged done, report committed. */
+  const doneFeature = (id, file, options) => {
+    addFeature(repo, id, options);
+    repo.write(`tests/${id}.sh`, `grep -q on ${file}\n`);
+    const a = repo.fw(['approve', id]);
+    assert.equal(a.code, 0, a.out + a.err);
+    repo.write(file, 'on\n');
+    repo.commit(`build ${id}`);
+    assert.equal(verifyAndPass(repo, id).code, 0);
+    repo.commit(`report ${id}`);
+  };
+  /** An approved feature whose AC-01 test passes once `file` says on, not built. */
+  const approved = (id, file) => {
+    addFeature(repo, id);
+    repo.write(`tests/${id}.sh`, `grep -q on ${file}\n`);
+    const a = repo.fw(['approve', id]);
+    assert.equal(a.code, 0, a.out + a.err);
+  };
+  const setConfig = (patch) => {
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, ...patch }));
+  };
+
+  it('fw verify fails a feature whose change breaks a done feature, and passes it once fixed', () => {
+    doneFeature('core', 'core.txt');
+    approved('search', 'search.txt');
+    repo.write('search.txt', 'on\n');
+    repo.write('core.txt', 'off\n');
+    repo.commit('build search, break core');
+
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 1);
+    assert.match(v.out, /regr {2}FAIL {2}core AC-01 {2}sh tests\/core\.sh/);
+    assert.match(v.out, /search: failing/);
+    const report = JSON.parse(repo.read('docs/features/search/report.json'));
+    assert.deepEqual(report.regressions.map((r) => [r.feature, r.ac, r.type, r.code]), [['core', 'AC-01', 'integration', 1]]);
+    assert.equal(report.acs[0].verdict, 'fail', 'the evaluator is not asked while an earlier feature fails');
+    assert.match(repo.read('docs/features/search/report.md'), /\| core \| AC-01 \| integration \| 1 \|/);
+    const s = repo.fw(['status', 'search']);
+    assert.equal(s.code, 1);
+    assert.match(s.out, /regression: core AC-01 fails \(exit 1\): sh tests\/core\.sh/);
+    repo.commit('failing report');
+
+    repo.write('core.txt', 'on\n');
+    repo.commit('fix core');
+    const again = repo.fw(['verify', 'search']);
+    assert.equal(again.code, 1);
+    assert.match(again.out, /regr {2}ok {4}core AC-01/);
+    assert.match(again.out, /search: unevaluated/);
+    assert.equal(judge(repo, 'search').code, 0);
+  });
+
+  it('runs a done feature\'s tests with its own approved roots, so a weakened helper changes nothing', () => {
+    addFeature(repo, 'core');
+    repo.write('tests/lib.sh', 'grep -q on "$1"\n');
+    repo.write('tests/core.sh', 'sh tests/lib.sh core.txt\n');
+    assert.equal(repo.fw(['approve', 'core']).code, 0);
+    repo.write('core.txt', 'on\n');
+    repo.commit('build core');
+    assert.equal(verifyAndPass(repo, 'core').code, 0);
+    repo.commit('report core');
+
+    approved('search', 'search.txt');
+    repo.write('tests/lib.sh', 'exit 0\n');
+    repo.write('search.txt', 'on\n');
+    repo.write('core.txt', 'off\n');
+    repo.commit('weaken the helper, break core');
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 1);
+    assert.match(v.out, /regr {2}FAIL {2}core AC-01/);
+    assert.equal(repo.read('tests/lib.sh'), 'exit 0\n', 'the working tree\'s roots are put back');
+  });
+
+  it('skips features that are not done, and runs only the types "regression" names', () => {
+    approved('draft-ish', 'never.txt');
+    doneFeature('core', 'core.txt');
+    approved('search', 'search.txt');
+    repo.write('search.txt', 'on\n');
+    repo.commit('build search');
+    let v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 1);
+    assert.match(v.out, /search: unevaluated/, 'an approved, unbuilt feature is not a regression');
+    assert.doesNotMatch(v.out, /draft-ish/);
+    repo.commit('report');
+
+    repo.write('core.txt', 'off\n');
+    setConfig({ regression: ['unit'] });
+    repo.commit('break core, run only unit');
+    v = repo.fw(['verify', 'search']);
+    assert.match(v.out, /search: unevaluated/, 'core\'s AC is integration');
+    assert.doesNotMatch(v.out, /regr/);
+    repo.commit('report');
+
+    setConfig({ regression: ['integration'] });
+    repo.commit('run integration');
+    assert.match(repo.fw(['verify', 'search']).out, /search: failing/);
+    repo.commit('report');
+
+    setConfig({ regression: ['manual'] });
+    repo.commit('bad setting');
+    const bad = repo.fw(['verify', 'search']);
+    assert.equal(bad.code, 1);
+    assert.match(bad.err, /"regression" in \.feature-workflow\/config\.json is a list of AC types/);
+  });
+
+  it('fails when another feature\'s locked files changed', () => {
+    doneFeature('core', 'core.txt');
+    approved('search', 'search.txt');
+    repo.write('search.txt', 'on\n');
+    repo.write('tests/core.sh', 'exit 0\n');
+    repo.commit('build search, weaken core\'s test');
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 1);
+    assert.match(v.out, /regr {2}FAIL {2}core {2}locked files changed/);
+    assert.match(repo.fw(['status', 'search']).out, /regression: core's locked files changed: .*tests\/core\.sh/);
+  });
+
+  it('fw gates <id> runs the done features\' tests too', () => {
+    doneFeature('core', 'core.txt');
+    approved('search', 'search.txt');
+    assert.equal(repo.fw(['gates', 'search']).code, 0);
+    repo.write('core.txt', 'off\n');
+    const r = repo.fw(['gates', 'search']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /regression: core AC-01 fails \(exit 1\): sh tests\/core\.sh/);
+    assert.equal(repo.fw(['gates']).code, 1, 'without an id: only the gates (none set)');
+  });
+
+  it('check --rerun runs again the earlier features\' tests a report says passed', () => {
+    doneFeature('core', 'core.txt');
+    repo.git('switch', '-q', '-c', 'feature/search');
+    approved('search', 'search.txt');
+    repo.write('search.txt', 'on\n');
+    repo.commit('build search');
+    assert.equal(verifyAndPass(repo, 'search').code, 0);
+    repo.commit('report');
+    let r = repo.fw(['check', '--base', 'main', '--rerun', 'all']);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /regr {2}ok {4}core AC-01/);
+
+    repo.write('core.txt', 'off\n');
+    repo.commit('break core, keep the report');
+    r = repo.fw(['check', '--base', 'main', '--rerun', 'all']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /search: core AC-01 fails here \(exit 1\), but search's report says it passed/);
+    assert.equal(repo.fw(['check', '--base', 'main', '--rerun', 'unit']).code, 0, 'only the listed types');
+  });
+});
+
 describe('signed approvals', () => {
   // A key in allowed_signers on main, and git set up to sign with it.
   const signing = () => {

@@ -12,6 +12,7 @@ The ACs in `spec.md` are the only definition of done. After `fw approve` they an
 3. One ``### `AC-NN` <behaviour>`` per observable behaviour, with Type, Tests, Run and **Given** / **When** / **Then** steps, one paragraph each (`fw card spec` prints the format). Then is something you can see from outside: text on screen, status and body, a stored record.
    Cover every scope item and every edge case listed. Prefer `e2e` for anything a user sees; `manual` only for what no tool here can drive.
    Never write an AC that a later feature would make false (that something does not exist yet).
+   When the feature changes code whose behaviour no test holds yet (code from before the workflow), write an AC that this behaviour stays as it is, for each part the change touches.
    With a design system, Contracts names the semantic tokens a visible result depends on ("the error text uses `color.feedback.danger`"), never a raw value; a token that does not exist is a question for the human (design skill).
 4. Write each AC's test now, before the code, using only what the Contracts section names (routes, accessibility identifiers, data-testid). The test performs the When and asserts the full Then. `Run` runs just that test.
    Put the tests and everything they rely on (helpers, fixtures, seed data, runner config) under the `testRoots` in `config.json`. `fw approve` records the roots; `fw verify` always runs the AC tests with them as approved.

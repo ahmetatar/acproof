@@ -317,6 +317,15 @@ export function renderReport(r) {
     for (const [root, entry] of Object.entries(r.tests)) out.push(`| \`${root}\` | ${entry ? `\`${entry.object}\`` : 'absent'} |`);
     out.push('');
   }
+  if (r.regressions?.length) {
+    out.push('## Earlier features (their AC tests, run again)', '', '| Feature | AC | Type | Exit |', '|---|---|---|---|');
+    for (const g of r.regressions) out.push(`| ${g.feature} | ${g.ac ?? 'locked files changed'} | ${g.type ?? '—'} | ${g.code} |`);
+    for (const g of r.regressions.filter((x) => x.code !== 0)) {
+      out.push('', `### ${g.feature} ${g.ac ?? '(locked files)'}`, '', g.run ? `\`${g.run}\` → exit ${g.code}` : 'Its locked files changed:');
+      if (g.output) out.push('', '```', g.output, '```');
+    }
+    out.push('');
+  }
   out.push('## Acceptance criteria', '', '| AC | Type | Test exit | Verdict |', '|---|---|---|---|');
   for (const ac of r.acs) {
     out.push(`| ${ac.id} | ${ac.type} | ${ac.code ?? '—'} | ${effectiveVerdict(r, ac)} |`);
