@@ -8,7 +8,7 @@ description: 'Turn what the user wants to build into PLAN.md: the intent, the fe
 `<features-dir>/PLAN.md` holds the intent and the features. `fw plan` checks it and prints the build order; `fw next` prints what can be worked on now.
 
 1. Write the human's description under `## Intent` in their words. Do not summarise or improve it.
-2. Split it into features: each one PR that can be verified on its own, small enough to spec in one session. One `## <id>: <title>` section each, with `- Depends on:` (ids or `—`) and `- Scope:` (one or two lines).
+2. Split it into features: each one PR that can be verified on its own, small enough to spec in one session. One ``### `<id>` <title>`` each under `## Features`, with `- **Depends:**` (ids, left out when none) and the scope in one or two lines. `fw card plan` prints the format.
    The skeleton, gates and `REFERENCES.md` come from setup (setup skill), not from a feature: in a project without code, run setup first. Put the end-to-end flows across features in a last feature that depends on them.
 3. Add no feature the intent does not ask for. Anything you think is missing is a question for the human, not a feature.
 4. Run `fw plan` until it is clean. Show the human the order and ask the open questions; their answers go into the plan.

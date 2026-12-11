@@ -9,7 +9,7 @@ The ACs in `spec.md` are the only definition of done. After `fw approve` they an
 
 1. `fw new <id>` (with a plan, the id comes from `fw next`). It switches to `feature/<id>`, creating it from the base branch: the spec, its build and its PR share one branch. Read the plan entry, the specs of the features it depends on, and `REFERENCES.md`.
 2. Fill `spec.md` with the human: goal, scope, contracts, edge cases, stop-and-ask. Ask for what you cannot know; never invent a business rule.
-3. One `## AC-NN: <behaviour>` per observable behaviour, with Type, Test, Run and Given / When / Then. Then is something you can see from outside: text on screen, status and body, a stored record.
+3. One ``### `AC-NN` <behaviour>`` per observable behaviour, with Type, Tests, Run and **Given** / **When** / **Then** steps, one paragraph each (`fw card spec` prints the format). Then is something you can see from outside: text on screen, status and body, a stored record.
    Cover every scope item and every edge case listed. Prefer `e2e` for anything a user sees; `manual` only for what no tool here can drive.
    Never write an AC that a later feature would make false (that something does not exist yet).
    With a design system, Contracts names the semantic tokens a visible result depends on ("the error text uses `color.feedback.danger`"), never a raw value; a token that does not exist is a question for the human (design skill).

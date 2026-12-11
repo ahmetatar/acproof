@@ -1,0 +1,23 @@
+{
+  "feature": "create-order",
+  "approvedBy": "Example Human",
+  "approvedAt": "2026-12-11T10:49:36.898Z",
+  "files": {
+    "docs/features/create-order/spec.md": "702d091ef8458b62eceb1b535d8ce1b922c8dd9d47572ab1693eed615eaa6e5b",
+    "tests/create-order/create.test.js": "b4e501fa21ce5789789a7b5611777ac9bd0616ce08e6090674abb6f227ed544b",
+    "tests/create-order/invalid.test.js": "b88f82346583c1d1321974b7952864185d797ddef35c928638897018112dfc8c"
+  },
+  "tests": {
+    "tests": {
+      "mode": "040000",
+      "object": "f22b3e387a4453c3669d97c9844c01a2e47e9bce"
+    }
+  },
+  "gates": [
+    "node --test tests/"
+  ],
+  "redExitCodes": {
+    "AC-01": 1,
+    "AC-02": 1
+  }
+}

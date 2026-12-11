@@ -31,7 +31,7 @@ check, or move its steps into your own CI.
 |---|---|---|---|
 | Design (UI) | agent + human | `fw design init`, `fw design build`, `fw design lint` | `docs/design`: tokens chosen with the human, code generated from them |
 | Approve design | **human** | `/feature-workflow:design-approve` | tokens, `DESIGN.md` and generated code locked and committed; features can be approved now |
-| Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends on`, build order |
+| Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends`, build order |
 | Spec | agent + human | `fw new <id>`, `fw lint <id>` | on `feature/<id>`: `spec.md` with ACs, and each AC's test written before the code |
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
 | Approve | **human** | `/feature-workflow:approve <id>` | every AC test must fail first; spec and tests locked in `lock.json`, committed (signed, with `allowed_signers`) |
@@ -52,30 +52,38 @@ and `fw check` fails it in CI. `fw check` also lists every `lock.json` change in
 .feature-workflow/config.json   base branch, features dir, gates, testRoots, featureBranch, loop, maxIterations
 .feature-workflow/allowed_signers  optional: the keys that may sign approvals and sign-offs (git's SSH format)
 docs/features/
-  PLAN.md                       intent and features (## <id>: <title>, - Depends on:, - Scope:)
+  PLAN.md                       intent and features (### `<id>` <title>, - **Depends:**, the scope)
   REFERENCES.md                 how to build, start, drive and stop the app; the evaluator reads it
-  <id>/spec.md                  goal, scope, contracts, edge cases, ## AC-NN sections   (locked)
-  <id>/tasks.md                 the agent's build plan; not locked
-  <id>/progress.md              the agent's notes between sessions: did, state, next, blocked on, shortcuts;
-                                not locked; entries are only added
+  <id>/spec.md                  goal, scope, contracts, edge cases, ### `AC-NN` criteria   (locked)
+  <id>/tasks.md                 the agent's build plan (`T-NN` checkboxes, each Covers its ACs); not locked
+  <id>/progress.md              the agent's notes between sessions, one ## <date> <time> entry each: Did, State,
+                                Next, Blocked on, Shortcuts; not locked; entries are only added
   <id>/lock.json                sha256 of spec.md and every AC test; one git object per test root;
                                 the gates                                              (written by fw approve)
   <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge;
                                 committed after every run, so git keeps each one)
 ```
 
-An AC:
+Every one of these documents is typed Markdown ([typed-markdown](https://github.com/ahmetatar/typed-markdown),
+vendored in `vendor/`): `fw card <plan|spec|tasks|progress|design>` prints its format, and `fw lint` reports each
+problem with its line and column. The hook does the same right after the agent writes one. An AC:
 
 ```markdown
-## AC-01: Guest finds an order by its id
-- Type: e2e                     # e2e | integration | unit | manual
-- Test: `tests/e2e/order-search.spec.ts`
-- Run: `npx playwright test tests/e2e/order-search.spec.ts`
+### `AC-01` Guest finds an order by its id
 
-Given an order 1001 exists and I am on /orders
-When I type 1001 into [data-testid=order-search] and press Enter
-Then the row for order 1001 is shown with status "Shipped"
+- **Type:** `e2e`
+- **Tests:** `tests/e2e/order-search.spec.ts`
+- **Run:** `npx playwright test tests/e2e/order-search.spec.ts`
+
+**Given** an order 1001 exists and I am on /orders
+
+**When** I type 1001 into [data-testid=order-search] and press Enter
+
+**Then** the row for order 1001 is shown with status "Shipped"
 ```
+
+Type is `e2e`, `integration`, `unit` or `manual`; every AC but a manual one names its tests, and its Run includes
+each of them.
 
 `manual` ACs (real device, real payment) are never passed by the evaluator: a human checks them and
 types `/feature-workflow:signoff <id> <AC> --note "..."`.
@@ -87,7 +95,7 @@ cannot change it afterwards.
 
 ```
 docs/design/
-  DESIGN.md       intent, ## Outputs, ## Contrast, ## Forbidden, ## Allowed             (locked)
+  DESIGN.md       intent, ## Outputs, then tables: ## Contrast, ## Forbidden, ## Allowed  (locked)
   tokens.json     W3C design tokens: palette, semantic colors (light/dark), typography,
                   spacing, radius, motion; the only source of these values               (locked)
   specimen.html   every token and contrast check on one page, for the human              (generated, locked)
@@ -102,7 +110,7 @@ docs/design/
 - **Locked.** `fw design approve` (human only) locks it; `fw approve <id>` refuses features until then. The hook
   blocks edits to the locked files and to `config.json` (so `"design"` cannot be switched off); a changed file makes
   the feature being built `lock-broken`. `fw design reopen` (human only) unlocks it.
-- **Used, not bypassed.** `## Forbidden` lists raw values as `glob` + regex (defaults per target: `Color(red:`,
+- **Used, not bypassed.** `## Forbidden` lists raw values as `glob` + regex rows (a `|` in a cell is `\|`) (defaults per target: `Color(red:`,
   `.foregroundStyle(.red)`, `.font(.system(`, `.padding(16)`, `#ff0000`, `margin: 12px`, Tailwind `bg-[#…]`).
   `fw design lint` fails each match outside the design system and `## Allowed`, by file and line. `fw verify` runs it
   as a gate; `fw check` runs it in CI and lists each design approval in the branch, and a changed `"design"` setting.
@@ -175,7 +183,8 @@ The same `fw` commands work in a terminal.
 | `plan` | check PLAN.md (ids, dependencies, cycles); print the build order and states |
 | `next` | features whose dependencies are done, and what each needs |
 | `new <id>` | switch to `feature/<id>` (created from the base), feature folder from the templates |
-| `lint [<id>...]` | structure of PLAN.md and specs: fields, leftover template text, tokens the design system lacks |
+| `card <kind>` | the format of PLAN.md, spec.md, tasks.md, progress.md or DESIGN.md, with an example |
+| `lint [<id>...]` | structure of PLAN.md, specs, tasks.md and progress.md, by line and column; tokens the design system lacks |
 | `approve <id>` | human: red check, then lock |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
@@ -272,20 +281,23 @@ approval; features already done stay done. A lock from before gates were recorde
 
 `npm test` (Node's test runner; each CLI test builds a throwaway git repo). Tests play the evaluator by piping
 `{"verdicts": [...]}` into `fw judge`.
+`node test/example/build.mjs` runs the whole workflow on a small Node API and writes every fw output it printed to
+[test/example/RUN.md](test/example/RUN.md), and the finished project to `test/example/orders-api/`.
 
 ```
 bin/fw.js                 entry point (npm)
 bin/fw                    entry point on the agent's PATH (plugin bin/)
 src/cli.js                argument parsing, dispatch, help
 src/commands/setup.js     fw init, new, start
-src/commands/info.js      fw status, next, plan, lint
+src/commands/info.js      fw status, next, plan, card, lint
 src/commands/approval.js  fw approve, reopen, signoff (human only)
 src/commands/verify.js    fw gates, verify, judge, check
 src/commands/design.js    fw design and its subcommands
 src/commands/hook.js      fw hook (Claude Code's hooks)
 src/lib/core.js           exit codes and errors, console output, shell commands, templates
 src/lib/project.js        config.json, the project and its feature paths, loading the plan and specs
-src/lib/docs.js           Markdown helpers, spec.md and PLAN.md
+src/lib/schemas.js        the documents' typed-markdown schemas, the AC rules
+src/lib/docs.js           spec.md and PLAN.md: read, lint, build order
 src/lib/approval.js       lock.json, signed human commits, the report, the evaluator's verdicts
 src/lib/state.js          a feature's state, and the gates
 src/lib/guard.js          the Bash guard, and the record of evaluators started the allowed way
@@ -300,4 +312,5 @@ skills/                   setup, design, plan, spec, implement, verify
 skills/setup/stacks/      stack contracts: tools, layout, gates and REFERENCES per project type (ios, node-api)
 agents/                   spec-reviewer.md, evaluator.md
 hooks/hooks.json
+vendor/typed-markdown/    typed-markdown, bundled (its README says how to update it)
 ```

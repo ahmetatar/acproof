@@ -1,0 +1,13 @@
+{
+  "base": "main",
+  "featuresDir": "docs/features",
+  "gates": [
+    "node --test tests/"
+  ],
+  "testRoots": [
+    "tests"
+  ],
+  "featureBranch": "feature/",
+  "loop": true,
+  "maxIterations": 10
+}

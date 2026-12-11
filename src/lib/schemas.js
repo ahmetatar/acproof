@@ -65,6 +65,12 @@ export function schemas() {
             heading: heading(3, { id: token(FEATURE_ID), title: text({ example: 'Look up an order' }) }),
             fields: fields({ Depends: refs('plan', { example: ['orders'] }) }).optional(),
             body: prose({ example: 'GET /orders/:id returns the order, 404 for an unknown id.' }),
+            example: {
+              id: 'create-order',
+              title: 'Create an order',
+              Depends: ['orders'],
+              body: 'POST /orders validates the body, stores the order and returns it with its new id.',
+            },
           }),
         ),
       }),

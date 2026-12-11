@@ -16,6 +16,7 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 |---|---|---|
 | CLI | `fw` (`bin/fw`, `src/commands/*.js`) | everything code can check: order, hashes, test runs, exit codes |
 | Hook | `PreToolUse` → `fw hook` | blocks edits to locked files, Claude Code settings (beyond permissions) and the plugin, human-only commands, an evaluator started with anything but `Evaluate <id>`, `SendMessage` to it, `fw judge` outside it; before a Bash command, records the guarded files |
+| Hook | `PostToolUse` (Write, Edit, MultiEdit) → `fw hook` | after the agent writes PLAN.md, a spec, tasks.md, progress.md or DESIGN.md, shows it what `fw lint` finds, by line and column |
 | Hook | `PostToolUse`, `PostToolUseFailure` → `fw hook` | after a Bash command, puts back any guarded file it changed to content fw did not write (settings: all but permissions) |
 | Hook | `SubagentStart` → `fw hook` | records an evaluator started the allowed way; only it may run `fw judge` |
 | Hook | `SessionStart` → `fw hook` | records the session's starting HEAD and time (`.git/fw-session`) |
