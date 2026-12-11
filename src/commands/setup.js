@@ -137,7 +137,8 @@ export const newFeature = {
     print(`${BRANCH_ACTION[action]} ${branch}.`);
     if (project.exists(f.spec)) throw new FwError(`${f.spec} already exists on ${branch}.`);
 
-    const vars = { id, title: values.title || planned?.title || id, scope: planned?.scope || '' };
+    // The scope goes into a comment in the template: a `-->` in it would end the comment early.
+    const vars = { id, title: values.title || planned?.title || id, scope: (planned?.scope || '').replaceAll('-->', '-- >') };
     mkdirSync(project.abs(f.dir), { recursive: true });
     writeFileSync(project.abs(f.spec), renderTemplate('feature/spec.md', vars));
     for (const [rel, name] of [[f.tasks, 'tasks.md'], [f.progress, 'progress.md']]) {

@@ -2,27 +2,47 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { lostLines } from '../src/commands/hook.js';
 import { parseVerdicts } from '../src/lib/approval.js';
-import { buildOrder, field, parsePlan, parseSpec, validatePlan } from '../src/lib/docs.js';
+import { buildOrder, isUnwritten, parsePlan, parseSpec, validatePlan } from '../src/lib/docs.js';
 import { acProblems } from '../src/lib/schemas.js';
 
-describe('markdown', () => {
-  it('reads plain and bold list fields, without backticks', () => {
-    assert.equal(field('- Run: `npm test`', 'Run'), 'npm test');
-    assert.equal(field('- **Run:** `npm test`', 'Run'), 'npm test');
-    assert.equal(field('- Other: x', 'Run'), null);
-  });
-
-});
-
 describe('plan', () => {
-  it('keeps file order among independent features', () => {
-    const plan = parsePlan('## b: B\n- Depends on: —\n\n## a: A\n- Depends on: none\n\n## c: C\n- Depends on: a, b\n');
-    assert.deepEqual(validatePlan(plan), []);
-    assert.deepEqual(buildOrder(plan).map((f) => f.id), ['b', 'a', 'c']);
+  /** A plan with these feature entries. */
+  const plan = (...entries) => `# Plan\n\n## Intent\n\nAn app.\n\n## Features\n\n${entries.join('\n\n')}\n`;
+  const entry = (id, deps = []) => `### \`${id}\` ${id.toUpperCase()}\n\n${deps.length ? `- **Depends:** ${deps.map((d) => `\`${d}\``).join(', ')}\n\n` : ''}Scope of ${id}.`;
+
+  it('reads each feature: id, title, dependencies and scope', () => {
+    assert.deepEqual(parsePlan(plan(entry('a'), entry('b', ['a']))), {
+      features: [
+        { id: 'a', title: 'A', dependsOn: [], scope: 'Scope of a.' },
+        { id: 'b', title: 'B', dependsOn: ['a'], scope: 'Scope of b.' },
+      ],
+      errors: [],
+    });
   });
 
-  it('ignores sections that are not features', () => {
-    assert.deepEqual(parsePlan('## Intent\ntext\n## Features\n').features, []);
+  it('keeps file order among independent features', () => {
+    const p = parsePlan(plan(entry('b'), entry('a'), entry('c', ['a', 'b'])));
+    assert.deepEqual(validatePlan(p), []);
+    assert.deepEqual(buildOrder(p).map((f) => f.id), ['b', 'a', 'c']);
+  });
+
+  it('reports what typed-markdown finds with its position, then self, unknown and cyclic dependencies', () => {
+    assert.deepEqual(validatePlan(parsePlan(plan(entry('a', ['a']), entry('b', ['c', 'ghost']), entry('c', ['b'])))), [
+      'a: depends on itself',
+      'b: depends on ghost, which is not in the plan',
+      'dependency cycle: b -> c -> b',
+    ]);
+    assert.deepEqual(validatePlan(parsePlan(plan(entry('a'), entry('b', ['a'])).replace('**Depends:**', '**Depend:**'))), [
+      '15:3 unknown field "Depend". Did you mean "Depends"? (unknown-field)',
+    ]);
+  });
+
+  it('is not written yet only without features and with nothing wrong but sections to fill in', () => {
+    const template = '# Plan\n\n## Intent\n\n<!-- the human\'s words -->\n\n## Features\n\n<!-- one ### entry per feature -->\n';
+    assert.equal(isUnwritten(parsePlan(template)), true);
+    assert.equal(isUnwritten(parsePlan(plan(entry('a')).replace('Scope of a.', ''))), false, 'a feature');
+    assert.equal(isUnwritten(parsePlan('# Plan\n\n## Intent\n\nAn app.\n\n## Features\n')), true, 'no features yet');
+    assert.equal(isUnwritten(parsePlan('# Plan\n\n## Intent\n\nAn app.\n\n## core: Core\n- Depends on: —\n')), false, 'the old format is an error, not an empty plan');
   });
 });
 

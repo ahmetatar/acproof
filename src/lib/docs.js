@@ -1,8 +1,8 @@
-import { ID_PATTERN, schemas, tmd } from './schemas.js';
+import { schemas, tmd } from './schemas.js';
 
 /**
  * The workflow's own Markdown files:
- *   markdown  small helpers for the files not yet read with typed-markdown (`## ` sections, `- Name: value` fields)
+ *   markdown  small helpers for DESIGN.md, not yet read with typed-markdown (`## ` sections, placeholders)
  *   spec      spec.md: the acceptance criteria of one feature, and its lint
  *   plan      PLAN.md: the features, their dependencies and the build order
  */
@@ -32,46 +32,12 @@ export function sections(body) {
 }
 
 /**
- * The value of a `- Name: value` list field (also `- **Name:** value`). Surrounding backticks are removed.
- * @param {string} content a section's content
- * @param {string} name
- * @returns {string | null} null when the field is not there
- */
-export function field(content, name) {
-  const re = new RegExp(`^\\s*[-*]\\s+(?:\\*\\*)?${escape(name)}:?(?:\\*\\*)?:?\\s*(.*?)\\s*$`, 'im');
-  const m = re.exec(content);
-  return m ? unquote(m[1]) : null;
-}
-
-/**
- * Comma-separated list value; "—", "-" and "none" mean empty.
- * @param {string | null} value
- * @returns {string[]}
- */
-export function listValue(value) {
-  if (value == null) return [];
-  const v = value.trim();
-  if (!v || /^(—|-|–|none)$/i.test(v)) return [];
-  return v.split(',').map((s) => unquote(s.trim())).filter(Boolean);
-}
-
-/**
  * True for template text that was never filled in, such as `<Short title>`, and for no value at all.
  * @param {string | null | undefined} value
  * @returns {boolean}
  */
 export function isPlaceholder(value) {
   return value == null || value.trim() === '' || /^<[^>]*>$/.test(value.trim());
-}
-
-/** The value without surrounding backticks. */
-function unquote(s) {
-  return s.replace(/^`(.*)`$/, '$1');
-}
-
-/** The text with every regular expression character escaped. */
-function escape(s) {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 // ── spec ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -113,9 +79,14 @@ export function parseSpec(text) {
   return {
     title: value.title?.plain ?? '',
     acs,
-    errors: errors.map((e) => ({ line: e.range.start.line, column: e.range.start.column, code: e.code, message: e.message })),
+    errors: errors.map(brief),
     tokenRefs,
   };
+}
+
+/** A typed-markdown error as fw reports it. */
+function brief(e) {
+  return { line: e.range.start.line, column: e.range.start.column, code: e.code, message: e.message };
 }
 
 /**
@@ -155,39 +126,43 @@ export function lintSpec(spec, { hasReferences, tokens = null }) {
 // ── plan ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * PLAN.md: every `## <id>: <title>` section is a feature with `- Depends on:` and `- Scope:`.
- * Other sections (`## Intent`, notes) are ignored.
+ * PLAN.md, read with typed-markdown against the plan schema (`fw card plan`): `## Intent`, then `## Features` with
+ * one `### \`<id>\` <title>` entry per feature, an optional **Depends:** field and the scope as its text.
  * @param {string} text
- * @returns {{ features: Array<{ id: string, title: string, dependsOn: string[], scope: string }> }}
+ * @returns {{
+ *   features: Array<{ id: string, title: string, dependsOn: string[], scope: string }>,
+ *   errors: Array<{ line: number, column: number, code: string, message: string }>,
+ * }} features: the entries that read (an entry whose heading has an error is left out); scope: its Markdown
  */
 export function parsePlan(text) {
-  const features = [];
-  for (const s of sections(text)) {
-    const m = /^([^\s:]+):\s*(.+)$/.exec(s.heading);
-    if (!m) continue;
-    features.push({
-      id: m[1],
-      title: m[2],
-      dependsOn: listValue(field(s.content, 'Depends on')),
-      scope: field(s.content, 'Scope') || '',
-    });
-  }
-  return { features };
+  const { value, errors } = tmd.read(text, schemas().plan);
+  const features = (value.Features ?? []).map((f) => ({
+    id: f.id,
+    title: f.title?.plain ?? '',
+    dependsOn: f.Depends ?? [],
+    scope: f.body?.md ?? '',
+  }));
+  return { features, errors: errors.map(brief) };
 }
 
 /**
- * Problems that make the plan unusable: bad or repeated ids, unknown dependencies, cycles.
+ * True for a plan not written yet: no features, and nothing wrong but sections still to fill in (fw init writes it so).
  * @param {ReturnType<typeof parsePlan>} plan
- * @returns {string[]} empty for a valid plan
+ * @returns {boolean}
+ */
+export function isUnwritten(plan) {
+  return plan.features.length === 0 && plan.errors.every((e) => e.code === 'empty-value');
+}
+
+/**
+ * Problems that make the plan unusable: what typed-markdown reports, then dependencies on itself or on a feature not
+ * in the plan, and cycles.
+ * @param {ReturnType<typeof parsePlan>} plan
+ * @returns {string[]} `line:column message (code)` or `<id>: message`; empty for a valid plan
  */
 export function validatePlan(plan) {
-  const errors = [];
-  const ids = new Set();
-  for (const f of plan.features) {
-    if (!ID_PATTERN.test(f.id)) errors.push(`${f.id}: an id is lowercase letters, digits and dashes`);
-    if (ids.has(f.id)) errors.push(`${f.id}: listed twice`);
-    ids.add(f.id);
-  }
+  const errors = plan.errors.map((e) => `${e.line}:${e.column} ${e.message} (${e.code})`);
+  const ids = new Set(plan.features.map((f) => f.id));
   for (const f of plan.features) {
     for (const d of f.dependsOn) {
       if (d === f.id) errors.push(`${f.id}: depends on itself`);

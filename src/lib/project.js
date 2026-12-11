@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { FwError, UsageError } from './core.js';
 import { designPaths } from './design.js';
-import { lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
+import { isUnwritten, lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
 import { repoRoot } from './git.js';
 import { loadTokens } from './tokens.js';
 
@@ -183,13 +183,14 @@ function resolveReal(abs) {
 /**
  * The project's plan. Throws on an invalid plan.
  * @param {Project} project
- * @returns {ReturnType<typeof parsePlan> | null} null when there is no PLAN.md or it lists no features
+ * @returns {ReturnType<typeof parsePlan> | null} null when there is no PLAN.md, or it lists no features and has
+ *   nothing wrong but sections still to fill in
  */
 export function loadPlan(project) {
   const text = project.read(project.planPath);
   if (text == null) return null;
   const plan = parsePlan(text);
-  if (plan.features.length === 0) return null;
+  if (isUnwritten(plan)) return null;
   const errors = validatePlan(plan);
   if (errors.length) throw new FwError(`${project.planPath} is invalid (fw plan shows why):\n${errors.map((e) => `  - ${e}`).join('\n')}`);
   return plan;

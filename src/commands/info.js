@@ -1,6 +1,6 @@
 import { DESIGN_NEXT, designState } from '../lib/design.js';
 import { EXIT, UsageError, bullets, print, printJson, table, warn } from '../lib/core.js';
-import { buildOrder, parsePlan, validatePlan } from '../lib/docs.js';
+import { buildOrder, isUnwritten, parsePlan, validatePlan } from '../lib/docs.js';
 import { loadPlan, loadProject, loadSpec, specErrors } from '../lib/project.js';
 import { KINDS, formatCard } from '../lib/schemas.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
@@ -148,9 +148,9 @@ export const plan = {
       return EXIT.NOT_DONE;
     }
     const plan = parsePlan(text);
-    const errors = validatePlan(plan);
+    const errors = isUnwritten(plan) ? [] : validatePlan(plan);
     if (errors.length) {
-      warn(`${project.planPath} has problems:`, ...bullets(errors));
+      warn(`${project.planPath} has problems:`, ...bullets(errors.map((e) => located(project.planPath, e))));
       return EXIT.NOT_DONE;
     }
     const rows = buildOrder(plan).map((f) => ({ ...f, state: featureState(project, f.id).state }));
@@ -159,7 +159,7 @@ export const plan = {
       return EXIT.OK;
     }
     if (rows.length === 0) {
-      print(`${project.planPath} lists no features yet (## <id>: <title>).`);
+      print(`${project.planPath} lists no features yet (the format: fw card plan).`);
       return EXIT.OK;
     }
     print(...table([
@@ -211,13 +211,14 @@ export const lint = {
 
     if (positionals.length === 0) {
       const text = project.read(project.planPath);
-      if (text != null) problems.push(...validatePlan(parsePlan(text)).map((e) => `${project.planPath}: ${e}`));
+      const plan = text == null ? null : parsePlan(text);
+      if (plan && !isUnwritten(plan)) problems.push(...validatePlan(plan).map((e) => located(project.planPath, e)));
     }
     const ids = positionals.length ? positionals : project.featureIds();
     for (const id of ids) {
       try {
         const { spec } = loadSpec(project, id);
-        problems.push(...specErrors(project, id, spec).map((e) => (/^\d+:\d+ /.test(e) ? `${project.feature(id).spec}:${e}` : `${id}: ${e}`)));
+        problems.push(...specErrors(project, id, spec).map((e) => located(project.feature(id).spec, e, id)));
       } catch (e) {
         problems.push(`${id}: ${e.message}`);
       }
@@ -231,3 +232,13 @@ export const lint = {
     return EXIT.OK;
   },
 };
+
+/**
+ * A problem with where it is: `file:line:column message` when it has a position, else `<where>: message`.
+ * @param {string} file repo-relative path
+ * @param {string} problem `line:column message`, or a message
+ * @param {string} [where] what a problem without a position is about (default: the file)
+ */
+function located(file, problem, where = file) {
+  return /^\d+:\d+ /.test(problem) ? `${file}:${problem}` : `${where}: ${problem}`;
+}

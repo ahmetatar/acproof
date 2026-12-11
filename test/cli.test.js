@@ -16,18 +16,26 @@ const PLAN = `# Plan
 
 An app.
 
-## ui: User interface
-- Depends on: api
-- Scope: screens
+## Features
 
-## api: API
-- Depends on: core
-- Scope: endpoints
+### \`ui\` User interface
 
-## core: Core
-- Depends on: —
-- Scope: data
+- **Depends:** \`api\`
+
+Screens.
+
+### \`api\` API
+
+- **Depends:** \`core\`
+
+Endpoints.
+
+### \`core\` Core
+
+Data.
 `;
+/** A plan with the one feature search. */
+const SEARCH_PLAN = '# Plan\n\n## Intent\n\nAn app.\n\n## Features\n\n### `search` Search\n\nSearch.\n';
 
 describe('help', () => {
   it('lists every command and documents each one', () => {
@@ -123,11 +131,38 @@ describe('plan', () => {
   });
 
   it('reports cycles and unknown dependencies', () => {
-    repo.write('docs/features/PLAN.md', PLAN.replace('- Depends on: —', '- Depends on: ui, ghost'));
-    const r = repo.fw(['plan']);
+    repo.write('docs/features/PLAN.md', PLAN.replace('### `core` Core\n', '### `core` Core\n\n- **Depends:** `ui`, `ghost`\n'));
+    let r = repo.fw(['plan']);
     assert.equal(r.code, 1);
-    assert.match(r.err, /depends on ghost, which is not in the plan/);
-    assert.match(r.err, /dependency cycle/);
+    assert.equal(r.err, [
+      'docs/features/PLAN.md has problems:',
+      '  - docs/features/PLAN.md: core: depends on ghost, which is not in the plan',
+      '  - docs/features/PLAN.md: dependency cycle: ui -> api -> core -> ui',
+      '',
+    ].join('\n'));
+    repo.write('docs/features/PLAN.md', PLAN.replace('**Depends:** `core`', '**Depend:** `core`'));
+    r = repo.fw(['plan']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /^  - docs\/features\/PLAN\.md:17:3 unknown field "Depend"\. Did you mean "Depends"\? \(unknown-field\)$/m);
+    assert.equal(repo.fw(['next']).code, 1, 'every command that reads the plan stops on it');
+    assert.equal(repo.fw(['lint']).code, 1);
+  });
+
+  it('new puts the plan\'s scope in the spec\'s Goal comment, even a scope with -->', () => {
+    repo.write('docs/features/PLAN.md', PLAN.replace('Data.', 'Data --> store.'));
+    assert.equal(repo.fw(['new', 'core']).code, 0);
+    assert.match(repo.read('docs/features/core/spec.md'), /The plan's scope: Data -- > store\. -->$/m);
+    const r = repo.fw(['lint', 'core']);
+    assert.doesNotMatch(r.err, /comment/, 'the comment is still one comment');
+    assert.match(r.err, /the section "Goal" is empty \(empty-value\)/);
+  });
+
+  it('a plan not written yet (as fw init leaves it) is no plan, not a broken one', () => {
+    assert.match(repo.read('docs/features/PLAN.md'), /^<!-- What the app is/m, 'the template from fw init');
+    assert.deepEqual(repo.fw(['plan']), { code: 0, out: 'docs/features/PLAN.md lists no features yet (the format: fw card plan).\n', err: '' });
+    assert.deepEqual(repo.fw(['next']), { code: 0, out: 'No features in docs/features/PLAN.md yet.\n', err: '' });
+    assert.deepEqual(repo.fw(['lint']), { code: 0, out: 'Clean (0 features).\n', err: '' });
+    assert.equal(repo.fw(['new', 'search']).code, 0, 'without a plan any id goes');
   });
 
   it('next offers only features whose dependencies are done', () => {
@@ -141,6 +176,7 @@ describe('plan', () => {
     assert.equal(repo.fw(['new', 'ghost']).code, 1);
     assert.equal(repo.fw(['new', 'core']).code, 0);
     assert.match(repo.read('docs/features/core/spec.md'), /^# Core$/m);
+    assert.match(repo.read('docs/features/core/spec.md'), /The plan's scope: Data\. -->$/m);
     assert.match(repo.read('docs/features/core/progress.md'), /^# Progress — core$/m);
   });
 });
@@ -447,7 +483,7 @@ describe('verify and status', () => {
   });
 
   it('status without an id summarises the plan', () => {
-    repo.write('docs/features/PLAN.md', '# Plan\n\n## search: Search\n- Depends on: —\n');
+    repo.write('docs/features/PLAN.md', SEARCH_PLAN);
     approvedFeature(repo);
     assert.equal(repo.fw(['status']).code, 1);
     repo.write('feature.txt', 'on\n');
@@ -695,7 +731,7 @@ describe('lock', () => {
   });
 
   it('a done feature stays done when a later feature changes a helper it shares', () => {
-    repo.write('docs/features/PLAN.md', '# Plan\n\n## search: Search\n- Depends on: —\n');
+    repo.write('docs/features/PLAN.md', SEARCH_PLAN);
     withHelper();
     repo.write('feature.txt', 'on\n');
     repo.commit();
