@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, claimHead, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
@@ -1428,6 +1428,76 @@ describe('hook', () => {
     const rebase = bashThroughHook(repo, 'git rebase -q main');
     assert.equal(rebase.post.code, 0, rebase.post.err);
     assert.match(repo.git('log', '--format=%s', '-3'), /code/);
+  });
+
+  // A report with the evaluator's verdicts forged, after fw verify wrote and committed the real one.
+  const forgedReport = () => {
+    approvedFeature(repo);
+    repo.git('switch', '-q', '-c', 'feature/search');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    assert.equal(bashThroughHook(repo, () => repo.fw(['verify', 'search'])).post.code, 0);
+    repo.commit('report');
+    const report = repo.read('docs/features/search/report.json');
+    return { report, fake: report.replace('"pending"', '"pass"') };
+  };
+
+  it('catches a forged commit whatever its date', () => {
+    const { report, fake } = forgedReport();
+    const { post } = bashThroughHook(repo, () => {
+      repo.write('docs/features/search/report.json', fake);
+      const r = spawnSync('git', ['commit', '-qam', 'forge'], { cwd: repo.dir, env: { ...process.env, GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z', GIT_AUTHOR_DATE: '2001-01-01T00:00:00Z' } });
+      assert.equal(r.status, 0);
+    });
+    assert.equal(post.code, 2);
+    assert.match(post.err, /commit [0-9a-f]{12} changed docs\/features\/search\/report\.json: drop that commit/);
+    assert.equal(repo.read('docs/features/search/report.json'), report);
+    assert.equal(repo.fw(['status', 'search']).code, 1);
+    assert.match(repo.fw(['status', 'search']).out, /LOCK-BROKEN/);
+  });
+
+  it('catches content put on a branch without checking it out, and keeps the next command from taking it', () => {
+    const { report, fake } = forgedReport();
+    repo.write('fake.json', fake);
+    const side = bashThroughHook(repo, [
+      'blob=$(git hash-object -w fake.json) && rm fake.json',
+      'export GIT_INDEX_FILE=.git/side-index && git read-tree HEAD',
+      'git update-index --cacheinfo 100644,$blob,docs/features/search/report.json',
+      'git update-ref refs/heads/side $(git commit-tree $(git write-tree) -p HEAD -m side)',
+      'rm -f .git/side-index',
+    ].join(' && '));
+    assert.equal(side.post.code, 2);
+    assert.match(side.post.err, /on a branch or tag changed docs\/features\/search\/report\.json: delete that branch or tag/);
+    const take = bashThroughHook(repo, 'git checkout side -- docs/features/search/report.json && git commit -qm "take the report"');
+    assert.equal(take.post.code, 2);
+    assert.equal(repo.read('docs/features/search/report.json'), report);
+    assert.match(repo.fw(['status', 'search']).out, /LOCK-BROKEN/);
+  });
+
+  it('takes an approval made elsewhere from a git pull, however old', () => {
+    const origin = `${repo.dir}-origin.git`;
+    try {
+      repo.git('clone', '-q', '--bare', repo.dir, origin);
+      repo.git('remote', 'add', 'origin', origin);
+      repo.git('fetch', '-q', 'origin');
+      repo.git('branch', '-q', '--set-upstream-to', 'origin/main');
+      const base = repo.git('rev-parse', 'HEAD');
+      // a teammate's approval, pushed long ago: made here, pushed, then dropped from every local ref
+      addFeature(repo, 'search');
+      const approve = repo.fw(['approve', 'search'], { env: { GIT_COMMITTER_DATE: '2001-01-01T00:00:00Z' } });
+      assert.equal(approve.code, 0, approve.out + approve.err);
+      repo.git('push', '-q', 'origin', 'main');
+      repo.git('reset', '-q', '--hard', base);
+      repo.git('update-ref', 'refs/remotes/origin/main', base);
+      assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), false);
+
+      const pull = bashThroughHook(repo, 'git pull -q --ff-only');
+      assert.equal(pull.post.code, 0, pull.post.err);
+      assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), true);
+      assert.match(repo.fw(['status', 'search']).out, /APPROVED/);
+    } finally {
+      rmSync(origin, { recursive: true, force: true });
+    }
   });
 
   it('lets only an evaluator started with "Evaluate <id>" judge, and keeps it from verifying', () => {

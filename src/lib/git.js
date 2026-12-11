@@ -264,12 +264,13 @@ export function revParse(project, rev) {
 }
 
 /**
- * The commits every branch, remote branch and tag points at.
+ * The commits every branch, remote branch and tag points at (or only those of `namespaces`).
  * @param {Project} project
+ * @param {string[]} [namespaces]
  * @returns {string[]}
  */
-export function refs(project) {
-  const out = git(['for-each-ref', '--format=%(objectname)', 'refs/heads', 'refs/remotes', 'refs/tags'], project.root);
+export function refs(project, namespaces = ['refs/heads', 'refs/remotes', 'refs/tags']) {
+  const out = git(['for-each-ref', '--format=%(objectname)', ...namespaces], project.root);
   return [...new Set(out.split('\n').filter(Boolean))];
 }
 

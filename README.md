@@ -287,7 +287,9 @@ The same `fw` commands work in a terminal.
   `fw check` fails the PR of a feature that is not done.
 
 Known limits: the hooks are a brake, not a wall. They run as the same user as the agent, so their records in
-`.git` (`fw-written.json`, `fw-evaluators.json`) can be written by a determined command; they read `fw` commands as
+`.git` (`fw-written.json`, `fw-evaluators.json`), the snapshot each Bash call is compared with (under `$TMPDIR/fw-bash`)
+and the remote branches (whose commits a `git pull` brings in as the remote's) can be written by a determined command;
+they read `fw` commands as
 text, so a human-only command run another way gets past them (also a project skill the agent writes with a `` !`…` ``
 line, which Claude Code runs without a Bash tool call); and a background command is checked when it starts.
 What holds regardless runs in CI: `fw check` fails a changed locked file, a removed gate, a missing approved test

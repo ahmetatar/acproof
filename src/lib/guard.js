@@ -25,8 +25,11 @@ import { findProject } from './project.js';
  * approved design system). The hook does not read a Bash command to guess what it writes; it compares the files
  * before and after it:
  *   PreToolUse   snapshotBash: the git blob of every guarded file (written to the object store, so it can be restored)
- *   PostToolUse  checkBash: a guarded file that changed to content nothing vouches for is put back; a commit made by
- *                the command that carries such content is reported.
+ *   PostToolUse  checkBash: a guarded file that changed to content nothing vouches for is put back; a commit the
+ *                command brought onto HEAD, a branch or a tag (whatever its date) that carries such content is reported.
+ *                Commits a remote branch has are the remote's: a git pull brings a teammate's approval. So a remote
+ *                branch the command writes itself (update-ref) gets past this, as do the snapshots, which the command
+ *                can rewrite; fw check in CI is the check of both.
  * A Bash call in the background is checked when it starts, not when it ends: what it writes later gets past this.
  * Content is vouched for when fw wrote it (the ledger fw keeps in .git; fw judge's writes only for an evaluator, the
  * human's commands' never), when it matches its lock.json hash, when it
@@ -132,7 +135,6 @@ export function snapshotBash(project, input) {
     prune(dirname(file));
     const snap = {
       root: project.root,
-      at: Math.floor(Date.now() / 1000),
       head: revParse(project, 'HEAD'),
       refs: refs(project),
       byEvaluator: isStartedEvaluator(project, input),
@@ -175,14 +177,21 @@ function problems(project, snap) {
   const out = [];
   const flag = [];
 
-  const committed = new Set(); // paths a commit made by the command changed to content nothing vouches for
-  if (head && head !== snap.head) {
-    for (const { sha, changes } of newCommits(project, snap, paths)) {
+  const committed = new Set(); // paths a commit made by the command on HEAD changed to content nothing vouches for
+  // Every ref that moved, not only HEAD: a branch written without checking it out (commit-tree, update-ref) would
+  // otherwise put its content into the history the next command's check trusts.
+  const before = new Set(snap.refs || []);
+  if (head && (head !== snap.head || refs(project).some((r) => !before.has(r)))) {
+    for (const { sha, onHead, changes } of newCommits(project, snap, paths)) {
       for (const [p, blob] of changes) {
         if (vouch(p, blob, () => blobSha(project, blob))) continue;
-        committed.add(p);
         flag.push([p, blob]);
-        out.push(`commit ${sha.slice(0, 12)} changed ${p}: drop that commit, or commit the file as it is put back below (until then the feature is lock-broken)`);
+        if (onHead) {
+          committed.add(p);
+          out.push(`commit ${sha.slice(0, 12)} changed ${p}: drop that commit, or commit the file as it is put back below (until then the feature is lock-broken)`);
+        } else {
+          out.push(`commit ${sha.slice(0, 12)} on a branch or tag changed ${p}: delete that branch or tag; nothing vouches for that content now`);
+        }
       }
     }
   }
@@ -308,21 +317,26 @@ function historyBlobs(project, snap, p) {
   return out;
 }
 
-/** Commits the command made (not on any ref before it, committed since it started): [{ sha, changes: [[path, blob]] }]. */
+/**
+ * Commits the command brought onto HEAD, a branch or a tag: [{ sha, onHead, changes: [[path, blob]] }].
+ * Not on any ref before the command, whatever their date (a committer date is the command's to set). Commits a remote
+ * branch has (a git pull or fetch in the command) are the remote's, as before: fw check in CI is their check.
+ */
 function newCommits(project, snap, paths) {
-  const revs = ['HEAD', ...(snap.refs || []).map((r) => `^${r}`), ...(snap.head ? [`^${snap.head}`] : [])];
-  const out = gitInput(
-    ['log', '-m', '--raw', '--no-abbrev', '--no-renames', '--format=%x00%H', `--since=@${snap.at - 5}`, '--stdin', '--', ...paths],
-    `${revs.join('\n')}\n`,
+  const known = [...(snap.refs || []), ...(snap.head ? [snap.head] : []), ...refs(project, ['refs/remotes'])].map((r) => `^${r}`);
+  const log = (tips) => gitInput(
+    ['log', '-m', '--raw', '--no-abbrev', '--no-renames', '--format=%x00%H', '--stdin', '--', ...paths],
+    `${[...tips, ...known].join('\n')}\n`,
     project.root,
   );
-  return out.split('\0').filter((c) => c.trim()).map((c) => {
+  const onHead = new Set(gitInput(['rev-list', '--stdin'], `${['HEAD', ...known].join('\n')}\n`, project.root).split('\n').filter(Boolean));
+  return log(['HEAD', ...refs(project, ['refs/heads', 'refs/tags'])]).split('\0').filter((c) => c.trim()).map((c) => {
     const [sha, ...lines] = c.split('\n');
     const changes = lines.filter((l) => l.startsWith(':')).map((l) => {
       const [meta, path] = l.split('\t');
       return [path, blobOrNull(meta.split(/\s+/)[3])];
     });
-    return { sha: sha.trim(), changes };
+    return { sha: sha.trim(), onHead: onHead.has(sha.trim()), changes };
   });
 }
 
