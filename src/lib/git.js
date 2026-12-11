@@ -112,6 +112,16 @@ export function refExists(ref, cwd) {
 }
 
 /**
+ * Whether `ref` and HEAD share history: false when they do not, or a shallow clone cut it off.
+ * @param {string} ref
+ * @param {string} cwd
+ * @returns {boolean}
+ */
+export function sharesHistory(ref, cwd) {
+  return run(['merge-base', ref, 'HEAD'], cwd).status === 0;
+}
+
+/**
  * Commits in `base..HEAD`, oldest first. Merge commits list no files.
  * @param {string} base
  * @param {string} cwd

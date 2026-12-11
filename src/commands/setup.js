@@ -46,6 +46,7 @@ export const init = {
         featureBranch: DEFAULT_CONFIG.featureBranch,
         loop: DEFAULT_CONFIG.loop,
         maxIterations: DEFAULT_CONFIG.maxIterations,
+        commandTimeout: DEFAULT_CONFIG.commandTimeout,
       };
       write(configAbs, `${JSON.stringify(config, null, 2)}\n`);
       created.push(CONFIG_FILE);

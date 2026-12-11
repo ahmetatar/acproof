@@ -110,8 +110,25 @@ export function lockProblems(project, lock) {
     if (now == null) problems.push(`${file} is missing`);
     else if (now !== hash) problems.push(`${file} changed after approval`);
   }
+  return problems;
+}
+
+/**
+ * A feature's lock problems: lockProblems, the test roots and gates fw approve records (a lock without them is not
+ * one fw approve wrote), and every recorded gate still in config.json.
+ * @param {Project} project
+ * @param {{ files?: Record<string, string>, tests?: unknown, gates?: unknown }} lock
+ * @returns {string[]}
+ */
+export function featureLockProblems(project, lock) {
+  const problems = lockProblems(project, lock);
+  if (!lock.tests || typeof lock.tests !== 'object' || Array.isArray(lock.tests)) problems.push('lock.json records no test roots ("tests"): it is not one fw approve wrote');
+  if (!Array.isArray(lock.gates)) {
+    problems.push('lock.json records no gates ("gates"): it is not one fw approve wrote');
+    return problems;
+  }
   const gates = new Set(project.config.gates);
-  for (const gate of Array.isArray(lock.gates) ? lock.gates : []) {
+  for (const gate of lock.gates) {
     if (!gates.has(gate)) problems.push(`gate removed or changed in ${CONFIG_FILE} after approval: ${gate}`);
   }
   return problems;

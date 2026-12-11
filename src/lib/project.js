@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { FwError, UsageError } from './core.js';
+import { FwError, UsageError, runShell } from './core.js';
 import { designPaths, parseDesign } from './design.js';
 import { isUnwritten, lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
 import { repoRoot } from './git.js';
@@ -29,6 +29,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   testRoots: [],
   /** The AC types of every done feature that fw verify and fw gates <id> run again, so a feature cannot break an earlier one. [] (default): CI does it, with fw check --regression. */
   regression: [],
+  /** Seconds each gate and AC test may run before it is stopped and counts as failed (exit 124), so a test that hangs cannot hold up an unattended run. 0: no limit. */
+  commandTimeout: 600,
   /** One feature per run, on the branch `<featureBranch><id>`. */
   featureBranch: 'feature/',
   /** Stop hook: on a feature branch the agent may not end its turn while the feature is unfinished. FW_LOOP=0 turns it off for one session. */
@@ -87,6 +89,19 @@ export class Project {
     this.planPath = `${this.featuresDir}/PLAN.md`;
     this.referencesPath = `${this.featuresDir}/REFERENCES.md`;
     this.designDir = typeof config.design === 'string' && config.design.trim() ? config.design.trim().replace(/\/+$/, '') : null;
+  }
+
+  /**
+   * Runs a gate or an AC test from the repository root, stopped after `commandTimeout` seconds.
+   * @param {string} command
+   * @returns {ReturnType<typeof runShell>}
+   */
+  run(command) {
+    const seconds = this.config.commandTimeout;
+    if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
+      throw new FwError(`"commandTimeout" in ${CONFIG_FILE} is the seconds a gate or AC test may run (0: no limit); it is ${JSON.stringify(seconds)}.`);
+    }
+    return runShell(command, { cwd: this.root, timeoutMs: seconds * 1000 });
   }
 
   /**

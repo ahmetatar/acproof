@@ -1,7 +1,7 @@
 import { designLint, designState } from './design.js';
-import { EXIT, FwError, print, runShell, tail } from './core.js';
+import { EXIT, FwError, print, tail } from './core.js';
 import { changedSince } from './git.js';
-import { effectiveVerdict, lockHash, lockProblems, readLock, readReport } from './approval.js';
+import { effectiveVerdict, featureLockProblems, lockHash, readLock, readReport } from './approval.js';
 import { flaggedAtHead } from './guard.js';
 import { CONFIG_FILE, loadSpec } from './project.js';
 import { AC_TYPES } from './schemas.js';
@@ -25,7 +25,8 @@ import { withApprovedTests } from './testroots.js';
  *   approved     locked, not verified yet                  → agent implements, then fw verify
  *   lock-broken  a locked file changed or is missing       → agent restores it
  *                (strict: also a locked file of the design system)
- *   stale        the report is for other code or another approval → fw verify again
+ *   stale        the report is for other code or another approval, or does not record
+ *                exactly the spec's ACs → fw verify again
  *   failing      the report has a failed check             → agent fixes, then fw verify
  *   unevaluated  tests pass, the evaluator has not judged  → the evaluator agent runs fw judge
  *   needs-human  a manual AC or an evaluator question      → human signs off (fw signoff)
@@ -64,7 +65,7 @@ export function featureState(project, id, { strict = false } = {}) {
   const lock = readLock(project, id);
   if (!lock) return { state: 'draft', reasons: [] };
 
-  const broken = [...lockProblems(project, lock), ...tampered(project, id, lock)];
+  const broken = [...featureLockProblems(project, lock), ...tampered(project, id, lock)];
   if (strict) {
     const design = designState(project);
     if (design?.state === 'lock-broken') broken.push(...design.reasons);
@@ -76,6 +77,8 @@ export function featureState(project, id, { strict = false } = {}) {
   if (report.lockHash !== lockHash(project, id)) {
     return { state: 'stale', reasons: ['the report was made before the current approval'] };
   }
+  const mismatch = reportMismatch(report, loadSpec(project, id).spec);
+  if (mismatch.length) return { state: 'stale', reasons: mismatch };
   if (strict) {
     const notes = new Set(noteFiles(project, id));
     let changed;
@@ -114,6 +117,38 @@ export function featureState(project, id, { strict = false } = {}) {
   if (open.length) return { state: 'needs-human', reasons: open };
 
   return { state: 'done', reasons: [] };
+}
+
+/**
+ * How a report does not record the approved spec's ACs: fw verify writes one entry per AC, with the AC's type and the
+ * command it ran. A report with an AC missing, twice, unknown, or of another type or command cannot make a feature done.
+ * @param {any} report report.json's content
+ * @param {{ acs: Array<{ id: string, type: string, run?: string }> }} spec the approved spec
+ * @returns {string[]} reasons; empty when the report records exactly the spec's ACs
+ */
+export function reportMismatch(report, spec) {
+  if (!Array.isArray(report.acs) || !Array.isArray(report.gates)) {
+    return ['the report is not one fw verify wrote: it has no list of ACs or gates'];
+  }
+  const problems = [];
+  const counts = new Map();
+  for (const ac of report.acs) counts.set(ac?.id, (counts.get(ac?.id) ?? 0) + 1);
+  const approved = new Map(spec.acs.map((ac) => [ac.id, ac]));
+  const missing = spec.acs.filter((ac) => !counts.has(ac.id)).map((ac) => ac.id);
+  const twice = [...counts].filter(([, n]) => n > 1).map(([acId]) => acId);
+  const unknown = [...counts.keys()].filter((acId) => !approved.has(acId));
+  const changed = report.acs
+    .filter((ac) => approved.has(ac?.id))
+    .filter((ac) => {
+      const want = approved.get(ac.id);
+      return ac.type !== want.type || (ac.run ?? null) !== (want.type === 'manual' ? null : want.run);
+    })
+    .map((ac) => ac.id);
+  if (missing.length) problems.push(`the report has no record of ${missing.join(', ')}`);
+  if (twice.length) problems.push(`the report records ${twice.join(', ')} more than once`);
+  if (unknown.length) problems.push(`the report records ACs the spec does not have: ${unknown.map(String).join(', ')}`);
+  if (changed.length) problems.push(`the report's ${[...new Set(changed)].join(', ')} ran another type or command than the spec says`);
+  return problems;
 }
 
 /**
@@ -166,7 +201,7 @@ function summarise(paths, max = 5) {
  */
 export function runGates(project) {
   const results = project.config.gates.map((command) => {
-    const r = runShell(command, { cwd: project.root });
+    const r = project.run(command);
     print(`  gate  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${command}`);
     return { command, code: r.code, output: r.code === 0 ? '' : tail(r.output) };
   });
@@ -217,13 +252,11 @@ export function runRegressions(project, { ids = project.featureIds(), exclude = 
     const acs = loadSpec(project, other).spec.acs.filter((ac) => types.includes(ac.type));
     if (!acs.length) continue;
     const runAll = () => acs.map((ac) => {
-      const r = runShell(ac.run, { cwd: project.root });
+      const r = project.run(ac.run);
       print(`  regr  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${other} ${ac.id}  ${ac.run}`);
       return { feature: other, ac: ac.id, type: ac.type, run: ac.run, code: r.code, output: r.code === 0 ? '' : tail(r.output) };
     });
-    // a lock from before test roots were recorded: its feature stays done, its tests run with the roots as they are
-    const lock = readLock(project, other);
-    results.push(...(lock.tests ? withApprovedTests(project, other, lock, runAll) : runAll()));
+    results.push(...withApprovedTests(project, other, readLock(project, other), runAll));
   }
   return results;
 }

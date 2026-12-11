@@ -182,7 +182,7 @@ describe('fw design', () => {
     assert.equal(b.code, 0, b.out + b.err);
   });
 
-  it('only warns of it in a design system approved before the check, so the gate keeps passing', async () => {
+  it('lint fails it in an approved design system too', async () => {
     ready();
     resize();
     repo.fw(['design', 'build']);
@@ -193,8 +193,8 @@ describe('fw design', () => {
     writeDesignLock(project, loadDesign(project), 'Someone');
     repo.commit('design system');
     const l = repo.fw(['design', 'lint']);
-    assert.equal(l.code, 0, l.err);
-    assert.match(l.err, /the approved design system has \(a human fixes it: fw design reopen\):\n {2}- typography\.title: SwiftUI sizes/);
+    assert.equal(l.code, 1, l.err);
+    assert.match(l.err, /- typography\.title: SwiftUI sizes/);
   });
 
   it('lint fails generated code edited by hand, and raw values in the code, with file and line', () => {

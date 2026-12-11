@@ -350,6 +350,40 @@ describe('approve', () => {
     assert.equal(lock.approvedBy, 'Tester');
     assert.equal(lock.redExitCodes['AC-01'], 1);
   });
+
+  it('refuses an AC test that runs longer than commandTimeout', () => {
+    addFeature(repo, 'search');
+    repo.write('tests/search.sh', 'sleep 30\n');
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, commandTimeout: 1 }));
+    repo.commit('config');
+    const r = repo.fw(['approve', 'search']);
+    assert.equal(r.code, 1, r.out + r.err);
+    assert.match(r.err, /AC-01: exit 124, it ran longer than commandTimeout/);
+    assert.throws(() => repo.read('docs/features/search/lock.json'));
+  });
+
+  it('refuses an AC test that does not run: a command not found, not executable, or killed by a signal', () => {
+    addFeature(repo, 'search');
+    const cases = [
+      ['no-such-runner --check feature.txt\n', /AC-01: exit 127, a command was not found/],
+      ['./tests/not-a-program\n', /AC-01: exit 126, a command is not executable/],
+      ['kill -9 $$\n', /AC-01: exit 137, it was killed by signal 9/],
+    ];
+    repo.write('tests/not-a-program', 'data\n');
+    for (const [test, reason] of cases) {
+      repo.write('tests/search.sh', test);
+      for (const args of [['approve', 'search'], ['approve', 'search', '--allow-green', 'all']]) {
+        const r = repo.fw(args);
+        assert.equal(r.code, 1, r.out + r.err);
+        assert.match(r.err, /Not approved: an AC test does not run/);
+        assert.match(r.err, reason);
+      }
+    }
+    assert.throws(() => repo.read('docs/features/search/lock.json'));
+    repo.write('tests/search.sh', 'cat feature.txt 2>/dev/null | grep -q on\n');
+    assert.equal(repo.fw(['approve', 'search']).code, 0, 'an assertion failure is still red');
+  });
 });
 
 describe('verify and status', () => {
@@ -429,6 +463,25 @@ describe('verify and status', () => {
     assert.equal(repo.fw(['status', 'search']).code, 0, 'uncommitted notes');
     repo.commit('progress');
     assert.equal(repo.fw(['status', 'search']).code, 0, 'committed notes');
+  });
+
+  it('fails an AC test that runs longer than commandTimeout, so a hanging test cannot hold up the run', () => {
+    addFeature(repo, 'search');
+    repo.write('tests/search.sh', 'if [ -f hang ]; then sleep 30; fi\ngrep -q on feature.txt\n');
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, commandTimeout: 1 }));
+    repo.write('feature.txt', 'on\n');
+    repo.write('hang', '');
+    repo.commit();
+    const started = Date.now();
+    const v = repo.fw(['verify', 'search']);
+    assert.ok(Date.now() - started < 15000, 'stopped, not waited for');
+    assert.equal(v.code, 1, v.out + v.err);
+    const ac = JSON.parse(repo.read('docs/features/search/report.json')).acs[0];
+    assert.deepEqual([ac.code, ac.timedOut, ac.verdict], [124, true, 'fail']);
+    assert.match(ac.reason, /test timed out \(exit 124\)/);
+    assert.match(repo.fw(['status', 'search']).out, /FAILING[\s\S]*AC-01: test timed out/);
   });
 
   it('is stale once the code changes after verification', () => {
@@ -867,6 +920,32 @@ describe('fw check: the features a branch builds', () => {
     assert.equal(repo.fw(['check']).code, 1);
   });
 
+  it('calls a report stale that does not record exactly the spec\'s ACs, though every AC it records passed', () => {
+    build();
+    assert.equal(verifyAndPass(repo).code, 0);
+    repo.commit('report: pass');
+    const path = 'docs/features/search/report.json';
+    const real = repo.read(path);
+    const cases = [
+      [(r) => { r.acs = []; }, /no record of AC-01/],
+      [(r) => { r.acs = [r.acs[0], { ...r.acs[0], id: 'AC-99' }]; }, /ACs the spec does not have: AC-99/],
+      [(r) => { r.acs = [r.acs[0], r.acs[0]]; }, /AC-01 more than once/],
+      [(r) => { r.acs[0].run = 'true'; }, /AC-01 ran another type or command/],
+      [(r) => { delete r.acs; }, /no list of ACs or gates/],
+    ];
+    for (const [change, reason] of cases) {
+      forge(change);
+      const s = repo.fw(['status', 'search']);
+      assert.equal(s.code, 1, s.out);
+      assert.match(s.out, /STALE/);
+      assert.match(s.out, reason);
+      assert.match(repo.fw(['judge', 'search'], { input: JSON.stringify({ verdicts: PASS }) }).err, /search is stale/);
+      repo.write(path, real);
+      repo.commit('restore the report');
+      assert.equal(repo.fw(['status', 'search']).code, 0);
+    }
+  });
+
   it('fails a new fw verify that carries the evaluator\'s verdicts', () => {
     build();
     repo.fw(['verify', 'search']);
@@ -1179,16 +1258,26 @@ describe('lock', () => {
     assert.match(r.err, /AC tests outside the test roots \(tests\): checks\/search.sh/);
   });
 
-  it('asks for a new approval when the lock predates test roots', () => {
+  it('calls a lock without test roots or gates broken', () => {
     withHelper();
     const path = 'docs/features/search/lock.json';
-    const lock = JSON.parse(repo.read(path));
-    delete lock.tests;
-    repo.write(path, `${JSON.stringify(lock, null, 2)}\n`);
-    repo.commit('old lock');
-    const v = repo.fw(['verify', 'search']);
-    assert.equal(v.code, 2);
-    assert.match(v.err, /approved before fw recorded the test roots/);
+    const real = repo.read(path);
+    for (const [field, reason] of [['tests', /lock\.json records no test roots/], ['gates', /lock\.json records no gates/]]) {
+      const lock = JSON.parse(real);
+      delete lock[field];
+      repo.write(path, `${JSON.stringify(lock, null, 2)}\n`);
+      repo.commit(`lock without ${field}`);
+      const s = repo.fw(['status', 'search']);
+      assert.equal(s.code, 1, s.out);
+      assert.match(s.out, /LOCK-BROKEN/);
+      assert.match(s.out, reason);
+      const c = repo.fw(['check']);
+      assert.equal(c.code, 1);
+      assert.match(c.err, reason);
+      assert.notEqual(repo.fw(['verify', 'search']).code, 0);
+      repo.write(path, real);
+      repo.commit('restore the lock');
+    }
   });
 
   it('a done feature stays done when a later feature changes a helper it shares', () => {
@@ -1305,8 +1394,32 @@ describe('lock', () => {
     assert.match(r.out, /no report changed in this branch/);
   });
 
-  it('check says when there is no base to compare with', () => {
-    assert.match(repo.fw(['check', '--base', 'nope']).out, /no base branch to compare with \(nope\)/);
+  it('check fails without a base to compare with, unless told --without-base', () => {
+    const nope = repo.fw(['check', '--base', 'nope']);
+    assert.equal(nope.code, 1);
+    assert.match(nope.err, /no base branch to compare with \(nope not found\)/);
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...JSON.parse(repo.read('.feature-workflow/config.json')), base: 'trunk' }));
+    repo.commit('base: trunk');
+    const missing = repo.fw(['check']);
+    assert.equal(missing.code, 1, 'a configured base that is not there is not a pass');
+    assert.match(missing.err, /no base branch to compare with \(origin\/trunk, trunk not found\)/);
+    const without = repo.fw(['check', '--without-base']);
+    assert.equal(without.code, 0, without.out + without.err);
+    assert.match(without.err, /--without-base: the approvals, sign-offs, settings and reports in this branch are NOT checked/);
+    assert.equal(repo.fw(['check', '--without-base', '--base', 'main']).code, 64);
+  });
+
+  it('check fails when a shallow clone cut off the history it shares with the base', () => {
+    repo.git('switch', '-q', '-c', 'feature/search');
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    const shallow = `${repo.dir}-shallow`;
+    spawnSync('git', ['clone', '-q', '--depth', '1', '--no-single-branch', `file://${repo.dir}`, shallow]);
+    const r = spawnSync(process.execPath, [new URL('../bin/fw.js', import.meta.url).pathname, 'check'], { cwd: shallow, encoding: 'utf8', env: { ...process.env, CLAUDE_CONFIG_DIR: repo.claudeConfig } });
+    rmSync(shallow, { recursive: true, force: true });
+    assert.equal(r.status, 1, r.stdout + r.stderr);
+    assert.match(r.stderr, /origin\/main shares no history with HEAD \(a shallow clone\?\)/);
   });
 
   it('a changed locked test breaks the lock and fails fw check', () => {
@@ -1332,6 +1445,23 @@ describe('gates', () => {
     const r = repo.fw(['gates']);
     assert.equal(r.code, 1);
     assert.match(r.err, /No gates in/);
+  });
+
+  it('stops a gate that runs longer than commandTimeout, and rejects a commandTimeout that is not seconds', () => {
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    assert.equal(config.commandTimeout, 600, 'fw init writes the default');
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates: ['sleep 30'], commandTimeout: 1 }));
+    const started = Date.now();
+    const r = repo.fw(['gates']);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /gate {2}FAIL {2}sleep 30/);
+    assert.ok(Date.now() - started < 15000, 'the gate was stopped, not waited for');
+    for (const bad of [-1, '60', null]) {
+      repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates: ['true'], commandTimeout: bad }));
+      const b = repo.fw(['gates']);
+      assert.equal(b.code, 1);
+      assert.match(b.err, /"commandTimeout" in \.feature-workflow\/config\.json is the seconds/);
+    }
   });
 
   it('runs every gate and fails when one fails', () => {

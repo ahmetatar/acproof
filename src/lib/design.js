@@ -244,22 +244,17 @@ export function scanCode(project, design) {
  * Every problem lint knows, the code scan included.
  * @param {Project} project
  * @param {{ checkLock?: boolean }} [options] checkLock: also the lock (fw design approve leaves it out)
- * @returns {{ design: ReturnType<typeof loadDesign>, problems: string[], warnings: string[] }} warnings: what an
- *   approved design system has that a new one may not
+ * @returns {{ design: ReturnType<typeof loadDesign>, problems: string[] }}
  */
 export function designLint(project, { checkLock = true } = {}) {
   const design = loadDesign(project);
   const problems = [...design.problems, ...contrastProblems(design.doc, design.tokens)];
-  // a design system approved before this check keeps passing (a gate of every feature); it is reported, not failed
-  const fonts = systemFontProblems(design.doc, design.tokens);
-  const warnings = [];
-  if (checkLock && readDesignLock(project)) warnings.push(...fonts);
-  else problems.push(...fonts);
+  problems.push(...systemFontProblems(design.doc, design.tokens));
   if (design.buildable) problems.push(...syncProblems(project, design));
   const lock = checkLock && readDesignLock(project);
   if (lock) problems.push(...lockProblems(project, lock).map((p) => `design system: ${p}`));
   if (!design.doc.errors.length && design.doc.forbidden.length) problems.push(...scanCode(project, design));
-  return { design, problems, warnings };
+  return { design, problems };
 }
 
 /**

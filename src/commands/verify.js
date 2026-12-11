@@ -1,12 +1,12 @@
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import {
-  SIGNERS, judgeAc, lockHash, lockProblems, parseVerdicts, readLock, readReport, renderReport, unsignedHumanCommits,
+  SIGNERS, featureLockProblems, judgeAc, lockHash, parseVerdicts, readLock, readReport, renderReport, unsignedHumanCommits,
   writeReport,
 } from '../lib/approval.js';
-import { EXIT, FwError, UsageError, bullets, print, runShell, tail, warn } from '../lib/core.js';
+import { EXIT, FwError, UsageError, bullets, print, tail, warn } from '../lib/core.js';
 import { designLint, designPaths, designState, readDesignLock } from '../lib/design.js';
 import { AC_TYPES } from '../lib/schemas.js';
-import { changedSince, commitsSince, dirtyPaths, git, head, refExists } from '../lib/git.js';
+import { changedSince, commitsSince, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import {
@@ -57,7 +57,7 @@ export const gates = {
       if (lock) {
         withApprovedTests(project, id, lock, () => {
           for (const ac of passed) {
-            const r = runShell(ac.run, { cwd: project.root });
+            const r = project.run(ac.run);
             print(`  test  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${ac.id}  ${ac.run}`);
             if (r.code !== 0) failed.push({ command: `${ac.id}: ${ac.run}`, code: r.code, output: tail(r.output) });
           }
@@ -112,7 +112,7 @@ export const verify = {
     if (!lock) throw new FwError(`${id} is not approved yet (no lock.json). A human runs: fw approve ${id}`, EXIT.NEEDS_HUMAN);
     const tests = approvedTests(project, id, lock);
     if (restoreTests(project)) print('Restored the test roots an interrupted run left swapped.');
-    const broken = [...lockProblems(project, lock), ...tampered(project, id, lock)];
+    const broken = [...featureLockProblems(project, lock), ...tampered(project, id, lock)];
     const design = designState(project);
     if (design?.state === 'lock-broken') broken.push(...design.reasons);
     if (broken.length) throw new FwError(`locked files changed:\n${bullets(broken).join('\n')}\nRestore them; only a human can change the spec (fw reopen).`);
@@ -135,9 +135,9 @@ export const verify = {
       if (swapped.length) print(`  AC tests run with the approved ${swapped.join(', ')} (changed since approval)`);
       return spec.acs.map((ac) => {
         if (ac.type === 'manual') return { ...pick(ac), run: null, code: null, output: '' };
-        const r = runShell(ac.run, { cwd: project.root });
+        const r = project.run(ac.run);
         print(`  test  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${ac.id}  ${ac.run}`);
-        return { ...pick(ac), run: ac.run, code: r.code, output: tail(r.output) };
+        return { ...pick(ac), run: ac.run, code: r.code, ...(r.timedOut ? { timedOut: true } : {}), output: tail(r.output) };
       });
     });
 
@@ -177,6 +177,7 @@ function pick(ac) {
 
 /** Before the evaluator: a failed test fails; with every test passing, the evaluator decides. */
 function firstVerdict(result, testsPass) {
+  if (result.timedOut) return { verdict: 'fail', reason: `test timed out (exit ${result.code}): it ran longer than commandTimeout` };
   if (result.code !== null && result.code !== 0) return { verdict: 'fail', reason: `test exited ${result.code}` };
   if (!testsPass) return { verdict: 'fail', reason: 'not evaluated: a gate, another AC test or an earlier feature\'s AC test failed' };
   return { verdict: 'pending', reason: 'waiting for the evaluator' };
@@ -227,7 +228,7 @@ export const judge = {
 export const check = {
   name: 'check',
   summary: 'CI check: every locked file matches its approval; approvals made after code are listed',
-  usage: 'fw check [<id>...] [--base <ref>] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit>]',
+  usage: 'fw check [<id>...] [--base <ref> | --without-base] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit>]',
   description: [
     'Fails when spec.md or an AC test of an approved feature no longer matches lock.json.',
     'Run it in CI on every pull request. Helpers and fixtures may change: fw verify runs the',
@@ -250,7 +251,9 @@ export const check = {
     'every evaluator run committed in the branch, failing ones included, for the reviewer.',
     'With .feature-workflow/allowed_signers on the base: fails a commit in this branch that changes a',
     'lock.json (an approval or a reopen) or a report\'s sign-offs, unless a key in that file signed it.',
-    'Base: --base, else origin/<base>, else <base>.',
+    'Base: --base, else origin/<base>, else <base>. Fails when there is none, or it shares no history with',
+    'HEAD (a shallow clone: fetch-depth: 0), since the checks above need it; --without-base runs the rest',
+    'without them, on purpose (a first commit, a branch with no base yet).',
     '',
     'With an approved design system: fails when its locked files changed, the generated code',
     'does not match tokens.json, or code uses a raw value DESIGN.md forbids (fw design lint).',
@@ -269,6 +272,7 @@ export const check = {
   ],
   options: {
     base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
+    'without-base': { type: 'boolean', description: 'skip the checks that compare with the base, instead of failing without one' },
     rerun: { type: 'string', description: 'run the gates and these AC types again: all, or a list such as integration,unit' },
     regression: { type: 'string', description: 'run these AC types of every done feature: all, or a list such as integration,unit' },
   },
@@ -283,7 +287,7 @@ export const check = {
       const lock = readLock(project, id);
       if (!lock) continue;
       locks.set(id, lock);
-      problems.push(...lockProblems(project, lock).map((p) => `${id}: ${p}`));
+      problems.push(...featureLockProblems(project, lock).map((p) => `${id}: ${p}`));
     }
 
     let design = null;
@@ -296,13 +300,13 @@ export const check = {
     const types = values.rerun === undefined ? null : rerunTypes(values.rerun, '--rerun');
     const regression = values.regression === undefined ? null : rerunTypes(values.regression, '--regression');
     let reported = [...locks.keys()];
-    const base = values.base || [`origin/${project.config.base}`, project.config.base].find((r) => refExists(r, project.root));
-    if (base && refExists(base, project.root)) {
+    const base = resolveBase(project, values, problems);
+    if (base) {
       const commits = commitsSince(base, project.root);
       const touched = new Set(commits.flatMap((c) => c.files));
       reported = reported.filter((id) => touched.has(project.feature(id).report));
       for (const [id, lock] of locks) {
-        if (!touched.has(project.feature(id).lock) || !lock.tests) continue;
+        if (!touched.has(project.feature(id).lock) || !lock.tests || typeof lock.tests !== 'object') continue; // no roots: a broken lock above
         const missing = missingObjects(project, lock.tests);
         if (missing.length) problems.push(`${id}: the approved test roots are not in this branch: ${missing.join(', ')} (commit the roots exactly as fw approve staged them; CI needs the full history)`);
       }
@@ -335,8 +339,6 @@ export const check = {
       const { runs, problems: forged } = evaluatorRuns(project, commits, built);
       problems.push(...forged);
       if (runs.length) print('Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):', ...bullets(runs));
-    } else {
-      print(`fw check: no base branch to compare with (${values.base || `origin/${project.config.base}`}); approval history not checked.`);
     }
 
     let rerunIds = [];
@@ -360,6 +362,33 @@ export const check = {
     return EXIT.OK;
   },
 };
+
+/**
+ * The base fw check compares with, or null: with --without-base (said so), or when there is none (a problem: fw check
+ * must not pass a branch whose history it could not check).
+ * @param {import('../lib/project.js').Project} project
+ * @param {{ base?: string, 'without-base'?: boolean }} values
+ * @param {string[]} problems
+ * @returns {string | null}
+ */
+function resolveBase(project, values, problems) {
+  if (values['without-base']) {
+    if (values.base) throw new UsageError('--base and --without-base: give one.');
+    warn('fw check --without-base: the approvals, sign-offs, settings and reports in this branch are NOT checked against a base.');
+    return null;
+  }
+  const tried = values.base ? [values.base] : [`origin/${project.config.base}`, project.config.base];
+  const base = tried.find((r) => refExists(r, project.root));
+  if (!base) {
+    problems.push(`no base branch to compare with (${tried.join(', ')} not found), so the approvals and reports in this branch are not checked: fetch it (in CI: actions/checkout with fetch-depth: 0), pass --base <ref>, or --without-base on purpose`);
+    return null;
+  }
+  if (!sharesHistory(base, project.root)) {
+    problems.push(`${base} shares no history with HEAD (a shallow clone?), so the approvals and reports in this branch cannot be checked: fetch the full history (in CI: actions/checkout with fetch-depth: 0)`);
+    return null;
+  }
+  return base;
+}
 
 /** A commit only the human's commands make: it changes a lock.json (feature or design), or a report's sign-offs. */
 function isHumanCommit(project, commit) {
@@ -413,7 +442,7 @@ function rerun(project, ids, locks, types) {
     const acs = spec.acs.filter((ac) => types.includes(ac.type) && claimed.get(ac.id) !== 'fail');
     withApprovedTests(project, id, locks.get(id), () => {
       for (const ac of acs) {
-        const r = runShell(ac.run, { cwd: project.root });
+        const r = project.run(ac.run);
         print(`  test  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${id} ${ac.id}  ${ac.run}`);
         if (r.code !== 0) problems.push(`${id}: ${ac.id} fails here (exit ${r.code}), but its report says ${claimed.get(ac.id) ?? 'nothing'}: ${ac.run}`);
       }
@@ -513,13 +542,12 @@ function rerunRegressions(project, id, types) {
     }
     const runAll = () => {
       for (const e of entries) {
-        const r = runShell(e.run, { cwd: project.root });
+        const r = project.run(e.run);
         print(`  regr  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${feature} ${e.ac}  ${e.run}`);
         if (r.code !== 0) problems.push(`${id}: ${feature} ${e.ac} fails here (exit ${r.code}), but ${id}'s report says it passed: ${e.run}`);
       }
     };
-    if (lock.tests) withApprovedTests(project, feature, lock, runAll);
-    else runAll();
+    withApprovedTests(project, feature, lock, runAll);
   }
   return problems;
 }

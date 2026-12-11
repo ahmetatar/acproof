@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import { commitHuman, filesToLock, hashFile, readLock, readReport, requireSigningSetup, writeLock, writeReport } from '../lib/approval.js';
-import { EXIT, FwError, print, runShell, tail, warn } from '../lib/core.js';
+import { EXIT, FwError, print, tail, warn } from '../lib/core.js';
 import { designState } from '../lib/design.js';
 import { automatedAcs } from '../lib/docs.js';
 import { userName } from '../lib/git.js';
@@ -27,7 +27,9 @@ export const approve = {
   description: [
     'Lints the spec, then runs every automated AC test. Each must FAIL: a test that passes',
     'before the feature exists does not prove the feature. Read the failure output: it should',
-    'fail because the behaviour is missing, not because of a typo.',
+    'fail because the behaviour is missing, not because of a typo. An exit code that says the',
+    'test did not run (126, 127: a command not executable or not found; 128+: killed by a signal)',
+    'is refused.',
     'With a design system (fw design), it must be approved first.',
     'Then writes lock.json with the sha256 of spec.md and every AC test file, and the git',
     'object of each test root in config.json ("testRoots": tests, helpers, fixtures, runner',
@@ -60,12 +62,24 @@ export const approve = {
 
     const red = {};
     const unexpectedGreen = [];
+    const broken = [];
     for (const ac of automatedAcs(spec)) {
       print(`Running ${ac.id}: ${ac.run}`);
-      const r = runShell(ac.run, { cwd: project.root });
+      const r = project.run(ac.run);
       red[ac.id] = r.code;
       print(indent(tail(r.output, 15)), `→ exit ${r.code}`, '');
       if (r.code === 0 && !allowGreen.has(ac.id)) unexpectedGreen.push(ac.id);
+      const why = r.timedOut ? 'it ran longer than commandTimeout in config.json and was stopped' : brokenTest(r.code);
+      if (why) broken.push(`${ac.id}: exit ${r.code}, ${why}`);
+    }
+    if (broken.length) {
+      warn(
+        `Not approved: ${broken.length === 1 ? 'an AC test does' : 'AC tests do'} not run:`,
+        ...broken.map((b) => `  - ${b}`),
+        'This is the test or its setup failing, not the missing behaviour: a lock on it would send the agent',
+        'implementing against a test that can never pass. Fix the test or install what it needs, then approve again.',
+      );
+      return EXIT.NOT_DONE;
     }
     if (unexpectedGreen.length) {
       warn(
@@ -100,6 +114,19 @@ export const approve = {
     return EXIT.OK;
   },
 };
+
+/**
+ * Why an exit code says the test did not run at all, rather than fail an assertion: the shell's codes for a command it
+ * cannot find or execute, and a process killed by a signal. Null for an ordinary failure (or a pass).
+ * @param {number} code
+ * @returns {string | null}
+ */
+export function brokenTest(code) {
+  if (code === 127) return 'a command was not found (a typo, or a runner that is not installed)';
+  if (code === 126) return 'a command is not executable (permissions, or not a program)';
+  if (code >= 128) return `it was killed by signal ${code - 128} (a crash, out of memory, or a timeout)`;
+  return null;
+}
 
 /** --allow-green's AC ids (`all` or a list) as a Set; throws on an AC the spec does not have. */
 function parseAllowGreen(value, spec) {

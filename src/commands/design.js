@@ -125,8 +125,7 @@ function build(project) {
 
 /** fw design lint: every problem designLint finds. */
 function lint(project) {
-  const { problems, warnings } = designLint(project);
-  if (warnings.length) warn('fw design lint: the approved design system has (a human fixes it: fw design reopen):', ...bullets(warnings));
+  const { problems } = designLint(project);
   if (problems.length) {
     warn(`fw design lint: ${problems.length} problem${problems.length === 1 ? '' : 's'}:`, ...bullets(problems));
     warn('Generated code: fw design build. Raw values: use the tokens. A token that does not exist yet is a question for the human, not a new value.');

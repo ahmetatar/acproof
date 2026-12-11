@@ -179,7 +179,7 @@ export function swapPending(project) {
 }
 
 /**
- * The approved roots of a lock; throws for a lock made before test roots existed (it needs a new approval).
+ * The approved roots of a lock; throws for a lock without them (a broken lock: fw approve always records them).
  * @param {Project} project
  * @param {string} id
  * @param {{ tests?: Record<string, RootEntry> }} lock
@@ -187,7 +187,7 @@ export function swapPending(project) {
  */
 export function approvedTests(project, id, lock) {
   if (!lock.tests || typeof lock.tests !== 'object') {
-    throw new FwError(`${id} was approved before fw recorded the test roots: a human re-approves it (fw reopen ${id}, fw approve ${id}).`, EXIT.NEEDS_HUMAN);
+    throw new FwError(`${id}: lock.json records no test roots, so it is not one fw approve wrote: restore it (git checkout), or a human re-approves (fw reopen ${id}, fw approve ${id}).`, EXIT.NEEDS_HUMAN);
   }
   return lock.tests;
 }

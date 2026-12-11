@@ -133,7 +133,8 @@ child.on('close', end);
  * Runs a shell command; returns its exit code and combined output. Processes it leaves running are ended when it exits.
  * @param {string} command run with `sh -c`, stderr merged into stdout
  * @param {{ cwd?: string, timeoutMs?: number, env?: Record<string, string> }} [options]
- * @returns {{ command: string, code: number, output: string, durationMs: number }} code 124 when it timed out
+ * @returns {{ command: string, code: number, timedOut: boolean, output: string, durationMs: number }} code 124 and timedOut
+ *   when timeoutMs passed first
  */
 export function runShell(command, { cwd, timeoutMs, env } = {}) {
   const started = Date.now();
@@ -143,10 +144,13 @@ export function runShell(command, { cwd, timeoutMs, env } = {}) {
     encoding: 'utf8',
     maxBuffer: MAX_BUFFER,
   });
+  const code = r.status ?? 1;
+  const output = (r.stdout || '') + (r.error ? `\n${r.error.message}` : '');
   return {
     command,
-    code: r.status ?? 1,
-    output: (r.stdout || '') + (r.error ? `\n${r.error.message}` : ''),
+    code,
+    timedOut: Number(timeoutMs) > 0 && code === 124 && output.endsWith('\n[timed out]'),
+    output,
     durationMs: Date.now() - started,
   };
 }

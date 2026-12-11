@@ -49,7 +49,7 @@ and `fw check` fails it in CI. `fw check` also lists every `lock.json` change in
 ## Files
 
 ```
-.feature-workflow/config.json   base branch, features dir, gates, testRoots, regression, featureBranch, loop, maxIterations
+.feature-workflow/config.json   base branch, features dir, gates, testRoots, regression, featureBranch, loop, maxIterations, commandTimeout
 .feature-workflow/allowed_signers  optional: the keys that may sign approvals and sign-offs (git's SSH format)
 docs/features/
   PLAN.md                       intent and features (### `<id>` <title>, - **Depends:**, the scope)
@@ -131,7 +131,7 @@ Nothing stores a feature's state; `fw` computes it from the files.
 | `draft` | spec, not approved | 2 |
 | `approved` | locked, not verified | 1 |
 | `lock-broken` | a locked file changed | 1 |
-| `stale` | report is for other code, or an older approval | 1 |
+| `stale` | report is for other code or an older approval, or does not record exactly the spec's ACs | 1 |
 | `failing` | a gate, test or evaluator verdict failed (or a done feature's test, with `regression` set) | 1 |
 | `unevaluated` | tests pass; the evaluator agent has not judged yet | 1 |
 | `needs-human` | a manual AC or an evaluator question is open | 2 |
@@ -195,13 +195,17 @@ The same `fw` commands work in a terminal.
 | `verify <id>` | gates and AC tests (and the done features', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
-| `check [--base <ref>] [--rerun <types>] [--regression <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here; lists the branch's approvals, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
+| `check [--base <ref> \| --without-base] [--rerun <types>] [--regression <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here; fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
 | `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
 | `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
 
 ## How the agent is kept honest
 
-- **Tests before code.** AC tests are written with the spec and must fail at approval, so they can fail.
+- **Tests before code.** AC tests are written with the spec and must fail at approval, so they can fail. They must
+  fail an assertion, not fail to run: exit 126, 127 (a command not executable or not found) or 128+ (killed by a
+  signal) is refused, and so is a test that runs longer than `commandTimeout`.
+- **Nothing hangs.** Every gate and AC test is stopped after `commandTimeout` seconds (default 600; 0: no limit) and
+  counts as failed (exit 124, "test timed out" in the report), so a hanging test cannot hold up an unattended run.
 - **Locked criteria.** `lock.json` holds the hashes of the spec and the AC tests; `fw status <id>` and `fw verify`
   refuse a changed one, and `fw check` fails it in CI.
 - **Locked gates and settings.** `lock.json` also records the gates: one removed or changed after approval makes the
@@ -314,9 +318,6 @@ for the reviewer.
 `fw verify` needs the approved objects in the repository. They live in the branch's history, so CI needs the full
 history (`fetch-depth: 0`): `fw check` fails a branch whose new approval records roots it does not contain, and
 `fw verify` asks a human (exit 2). A deleted, squash-merged branch cannot re-verify an old approval.
-A lock from before test roots (no `"tests"` in `lock.json`) makes `fw verify` and `fw gates <id>` ask for a new
-approval; features already done stay done, and a later feature runs their AC tests with the roots as they are.
-A lock from before gates were recorded (no `"gates"`) does not check them.
 What must stay unchanged is held only by tests: behaviour no AC test or gate covers, and properties nothing here
 measures (speed, memory, compatibility with a client no test plays), are not checked. The spec skill and the spec
 reviewer ask for an AC for existing behaviour a feature touches; the rest is for the PR reviewer.
