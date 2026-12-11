@@ -1,36 +1,45 @@
 # Design system
 
-<!-- Once approved (fw design approve), this file, tokens.json and the generated code are locked.
-     Every feature builds on them; only a human changes them (fw design reopen). -->
+<!-- The format: fw card design. Once approved (fw design approve), this file, tokens.json and the generated code are
+     locked. Every feature builds on them; only a human changes them (fw design reopen). -->
 
 ## Intent
 
-<What the product should feel like and for whom: brand, tone, references the human named, accessibility target,
-light and dark mode. In the human's words.>
+<!-- What the product should feel like and for whom: brand, tone, references the human named, accessibility target,
+     light and dark mode. In the human's words. -->
 
 ## Outputs
 
-<!-- - <target>: `<folder>`. fw design build writes the target's code there from tokens.json.
+<!-- - **<target>:** `<folder>`. fw design build writes the target's code there from tokens.json.
      Targets: swiftui (DesignTokens.swift), css (tokens.css). -->
 {{outputs}}
 
 ## Contrast
 
-<!-- - `<text color token>` on `<surface color token>`: <minimum WCAG ratio>, checked in light and dark mode.
+<!-- A text color token on a surface color token, and the minimum WCAG ratio, checked in light and dark mode.
      4.5 for body text, 3 for large text, icons and borders that carry meaning. -->
-- `color.text.primary` on `color.surface.base`: 4.5
-- `color.text.secondary` on `color.surface.base`: 4.5
-- `color.text.primary` on `color.surface.raised`: 4.5
-- `color.text.on-accent` on `color.accent.default`: 4.5
-- `color.feedback.danger` on `color.surface.base`: 4.5
+
+| Text | Surface | Min |
+| --- | --- | --- |
+| `color.text.primary` | `color.surface.base` | `4.5` |
+| `color.text.secondary` | `color.surface.base` | `4.5` |
+| `color.text.primary` | `color.surface.raised` | `4.5` |
+| `color.text.on-accent` | `color.accent.default` | `4.5` |
+| `color.feedback.danger` | `color.surface.base` | `4.5` |
 
 ## Forbidden
 
-<!-- - `<glob>` `<regex>`: <why>. Raw values the code must not use; fw design lint fails on each match, line by line.
-     It skips the design system's own files and ## Allowed. -->
+<!-- Raw values the code must not use: files (a glob), a regular expression, why. fw design lint fails on each
+     match, line by line; it skips the design system's own files and ## Allowed. A | in a cell is written \|;
+     match a literal | with [|]. -->
+
+| Files | Pattern | Why |
+| --- | --- | --- |
 {{forbidden}}
 
 ## Allowed
 
-<!-- - `<glob>`: <why>. Files the Forbidden list skips (third-party code, a generated client); or —. -->
-- —
+<!-- Files the Forbidden list skips (third-party code, a generated client), each with a reason. No rows for none. -->
+
+| Files | Why |
+| --- | --- |

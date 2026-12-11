@@ -75,7 +75,7 @@ function init(project, values) {
     created.push(`${CONFIG_FILE} ("design": "${dir}")`);
   }
   const paths = designPaths(dir);
-  const outputs = targets.length ? targets.map((t) => `- ${t.target}: \`${t.dir}\``).join('\n') : '- <target>: `<folder>`';
+  const outputs = targets.map((t) => `- **${t.target}:** \`${t.dir}\``).join('\n');
   const files = {
     [paths.doc]: renderTemplate('design/DESIGN.md', { outputs, forbidden: defaultForbidden(targets.map((t) => t.target)).join('\n') }),
     [paths.tokens]: renderTemplate('design/tokens.json'),

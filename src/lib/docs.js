@@ -2,43 +2,9 @@ import { schemas, tmd } from './schemas.js';
 
 /**
  * The workflow's own Markdown files:
- *   markdown  small helpers for DESIGN.md, not yet read with typed-markdown (`## ` sections, placeholders)
  *   spec      spec.md: the acceptance criteria of one feature, and its lint
  *   plan      PLAN.md: the features, their dependencies and the build order
  */
-
-// ── markdown ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * Level-2 sections in file order. Text before the first `## ` is dropped; a `## ` inside a code fence is not a heading.
- * @param {string} body
- * @returns {Array<{ heading: string, content: string }>}
- */
-export function sections(body) {
-  const out = [];
-  let current = null;
-  let fence = false;
-  for (const line of body.split(/\r?\n/)) {
-    if (/^\s*(```|~~~)/.test(line)) fence = !fence;
-    const h = !fence && /^##\s+(.+?)\s*$/.exec(line);
-    if (h) {
-      current = { heading: h[1], content: [] };
-      out.push(current);
-    } else if (current) {
-      current.content.push(line);
-    }
-  }
-  return out.map((s) => ({ heading: s.heading, content: s.content.join('\n') }));
-}
-
-/**
- * True for template text that was never filled in, such as `<Short title>`, and for no value at all.
- * @param {string | null | undefined} value
- * @returns {boolean}
- */
-export function isPlaceholder(value) {
-  return value == null || value.trim() === '' || /^<[^>]*>$/.test(value.trim());
-}
 
 // ── spec ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

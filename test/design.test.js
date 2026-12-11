@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { globRegex, parseDesign } from '../src/lib/design.js';
+import { TARGETS, defaultForbidden, globRegex, parseDesign } from '../src/lib/design.js';
 import { contrastRatio, loadTokens } from '../src/lib/tokens.js';
 import { addFeature, bashThroughHook, hookInput, makeRepo } from './helpers.js';
 
@@ -57,20 +57,42 @@ describe('tokens', () => {
 });
 
 describe('DESIGN.md', () => {
-  it('reads outputs, contrast pairs, forbidden patterns and allowed paths', () => {
-    const doc = parseDesign(`## Intent\n\nCalm.\n\n## Outputs\n\n- swiftui: \`App/DS\`\n\n## Contrast\n\n- \`color.a\` on \`color.b\`: 4.5\n\n## Forbidden\n\n- \`**/*.swift\` \`UIColor\\(\`: use DS\n\n## Allowed\n\n- \`Vendor/**\`: third party\n`);
+  /** A DESIGN.md with these sections' content. */
+  const design = ({ outputs = '- **swiftui:** `App/DS/`', contrast = '| `color.a` | `color.b` | `3` |', forbidden = '| `**/*.swift` | `UIColor\\(\\|Color\\.red` | use DS |', allowed = '| `Vendor/**` | third party |', intent = 'Calm.' } = {}) =>
+    `# Design system\n\n## Intent\n\n${intent}\n\n## Outputs\n\n${outputs}\n\n## Contrast\n\n| Text | Surface | Min |\n| --- | --- | --- |\n${contrast}\n\n## Forbidden\n\n| Files | Pattern | Why |\n| --- | --- | --- |\n${forbidden}\n\n## Allowed\n\n| Files | Why |\n| --- | --- |\n${allowed}\n`;
+
+  it('reads outputs, contrast pairs, forbidden patterns (a \\| is a |) and allowed paths', () => {
+    const doc = parseDesign(design());
     assert.deepEqual(doc.errors, []);
+    assert.equal(doc.intent, 'Calm.');
     assert.deepEqual(doc.outputs, [{ target: 'swiftui', dir: 'App/DS' }]);
-    assert.deepEqual(doc.contrast, [{ fg: 'color.a', bg: 'color.b', min: 4.5 }]);
-    assert.ok(doc.forbidden[0].pattern.test('let c = UIColor(red: 1)'));
+    assert.deepEqual(doc.contrast, [{ fg: 'color.a', bg: 'color.b', min: 3 }]);
+    assert.deepEqual(doc.forbidden.map((f) => [f.glob, f.source, f.why]), [['**/*.swift', 'UIColor\\(|Color\\.red', 'use DS']]);
+    assert.ok(doc.forbidden[0].pattern.test('let c = UIColor(red: 1)') && doc.forbidden[0].pattern.test('Color.red'));
+    assert.ok(doc.forbidden[0].files.test('App/a.swift'));
     assert.ok(doc.allowed[0].files.test('Vendor/x/y.swift'));
+    assert.deepEqual(parseDesign(design({ allowed: '' })).allowed, [], 'no rows: nothing allowed');
   });
 
-  it('flags an unfilled template, unknown targets, bad regexes and exceptions without a reason', () => {
-    const doc = parseDesign(`## Intent\n\n<What it feels like>\n\n## Outputs\n\n- android: \`app\`\n\n## Contrast\n\n## Forbidden\n\n- \`*.swift\` \`(\`: x\n\n## Allowed\n\n- \`Vendor/**\`\n`);
-    for (const re of [/Intent is not filled in/, /unknown target android/, /Contrast: list at least/, /not a valid regular expression/, /Allowed: `Vendor\/\*\*` needs a reason/]) {
-      assert.ok(doc.errors.some((e) => re.test(e)), `${re} in ${doc.errors.join(' | ')}`);
-    }
+  it('flags an unfilled Intent, an unknown target, a bad regex or glob, a missing reason, and empty lists', () => {
+    const errors = (o) => parseDesign(design(o)).errors;
+    assert.deepEqual(errors({ intent: '<!-- fill in -->' }), ['3:1 the section "Intent" is empty (empty-value)']);
+    assert.deepEqual(errors({ outputs: '- **android:** `app`' }), ['9:3 unknown field "android" (unknown-field)']);
+    assert.deepEqual(errors({ forbidden: '| `*.swift` | `(` | x |' }), ['Forbidden: `*.swift` `(`: Invalid regular expression: /(/: Unterminated group']);
+    assert.deepEqual(errors({ allowed: '| `Vendor/{a` | x |' }), ['Allowed: glob Vendor/{a: { without }']);
+    assert.deepEqual(errors({ allowed: '| `Vendor/**` |  |' }), ['27:15 the "Why" cell is empty (empty-value)']);
+    assert.deepEqual(errors({ outputs: '<!-- none yet -->', contrast: '', forbidden: '' }), [
+      'Outputs: name at least one target (swiftui, css)',
+      'Contrast: list at least every text color on the surfaces it is used on (4.5 for body text, 3 for large text and icons)',
+      'Forbidden: list the raw values the code must not use (fw design init writes the defaults per target)',
+    ]);
+  });
+
+  it('writes the default Forbidden rows so that they read back exactly', () => {
+    const rows = defaultForbidden(['swiftui', 'css']);
+    const doc = parseDesign(design({ forbidden: rows.join('\n') }));
+    assert.deepEqual(doc.errors, []);
+    assert.deepEqual(doc.forbidden.map((f) => [f.glob, f.source, f.why]), [...TARGETS.swiftui.forbidden, ...TARGETS.css.forbidden]);
   });
 
   it('matches globs with **, * and {a,b}', () => {
@@ -88,7 +110,7 @@ describe('fw design', () => {
   });
   afterEach(() => repo.cleanup());
 
-  const fillIntent = () => repo.write('docs/design/DESIGN.md', repo.read('docs/design/DESIGN.md').replace(/<What the product[\s\S]*?words\.>/, 'Calm and dense.'));
+  const fillIntent = () => repo.write('docs/design/DESIGN.md', repo.read('docs/design/DESIGN.md').replace(/<!-- What the product[\s\S]*?words\. -->/, 'Calm and dense.'));
   const ready = () => {
     assert.equal(repo.fw(['design', 'init', '--targets', 'swiftui:App/DS,css:web/styles']).code, 0);
     fillIntent();
@@ -107,8 +129,8 @@ describe('fw design', () => {
     repo.fw(['design', 'init', '--targets', 'swiftui:App/DS']);
     assert.equal(JSON.parse(repo.read('.feature-workflow/config.json')).design, 'docs/design');
     const doc = repo.read('docs/design/DESIGN.md');
-    assert.match(doc, /^- swiftui: `App\/DS`$/m);
-    assert.match(doc, /^- `\*\*\/\*\.swift` `.*UIColor/m);
+    assert.match(doc, /^- \*\*swiftui:\*\* `App\/DS`$/m);
+    assert.match(doc, /^\| `\*\*\/\*\.swift` \| `.*UIColor/m);
     assert.doesNotMatch(doc, /\*\*\/\*\.\{css/, 'only the chosen targets');
     assert.equal(repo.fw(['design', 'status']).code, 2);
   });
@@ -151,7 +173,7 @@ describe('fw design', () => {
     ready();
     repo.write('Vendor/lib.swift', 'let c = UIColor(red: 1, green: 0, blue: 0, alpha: 1)\n');
     assert.equal(repo.fw(['design', 'lint']).code, 1);
-    repo.write('docs/design/DESIGN.md', repo.read('docs/design/DESIGN.md').replace(/^## Allowed[\s\S]*$/m, '## Allowed\n\n- `Vendor/**`: third-party code\n'));
+    repo.write('docs/design/DESIGN.md', repo.read('docs/design/DESIGN.md').replace(/^## Allowed[\s\S]*$/m, '## Allowed\n\n| Files | Why |\n| --- | --- |\n| `Vendor/**` | third-party code |\n'));
     assert.equal(repo.fw(['design', 'lint']).code, 0);
   });
 
@@ -160,7 +182,7 @@ describe('fw design', () => {
     repo.fw(['design', 'build']);
     const a = repo.fw(['design', 'approve']);
     assert.equal(a.code, 1);
-    assert.match(a.err, /Intent is not filled in/);
+    assert.match(a.err, /^  - docs\/design\/DESIGN\.md:6:1 the section "Intent" is empty \(empty-value\)$/m);
     fillIntent();
     repo.fw(['design', 'build']);
     assert.equal(repo.fw(['design', 'approve']).code, 0);

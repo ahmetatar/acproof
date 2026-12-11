@@ -1,10 +1,10 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { hashFile, lockProblems } from './approval.js';
 import { FwError } from './core.js';
-import { isPlaceholder, sections } from './docs.js';
 import { CSS_FILE, SPECIMEN_FILE, SWIFTUI_FILE, css, specimen, swiftui } from './generate.js';
 import { git } from './git.js';
 import { recordWrites } from './guard.js';
+import { schemas, tmd } from './schemas.js';
 import { contrastRatio, loadTokens } from './tokens.js';
 
 /**
@@ -64,12 +64,12 @@ export function designPaths(dir) {
 }
 
 /**
- * DESIGN.md:
+ * DESIGN.md, read with typed-markdown against the design schema (`fw card design`):
  *   ## Intent     what the design is for, in the human's words
- *   ## Outputs    - <target>: `<folder>`            (one per target)
- *   ## Contrast   - `<fg token>` on `<bg token>`: <minimum ratio>
- *   ## Forbidden  - `<glob>` `<regex>`: <why>        (raw values the code must not use)
- *   ## Allowed    - `<glob>`: <why>                  (files the Forbidden list skips; or —)
+ *   ## Outputs    - **<target>:** `<folder>`        (one per target fw generates for)
+ *   ## Contrast   | Text | Surface | Min |          (a text color token on a surface token, the minimum WCAG ratio)
+ *   ## Forbidden  | Files | Pattern | Why |         (raw values the code must not use; a | in a pattern is \|)
+ *   ## Allowed    | Files | Why |                   (files the Forbidden list skips; no rows for none)
  * @param {string} text
  * @returns {{
  *   intent: string,
@@ -78,92 +78,44 @@ export function designPaths(dir) {
  *   forbidden: Array<{ glob: string, files: RegExp, pattern: RegExp, source: string, why: string }>,
  *   allowed: Array<{ glob: string, files: RegExp }>,
  *   errors: string[],
- * }}
+ * }} errors: `line:column message (code)` from typed-markdown, then `<Section>: message`
  */
 export function parseDesign(text) {
-  const doc = { intent: '', outputs: [], contrast: [], forbidden: [], allowed: [], errors: [] };
-  const found = new Set();
-  for (const s of sections(text)) {
-    const name = s.heading.trim().toLowerCase();
-    found.add(name);
-    const items = listItems(s.content);
-    if (name === 'intent') doc.intent = s.content.replace(/<!--[\s\S]*?-->/g, '').trim();
-    if (name === 'outputs') {
-      for (const item of items) {
-        const m = /^([a-z]+):\s*`([^`]+)`\s*$/.exec(item);
-        if (!m) doc.errors.push(`Outputs: "${item}" is not "<target>: \`<folder>\`"`);
-        else if (!TARGETS[m[1]]) doc.errors.push(`Outputs: unknown target ${m[1]}; fw generates ${Object.keys(TARGETS).join(', ')}`);
-        else if (isPlaceholder(m[2])) doc.errors.push(`Outputs: the ${m[1]} folder is not filled in`);
-        else doc.outputs.push({ target: m[1], dir: m[2].replace(/\/+$/, '') });
-      }
-    }
-    if (name === 'contrast') {
-      for (const item of items) {
-        const m = /^`([^`]+)`\s+on\s+`([^`]+)`\s*:\s*(\d+(?:\.\d+)?)\s*$/.exec(item);
-        if (!m) doc.errors.push(`Contrast: "${item}" is not "\`<fg>\` on \`<bg>\`: <ratio>"`);
-        else doc.contrast.push({ fg: m[1], bg: m[2], min: Number(m[3]) });
-      }
-    }
-    if (name === 'forbidden') {
-      for (const item of items) {
-        const m = /^`([^`]+)`\s+`([^`]+)`\s*(?::\s*(.*))?$/.exec(item);
-        if (!m) {
-          doc.errors.push(`Forbidden: "${item}" is not "\`<glob>\` \`<regex>\`: <why>"`);
-          continue;
-        }
-        try {
-          doc.forbidden.push({ glob: m[1], files: globRegex(m[1]), pattern: new RegExp(m[2]), source: m[2], why: (m[3] || '').trim() });
-        } catch (e) {
-          doc.errors.push(`Forbidden: \`${m[2]}\` is not a valid regular expression: ${e.message}`);
-        }
-      }
-    }
-    if (name === 'allowed') {
-      for (const item of items) {
-        if (/^(—|-|–|none)$/i.test(item)) continue;
-        const m = /^`([^`]+)`\s*(?::\s*(.*))?$/.exec(item);
-        if (!m) doc.errors.push(`Allowed: "${item}" is not "\`<glob>\`: <why>"`);
-        else if (!m[2]?.trim()) doc.errors.push(`Allowed: \`${m[1]}\` needs a reason`);
-        else {
-          try {
-            doc.allowed.push({ glob: m[1], files: globRegex(m[1]) });
-          } catch (e) {
-            doc.errors.push(`Allowed: ${e.message}`);
-          }
-        }
-      }
+  const { value, errors: read } = tmd.read(text, schemas().design);
+  const doc = { intent: value.Intent?.md ?? '', outputs: [], contrast: [], forbidden: [], allowed: [], errors: [] };
+  doc.errors.push(...read.map((e) => `${e.range.start.line}:${e.range.start.column} ${e.message} (${e.code})`));
+  for (const [target, dir] of Object.entries(value.Outputs ?? {})) doc.outputs.push({ target, dir: dir.replace(/\/+$/, '') });
+  for (const row of value.Contrast ?? []) doc.contrast.push({ fg: row.Text, bg: row.Surface, min: Number(row.Min) });
+  for (const row of value.Forbidden ?? []) {
+    try {
+      doc.forbidden.push({ glob: row.Files, files: globRegex(row.Files), pattern: new RegExp(row.Pattern), source: row.Pattern, why: row.Why.md });
+    } catch (e) {
+      doc.errors.push(`Forbidden: \`${row.Files}\` \`${row.Pattern}\`: ${e.message}`);
     }
   }
-  for (const name of ['intent', 'outputs', 'contrast', 'forbidden']) {
-    if (!found.has(name)) doc.errors.push(`no ## ${name[0].toUpperCase()}${name.slice(1)} section`);
+  for (const row of value.Allowed ?? []) {
+    try {
+      doc.allowed.push({ glob: row.Files, files: globRegex(row.Files) });
+    } catch (e) {
+      doc.errors.push(`Allowed: ${e.message}`);
+    }
   }
-  if (found.has('intent') && (isPlaceholder(doc.intent) || /^<[^>]*>$/s.test(doc.intent))) doc.errors.push('Intent is not filled in');
-  if (found.has('outputs') && doc.outputs.length === 0 && !doc.errors.some((e) => e.startsWith('Outputs'))) doc.errors.push('Outputs: name at least one target');
-  if (found.has('contrast') && doc.contrast.length === 0 && !doc.errors.some((e) => e.startsWith('Contrast'))) {
-    doc.errors.push('Contrast: list at least every text color on the surfaces it is used on (4.5 for body text, 3 for large text and icons)');
-  }
-  if (found.has('forbidden') && doc.forbidden.length === 0 && !doc.errors.some((e) => e.startsWith('Forbidden'))) {
-    doc.errors.push('Forbidden: list the raw values the code must not use (fw design init writes the defaults per target)');
-  }
+  if (read.length) return doc;
+  if (!doc.outputs.length) doc.errors.push(`Outputs: name at least one target (${Object.keys(TARGETS).join(', ')})`);
+  if (!doc.contrast.length) doc.errors.push('Contrast: list at least every text color on the surfaces it is used on (4.5 for body text, 3 for large text and icons)');
+  if (!doc.forbidden.length && !doc.errors.some((e) => e.startsWith('Forbidden:'))) doc.errors.push('Forbidden: list the raw values the code must not use (fw design init writes the defaults per target)');
   return doc;
 }
 
-/** `- ` list items of a section, comments and continuation text dropped. */
-function listItems(content) {
-  return content
-    .replace(/<!--[\s\S]*?-->/g, '')
-    .split(/\r?\n/)
-    .map((l) => /^\s*[-*]\s+(.*?)\s*$/.exec(l)?.[1])
-    .filter(Boolean);
-}
-
 /**
- * Default ## Forbidden lines for the given targets, as DESIGN.md writes them.
+ * Default ## Forbidden table rows for the given targets, as DESIGN.md writes them: a `|` in a cell is `\\|`.
+ * The defaults hold no backtick, so one backtick fences each value.
  * @param {string[]} targets names in TARGETS
  * @returns {string[]}
  */
 export function defaultForbidden(targets) {
-  return targets.flatMap((t) => TARGETS[t].forbidden.map(([glob, re, why]) => `- \`${glob}\` \`${re}\`: ${why}`));
+  const cell = (s) => s.replaceAll('|', '\\|');
+  return targets.flatMap((t) => TARGETS[t].forbidden.map(([glob, re, why]) => `| \`${cell(glob)}\` | \`${cell(re)}\` | ${cell(why)} |`));
 }
 
 /**
@@ -186,7 +138,7 @@ export function loadDesign(project) {
   if (docText == null) problems.push(`${paths.doc} is missing (fw design init)`);
   if (tokensText == null) problems.push(`${paths.tokens} is missing (fw design init)`);
   const doc = parseDesign(docText ?? '');
-  if (docText != null) problems.push(...doc.errors.map((e) => `${paths.doc}: ${e}`));
+  if (docText != null) problems.push(...doc.errors.map((e) => (/^\d+:\d+ /.test(e) ? `${paths.doc}:${e}` : `${paths.doc}: ${e}`)));
   const { tokens, errors } = tokensText == null ? { tokens: [], errors: [] } : loadTokens(tokensText);
   problems.push(...errors.map((e) => `${paths.tokens}: ${e}`));
 
