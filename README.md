@@ -321,6 +321,9 @@ reviewer ask for an AC for existing behaviour a feature touches; the rest is for
 `{"verdicts": [...]}` into `fw judge`.
 `node test/example/build.mjs` runs the whole workflow on a small Node API and writes every fw output it printed to
 [test/example/RUN.md](test/example/RUN.md), and the finished project to `test/example/orders-api/`.
+`node test/bench/hook-latency.mjs [features] [extraFiles] [runs]` times `fw hook` for each Claude Code event on that
+project grown to `features` features: every hook runs on every tool call, so none should grow with the plan.
+The signed-approval tests need `ssh-keygen`, and are skipped without it.
 
 ```
 bin/fw.js                 entry point (npm)

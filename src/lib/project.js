@@ -265,10 +265,13 @@ export function documentProblems(project, rel) {
   if (!m) return null;
   const [, id, kind] = m;
   if (kind === 'spec') return { kind, problems: specErrors(project, id, parseSpec(text)) };
-  // tasks.md refers to the spec next to it: the project check reads both.
+  // tasks.md refers to the spec next to it: the project check reads both. It reads only this feature's folder (and
+  // the plan): no document refers to another feature's, and reading every one made each check grow with the plan.
   let errors;
   try {
-    errors = tmd.checkProject(tmdConfig(project), project.root, { files: [rel] });
+    const config = tmdConfig(project);
+    for (const kind of ['spec', 'tasks', 'progress']) config.kinds[kind].match = `${project.featuresDir}/${id}/${kind}.md`;
+    errors = tmd.checkProject(config, project.root, { files: [rel] });
   } catch (e) {
     return { kind, problems: [`typed-markdown cannot check it: ${e.message}`] };
   }

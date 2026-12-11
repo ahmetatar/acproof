@@ -260,7 +260,9 @@ function harnessProblems(project, snap, head) {
  */
 function voucher(project, snap) {
   const ledger = readJson(gitPath(LEDGER, project.root)) ?? {};
-  const locked = lockedHashes(project, snap);
+  // read the lock.json files only when a changed file needs them: most commands change no guarded file
+  let lockedMap;
+  const locked = () => (lockedMap ??= lockedHashes(project, snap));
   const history = new Map();
   const isFlagged = (p, blob) => Boolean(blob) && Boolean(ledger.flagged?.[p]?.includes(blob));
   const vouch = (p, blob, sha) => {
@@ -268,7 +270,7 @@ function voucher(project, snap) {
     if (isFlagged(p, blob)) return false;
     if (ledger.fw?.[p]?.includes(blob)) return true;
     if (snap.byEvaluator && ledger.judge?.[p]?.includes(blob)) return true;
-    if (blob && locked.has(p) && sha() === locked.get(p)) return true;
+    if (blob && locked().has(p) && sha() === locked().get(p)) return true;
     if (!blob) return false; // an absence is vouched for only by the snapshot, fw or HEAD
     if (!history.has(p)) history.set(p, historyBlobs(project, snap, p));
     return history.get(p).has(blob);
