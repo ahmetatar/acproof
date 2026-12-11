@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { renderReport } from '../src/lib/approval.js';
 
 const FW = new URL('../bin/fw.js', import.meta.url).pathname;
 
@@ -126,10 +127,12 @@ export function verifyAndPass(repo, id = 'search', verdicts = PASS) {
   return judge(repo, id, verdicts);
 }
 
-/** A report that lies: it claims the current commit (as a forged one would), committed. */
+/** A report that lies: it claims the current commit (as a forged one would), with report.md to match, committed. */
 export function claimHead(repo, id = 'search') {
   const path = `docs/features/${id}/report.json`;
-  repo.write(path, JSON.stringify({ ...JSON.parse(repo.read(path)), commit: repo.git('rev-parse', 'HEAD') }));
+  const report = { ...JSON.parse(repo.read(path)), commit: repo.git('rev-parse', 'HEAD') };
+  repo.write(path, JSON.stringify(report));
+  repo.write(`docs/features/${id}/report.md`, renderReport(report));
   repo.commit('the report claims this commit');
 }
 

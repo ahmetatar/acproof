@@ -789,6 +789,19 @@ describe('fw check: the features a branch builds', () => {
     assert.match(c.err, /search: [0-9a-f]{12} "forge" changed the evaluator's verdicts without an evaluator run \(fw judge\)/);
   });
 
+  it('fails a report.md that does not say what report.json says', () => {
+    build();
+    assert.equal(verifyAndPass(repo).code, 0);
+    repo.commit('report: pass');
+    assert.equal(repo.fw(['check']).code, 0);
+    const md = 'docs/features/search/report.md';
+    repo.write(md, repo.read(md).replace('**Verdict:** pass — checked', '**Verdict:** pass — checked on a real device'));
+    repo.commit('reword the report');
+    const c = repo.fw(['check']);
+    assert.equal(c.code, 1);
+    assert.match(c.err, /search: docs\/features\/search\/report\.md does not match report\.json/);
+  });
+
   it('calls a report stale whose verdicts no evaluator run gave', () => {
     build();
     repo.fw(['verify', 'search']);

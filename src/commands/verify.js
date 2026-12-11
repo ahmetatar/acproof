@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import {
-  SIGNERS, judgeAc, lockHash, lockProblems, parseVerdicts, readLock, readReport, unsignedHumanCommits, writeReport,
+  SIGNERS, judgeAc, lockHash, lockProblems, parseVerdicts, readLock, readReport, renderReport, unsignedHumanCommits,
+  writeReport,
 } from '../lib/approval.js';
 import { EXIT, FwError, UsageError, bullets, print, runShell, tail, warn } from '../lib/core.js';
 import { designLint, designPaths, designState, readDesignLock } from '../lib/design.js';
@@ -423,7 +424,13 @@ function notDone(project, id, touched) {
   if (state !== 'done') {
     return [`built in this branch, but ${state}${reasons.length ? `: ${reasons.join('; ')}` : ''}`];
   }
-  const { commit } = readReport(project, id);
+  const report = readReport(project, id);
+  const { commit } = report;
+  // report.md is what the reviewer reads: it must say what report.json says, as fw writes both
+  const md = project.feature(id).reportMd;
+  if (project.read(md) !== renderReport(report)) {
+    return [`${md} does not match report.json (fw writes both from the same run): run fw verify and the evaluator again`];
+  }
   try {
     git(['merge-base', '--is-ancestor', commit, 'HEAD'], project.root);
   } catch {
