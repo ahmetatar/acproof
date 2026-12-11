@@ -1,6 +1,6 @@
 {
   "name": "feature-workflow",
-  "version": "4.2.0",
+  "version": "5.0.0",
   "description": "Plan, spec, implement and verify features with an AI agent that never grades its own work.",
   "type": "module",
   "bin": {
