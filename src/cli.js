@@ -3,7 +3,7 @@ import { parseArgs } from 'node:util';
 import { approve, reopen, signoff } from './commands/approval.js';
 import { design } from './commands/design.js';
 import { hook } from './commands/hook.js';
-import { lint, next, plan, status } from './commands/info.js';
+import { card, lint, next, plan, status } from './commands/info.js';
 import { init, newFeature, start } from './commands/setup.js';
 import { check, gates, judge, verify } from './commands/verify.js';
 import { EXIT, FwError, print, warn } from './lib/core.js';
@@ -12,7 +12,7 @@ import { EXIT, FwError, print, warn } from './lib/core.js';
 const GROUPS = [
   ['Plan', [init, plan, next]],
   ['Design system', [design]],
-  ['Spec', [newFeature, lint]],
+  ['Spec', [newFeature, card, lint]],
   ['Human only', [approve, reopen, signoff]],
   ['Build and verify', [start, gates, verify, status, check]],
   ['Evaluator only', [judge]],

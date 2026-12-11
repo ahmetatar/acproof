@@ -7,7 +7,7 @@
     "fw": "bin/fw.js",
     "feature-workflow": "bin/fw.js"
   },
-  "files": ["bin", "src", "templates"],
+  "files": ["bin", "src", "templates", "vendor"],
   "scripts": {
     "test": "node --test test/*.test.js"
   },

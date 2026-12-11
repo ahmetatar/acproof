@@ -1,7 +1,8 @@
 import { DESIGN_NEXT, designState } from '../lib/design.js';
-import { EXIT, bullets, print, printJson, table, warn } from '../lib/core.js';
+import { EXIT, UsageError, bullets, print, printJson, table, warn } from '../lib/core.js';
 import { buildOrder, parsePlan, validatePlan } from '../lib/docs.js';
 import { loadPlan, loadProject, loadSpec, specErrors } from '../lib/project.js';
+import { KINDS, formatCard } from '../lib/schemas.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
 /**
@@ -10,6 +11,7 @@ import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
  *   fw next    the features that can be worked on now
  *   fw plan    PLAN.md checked, in build order
  *   fw lint    PLAN.md and the specs checked for structure
+ *   fw card    the format of one kind of document, for the agent to read before it writes one
  */
 
 // ── fw status ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -164,6 +166,28 @@ export const plan = {
       ['#', 'FEATURE', 'STATE', 'DEPENDS ON'],
       ...rows.map((f, i) => [i + 1, f.id, f.state, f.dependsOn.join(', ') || '—']),
     ]));
+    return EXIT.OK;
+  },
+};
+
+// ── fw card ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** fw card <kind>: the format card of a kind of document. */
+export const card = {
+  name: 'card',
+  summary: 'Print the format of a document kind (structure, rules, an example): read it before writing one',
+  usage: `fw card <${KINDS.join('|')}>`,
+  description: [
+    'The card comes from the same schema fw reads the document with, so it cannot drift from the checks.',
+    'Kinds: plan (PLAN.md), spec, tasks and progress (in each feature folder), design (DESIGN.md).',
+  ],
+  options: {},
+  run({ positionals }) {
+    const kind = positionals[0];
+    if (!kind) throw new UsageError(`a kind is needed. Usage: ${card.usage}`);
+    if (positionals.length > 1) throw new UsageError(`one kind at a time. Usage: ${card.usage}`);
+    if (!KINDS.includes(kind)) throw new UsageError(`unknown kind "${kind}". Usage: ${card.usage}`);
+    print(formatCard(kind).trimEnd());
     return EXIT.OK;
   },
 };
