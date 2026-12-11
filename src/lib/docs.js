@@ -1,27 +1,13 @@
+import { ID_PATTERN, schemas, tmd } from './schemas.js';
+
 /**
  * The workflow's own Markdown files:
- *   markdown  small, strict helpers for their format (frontmatter, `## ` sections, `- Name: value` fields)
+ *   markdown  small helpers for the files not yet read with typed-markdown (`## ` sections, `- Name: value` fields)
  *   spec      spec.md: the acceptance criteria of one feature, and its lint
  *   plan      PLAN.md: the features, their dependencies and the build order
  */
 
 // ── markdown ─────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/**
- * Splits `---` frontmatter (flat `key: value` lines) from the body.
- * @param {string} text
- * @returns {{ data: Record<string, string>, body: string }} data is empty without frontmatter
- */
-export function parseFrontmatter(text) {
-  const m = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(text);
-  if (!m) return { data: {}, body: text };
-  const data = {};
-  for (const line of m[1].split(/\r?\n/)) {
-    const kv = /^([A-Za-z_][\w-]*):\s*(.*?)\s*(?:#.*)?$/.exec(line);
-    if (kv) data[kv[1]] = kv[2];
-  }
-  return { data, body: text.slice(m[0].length) };
-}
 
 /**
  * Level-2 sections in file order. Text before the first `## ` is dropped; a `## ` inside a code fence is not a heading.
@@ -90,50 +76,46 @@ function escape(s) {
 
 // ── spec ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** The kinds of acceptance criteria. Every kind but `manual` has a test fw runs. */
-export const AC_TYPES = ['e2e', 'integration', 'unit', 'manual'];
-const AC_HEADING = /^(AC-\d+):\s*(.*)$/;
-/** Template text left in a section: `<...>`, or `<words with spaces>` (may span lines). */
-const TEMPLATE_TEXT = /<(?:\.\.\.|[^\s!/<>`][^<>`]*\s[^<>`]*)>/;
-/** A dotted name in backticks, such as `color.feedback.danger`: a design token when its first part is a token group. */
-const DOTTED = /`([A-Za-z][\w-]*(?:\.[\w-]+)+)`/g;
+/** A dotted name, such as `color.feedback.danger`: a design token when its first part is a token group. */
+const DOTTED = /^[A-Za-z][\w-]*(?:\.[\w-]+)+$/;
 
 /**
- * spec.md: frontmatter (id, title), free sections, one `## AC-NN: <behaviour>` section per
- * acceptance criterion with `- Type:`, `- Test:`, `- Run:` and Given / When / Then lines.
+ * spec.md, read with typed-markdown against the spec schema (`fw card spec`): the `#` title, the named sections and
+ * one `###` entry per acceptance criterion with **Type:**, **Tests:**, **Run:** and Given / When / Then steps.
+ * The schema's own check holds the rules within one AC (a non-manual AC has Tests and a Run that names them).
  * @param {string} text
  * @returns {{
- *   frontmatter: Record<string, string>,
- *   acs: Array<{ id: string, title: string, type: string, tests: string[], run: string | null, steps: { given: boolean, when: boolean, then: boolean } }>,
- *   unfilled: Array<{ section: string, text: string }>,
- *   tokenRefs: string[],
- * }} unfilled: template text left in a section; tokenRefs: every dotted name in backticks
+ *   title: string,
+ *   acs: Array<{ id: string, title: string, type: string, tests: string[], run: string | null }>,
+ *   errors: Array<{ line: number, column: number, code: string, message: string }>,
+ *   tokenRefs: Array<{ name: string, line: number, column: number }>,
+ * }} errors: what the schema does not explain; acs: the ACs that read, with what of them read (all of it when
+ *   errors is empty); tokenRefs: every inline code span that holds a dotted name, outside comments and code blocks
  */
 export function parseSpec(text) {
-  const { data, body } = parseFrontmatter(text);
-  const acs = [];
-  const unfilled = [];
-  for (const s of sections(body)) {
-    const prose = stripCode(s.content);
-    const m = AC_HEADING.exec(s.heading);
-    const left = TEMPLATE_TEXT.exec(prose);
-    if (left) unfilled.push({ section: m ? m[1] : s.heading.trim(), text: left[0] });
-    if (!m) continue;
-    acs.push({
-      id: m[1],
-      title: m[2].trim(),
-      type: (field(s.content, 'Type') || '').toLowerCase(),
-      tests: listValue(field(s.content, 'Test')),
-      run: field(s.content, 'Run'),
-      steps: {
-        given: hasStep(s.content, 'Given'),
-        when: hasStep(s.content, 'When'),
-        then: hasStep(s.content, 'Then'),
-      },
-    });
-  }
-  const tokenRefs = [...new Set([...body.replace(/<!--[\s\S]*?-->/g, '').matchAll(DOTTED)].map((m) => m[1]))];
-  return { frontmatter: data, acs, unfilled, tokenRefs };
+  const s = schemas().spec;
+  const { value, errors } = tmd.read(text, s);
+  const acs = (value['Acceptance criteria'] ?? []).map((ac) => ({
+    id: ac.id,
+    title: ac.title?.plain ?? '',
+    type: ac.Type ?? '',
+    tests: ac.Tests ?? [],
+    run: ac.Run ?? null,
+  }));
+  const tokenRefs = [];
+  const walk = (node) => {
+    if (node.type === 'inlineCode' && DOTTED.test(node.value)) {
+      tokenRefs.push({ name: node.value, line: node.position.start.line, column: node.position.start.column });
+    }
+    for (const child of node.children ?? []) walk(child);
+  };
+  walk(tmd.parse(text));
+  return {
+    title: value.title?.plain ?? '',
+    acs,
+    errors: errors.map((e) => ({ line: e.range.start.line, column: e.range.start.column, code: e.code, message: e.message })),
+    tokenRefs,
+  };
 }
 
 /**
@@ -146,74 +128,31 @@ export function automatedAcs(spec) {
 }
 
 /**
- * Structural problems of a spec.
+ * Problems of a spec: what typed-markdown reports, then the rules that need the project.
  * @param {ReturnType<typeof parseSpec>} spec
- * @param {{ id: string, hasReferences: boolean, tokens?: Set<string> | null }} options
- *   id: the feature's id; hasReferences: whether the project has REFERENCES.md (e2e needs it);
+ * @param {{ hasReferences: boolean, tokens?: Set<string> | null }} options
+ *   hasReferences: whether the project has REFERENCES.md (e2e needs it);
  *   tokens: the design system's token paths, when the project has one that loads
- * @returns {string[]} empty when the spec is clean
+ * @returns {string[]} `line:column message`, or `AC-NN: message`; empty when the spec is clean
  */
-export function lintSpec(spec, { id, hasReferences, tokens = null }) {
-  const errors = [];
-  const fm = spec.frontmatter;
-  if (fm.id !== id) errors.push(`frontmatter id is "${fm.id ?? ''}", expected "${id}"`);
-  if (isPlaceholder(fm.title)) errors.push('frontmatter title is not filled in');
-  if (spec.acs.length === 0) errors.push('no acceptance criteria (## AC-01: ...)');
-  for (const u of spec.unfilled) {
-    errors.push(`${u.section}: template text is not filled in: "${oneLine(u.text)}" (write — when it does not apply)`);
-  }
+export function lintSpec(spec, { hasReferences, tokens = null }) {
+  const errors = spec.errors.map((e) => `${e.line}:${e.column} ${e.message} (${e.code})`);
   if (tokens) {
     const groups = new Set([...tokens].map((t) => t.split('.')[0]));
     const known = (ref) => tokens.has(ref) || [...tokens].some((t) => t.startsWith(`${ref}.`));
     for (const ref of spec.tokenRefs) {
-      if (groups.has(ref.split('.')[0]) && !known(ref)) errors.push(`names the token \`${ref}\`, which the design system does not have (a new token is a question for the human)`);
+      if (groups.has(ref.name.split('.')[0]) && !known(ref.name)) {
+        errors.push(`${ref.line}:${ref.column} names the token \`${ref.name}\`, which the design system does not have (a new token is a question for the human)`);
+      }
     }
   }
-
-  const seen = new Set();
-  for (const ac of spec.acs) {
-    const p = (msg) => errors.push(`${ac.id}: ${msg}`);
-    if (seen.has(ac.id)) p('listed twice');
-    seen.add(ac.id);
-    if (isPlaceholder(ac.title)) p('the heading needs the behaviour, e.g. "## AC-01: Guest finds an order by id"');
-    if (!AC_TYPES.includes(ac.type)) p(`Type must be one of ${AC_TYPES.join(', ')}`);
-    for (const step of ['given', 'when', 'then']) {
-      if (!ac.steps[step]) p(`missing a "${cap(step)}" line`);
-    }
-    if (ac.type === 'manual') continue;
-    if (ac.tests.length === 0 || ac.tests.some(isPlaceholder)) p('Test needs the test file path(s)');
-    if (isPlaceholder(ac.run)) p('Run needs the command that runs only this test');
-    else for (const t of ac.tests) if (!ac.run.includes(t)) p(`Run must name its test file ${t}`);
-    if (ac.type === 'e2e' && !hasReferences) p('an e2e AC needs REFERENCES.md (how to build, start and drive the app)');
+  if (!hasReferences) {
+    for (const ac of spec.acs) if (ac.type === 'e2e') errors.push(`${ac.id}: an e2e AC needs REFERENCES.md (how to build, start and drive the app)`);
   }
   return errors;
 }
 
-/** True when the content has a Given, When or Then line (`word`), as a list item or bold or not. */
-function hasStep(content, word) {
-  return new RegExp(`^\\s*(?:[-*]\\s+)?(?:\\*\\*)?${word}\\b`, 'im').test(content);
-}
-
-/** Content without fenced code blocks, inline code and comments, where `<...>` is code, not template text. */
-function stripCode(content) {
-  return content.replace(/^\s*(```|~~~)[\s\S]*?^\s*\1.*$/gm, '').replace(/`[^`\n]*`/g, '').replace(/<!--[\s\S]*?-->/g, '');
-}
-
-/** The text on one line, cut to `max` characters. */
-function oneLine(text, max = 60) {
-  const t = text.replace(/\s+/g, ' ');
-  return t.length <= max ? t : `${t.slice(0, max - 1)}…>`;
-}
-
-/** The word with its first letter in upper case. */
-function cap(s) {
-  return s[0].toUpperCase() + s.slice(1);
-}
-
 // ── plan ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
-
-/** A feature id: lowercase letters, digits and dashes. */
-export const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
 /**
  * PLAN.md: every `## <id>: <title>` section is a feature with `- Depends on:` and `- Scope:`.

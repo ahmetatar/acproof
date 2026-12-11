@@ -201,7 +201,8 @@ export const lint = {
   usage: 'fw lint [<id>...]',
   description: [
     'Without ids: PLAN.md and every feature that has a spec.md.',
-    'Checks structure only (fields, Given/When/Then, test paths). Whether the criteria are good is a review job.',
+    'Checks structure only, against the format fw card prints (sections, fields, Given/When/Then, test paths),',
+    'each problem with its line and column. Whether the criteria are good is a review job.',
   ],
   options: {},
   run({ positionals, cwd }) {
@@ -216,7 +217,7 @@ export const lint = {
     for (const id of ids) {
       try {
         const { spec } = loadSpec(project, id);
-        problems.push(...specErrors(project, id, spec).map((e) => `${id}: ${e}`));
+        problems.push(...specErrors(project, id, spec).map((e) => (/^\d+:\d+ /.test(e) ? `${project.feature(id).spec}:${e}` : `${id}: ${e}`)));
       } catch (e) {
         problems.push(`${id}: ${e.message}`);
       }

@@ -216,7 +216,7 @@ export function loadSpec(project, id) {
  * @returns {string[]}
  */
 export function specErrors(project, id, spec) {
-  return lintSpec(spec, { id, hasReferences: project.exists(project.referencesPath), tokens: tokenPaths(project) });
+  return lintSpec(spec, { hasReferences: project.exists(project.referencesPath), tokens: tokenPaths(project) });
 }
 
 /** The design system's token paths, or null without one (or when tokens.json does not load: fw design lint says why). */

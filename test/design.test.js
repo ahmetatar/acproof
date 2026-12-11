@@ -216,7 +216,7 @@ describe('fw design', () => {
   it('lint fails a spec that names a token the design system does not have', () => {
     ready();
     addFeature(repo, 'search', {
-      extra: '\nUses `color.feedback.danger`, the `color.feedback` group, `spacing.md`, `order.status` and `tokens.json`;\nalso `color.feedback.warning` and `spacing.huge`.\n',
+      contracts: 'Uses `color.feedback.danger`, the `color.feedback` group, `spacing.md`, `order.status` and `tokens.json`;\nalso `color.feedback.warning` and `spacing.huge`.\n\n<!-- not `color.feedback.gone` -->\n\n```\n`spacing.none`\n```',
     });
     const r = repo.fw(['lint', 'search']);
     assert.equal(r.code, 1);

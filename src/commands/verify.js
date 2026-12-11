@@ -4,7 +4,7 @@ import {
 } from '../lib/approval.js';
 import { EXIT, FwError, UsageError, bullets, print, runShell, tail, warn } from '../lib/core.js';
 import { designLint, designPaths, designState, readDesignLock } from '../lib/design.js';
-import { AC_TYPES } from '../lib/docs.js';
+import { AC_TYPES } from '../lib/schemas.js';
 import { commitsSince, dirtyPaths, git, head, refExists } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';

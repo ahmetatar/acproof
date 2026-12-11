@@ -52,27 +52,52 @@ export function makeRepo({ branch = 'main', setup = true } = {}) {
   return repo;
 }
 
-/** A spec whose AC-01 passes once feature.txt contains "on". */
-export function specText(id, { type = 'integration', extra = '' } = {}) {
-  return `---
-id: ${id}
-title: Feature ${id}
----
+/**
+ * A spec whose AC-01 passes once feature.txt contains "on".
+ * contracts: the Contracts section's text; acs: more `###` AC entries after AC-01.
+ */
+export function specText(id, { type = 'integration', contracts = 'The file feature.txt.', acs = '' } = {}) {
+  return `# Feature ${id}
 
 ## Goal
 
 Something useful.
 
-## AC-01: The feature is on
-- Type: ${type}
-- Test: \`tests/${id}.sh\`
-- Run: \`sh tests/${id}.sh\`
+## Scope
 
-Given a fresh checkout
-When the test runs
-Then feature.txt says on
-${extra}`;
+- **In:** the feature
+- **Out:** everything else
+
+## Contracts
+
+${contracts}
+
+## Edge cases and errors
+
+—
+
+## Stop and ask
+
+—
+
+## Acceptance criteria
+
+### \`AC-01\` The feature is on
+
+- **Type:** \`${type}\`
+- **Tests:** \`tests/${id}.sh\`
+- **Run:** \`sh tests/${id}.sh\`
+
+**Given** a fresh checkout
+
+**When** the test runs
+
+**Then** feature.txt says on
+${acs}`;
 }
+
+/** A manual AC entry for specText's acs. */
+export const MANUAL_AC = '\n### `AC-02` Works on a real phone\n\n- **Type:** `manual`\n\n**Given** a phone\n\n**When** I open it\n\n**Then** it works\n';
 
 /** Writes a spec and its AC test; the test fails until feature.txt says "on". */
 export function addFeature(repo, id, options) {

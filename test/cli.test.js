@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { PASS, addFeature, approvedFeature, bashThroughHook, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
+import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
 let repo;
 beforeEach(() => {
@@ -140,7 +140,7 @@ describe('plan', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     assert.equal(repo.fw(['new', 'ghost']).code, 1);
     assert.equal(repo.fw(['new', 'core']).code, 0);
-    assert.match(repo.read('docs/features/core/spec.md'), /^id: core$/m);
+    assert.match(repo.read('docs/features/core/spec.md'), /^# Core$/m);
     assert.match(repo.read('docs/features/core/progress.md'), /^# Progress — core$/m);
   });
 });
@@ -193,51 +193,62 @@ describe('feature branch', () => {
 });
 
 describe('lint', () => {
-  it('flags an unfilled template', () => {
+  it('flags an unfilled template: every section to fill in, and no ACs yet', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     repo.fw(['new', 'core']);
     const r = repo.fw(['lint', 'core']);
     assert.equal(r.code, 1);
-    assert.match(r.err, /AC-01: Test needs the test file path/);
-    assert.match(r.err, /AC-01: the heading needs the behaviour/);
-    for (const section of ['Goal', 'Scope', 'Contracts', 'Edge cases and errors', 'Stop and ask', 'AC-01']) {
-      assert.match(r.err, new RegExp(`^  - core: ${section}: template text is not filled in: "<`, 'm'), section);
-    }
-    assert.match(r.err, /AC-01: template text is not filled in: "<starting state/, 'Given/When/Then too');
+    const problems = r.err.split('\n').filter((l) => l.startsWith('  - ')).map((l) => l.replace(/:\d+:\d+ /, ':L:C '));
+    assert.deepEqual(problems, [
+      '  - docs/features/core/spec.md:L:C the section "Goal" is empty (empty-value)',
+      '  - docs/features/core/spec.md:L:C "In" has no value (empty-value)',
+      '  - docs/features/core/spec.md:L:C "Out" has no value (empty-value)',
+      '  - docs/features/core/spec.md:L:C the section "Contracts" is empty (empty-value)',
+      '  - docs/features/core/spec.md:L:C the section "Edge cases and errors" is empty (empty-value)',
+      '  - docs/features/core/spec.md:L:C the section "Stop and ask" is empty (empty-value)',
+      '  - docs/features/core/spec.md:L:C 0 entries; expected at least 1 (item-count)',
+    ]);
   });
 
-  it('takes markup in code, fences and comments for content, not template text', () => {
+  it('takes any Markdown in a free section: tags, comments, fences', () => {
     addFeature(repo, 'search', {
-      extra: [
-        '',
-        '## Contracts',
-        '',
-        'The row is `<OrderRow id="1001">` and renders <OrderRow>.',
-        '<!-- <fill this in later> -->',
-        '',
-        '```html',
-        '<div class="order row">',
-        '```',
-      ].join('\n'),
+      contracts: ['The row is `<OrderRow id="1001">` and renders <OrderRow>.', '<!-- <fill this in later> -->', '', '```html', '<div class="order row">', '```'].join('\n'),
     });
     const r = repo.fw(['lint', 'search']);
     assert.equal(r.code, 0, r.err);
-    repo.write('docs/features/search/spec.md', `${repo.read('docs/features/search/spec.md')}\n## Stop and ask\n\n<a migration is needed>\n`);
-    assert.match(repo.fw(['lint', 'search']).err, /Stop and ask: template text is not filled in: "<a migration is needed>"/);
+  });
+
+  it('a misspelt label is an error with its line, never read as another field', () => {
+    addFeature(repo, 'search');
+    repo.write('docs/features/search/spec.md', repo.read('docs/features/search/spec.md').replace('- **Tests:**', '- **Test:**'));
+    const r = repo.fw(['lint', 'search']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /^  - docs\/features\/search\/spec\.md:29:3 unknown field "Test"\. Did you mean "Tests"\? \(unknown-field\)$/m);
   });
 
   it('ignores dotted names when there is no design system', () => {
-    addFeature(repo, 'search', { extra: '\nThe error uses `color.feedback.warning`.\n' });
+    addFeature(repo, 'search', { contracts: 'The error uses `color.feedback.warning`.' });
     assert.equal(repo.fw(['lint', 'search']).code, 0);
   });
 
-  it('requires Given/When/Then and a Run that names the test', () => {
+  it('requires Given/When/Then, and for a test fw runs Tests and a Run that names them', () => {
     addFeature(repo, 'search');
-    const spec = repo.read('docs/features/search/spec.md').replace('Given a fresh checkout\n', '').replace('sh tests/search.sh', 'npm test');
-    repo.write('docs/features/search/spec.md', spec);
-    const r = repo.fw(['lint', 'search']);
-    assert.match(r.err, /missing a "Given" line/);
-    assert.match(r.err, /Run must name its test file tests\/search.sh/);
+    const spec = repo.read('docs/features/search/spec.md');
+    repo.write('docs/features/search/spec.md', spec.replace('**Given** a fresh checkout\n\n', '').replace('`sh tests/search.sh`', '`npm test`'));
+    let r = repo.fw(['lint', 'search']);
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.err.split('\n').filter((l) => l.startsWith('  - ')), [
+      '  - docs/features/search/spec.md:26:1 missing a **Given** step (check-failed)',
+      '  - docs/features/search/spec.md:26:1 **Run:** must name its test file `tests/search.sh` (check-failed)',
+    ]);
+    repo.write('docs/features/search/spec.md', spec.replace('- **Tests:** `tests/search.sh`\n- **Run:** `sh tests/search.sh`\n', ''));
+    r = repo.fw(['lint', 'search']);
+    assert.deepEqual(r.err.split('\n').filter((l) => l.startsWith('  - ')), [
+      '  - docs/features/search/spec.md:26:1 a test fw runs needs **Tests:** with its test file(s) (or Type `manual`) (check-failed)',
+      "  - docs/features/search/spec.md:26:1 a test fw runs needs **Run:** with the command that runs only this AC's tests (check-failed)",
+    ]);
+    repo.write('docs/features/search/spec.md', spec.replace('- **Tests:** `tests/search.sh`\n- **Run:** `sh tests/search.sh`\n', '').replace('`integration`', '`manual`'));
+    assert.equal(repo.fw(['lint', 'search']).code, 0, 'a manual AC has no test');
   });
 
   it('requires REFERENCES.md for e2e ACs', () => {
@@ -245,6 +256,8 @@ describe('lint', () => {
     assert.equal(repo.fw(['lint', 'search']).code, 0);
     repo.rm('docs/features/REFERENCES.md');
     assert.match(repo.fw(['lint', 'search']).err, /e2e AC needs REFERENCES.md/);
+    addFeature(repo, 'search', { type: 'integration' });
+    assert.equal(repo.fw(['lint', 'search']).code, 0, 'only e2e needs it');
   });
 });
 
@@ -408,7 +421,7 @@ describe('verify and status', () => {
 
   it('a manual AC needs a human sign-off', () => {
     approvedFeature(repo, 'search', {
-      extra: '\n## AC-02: Works on a real phone\n- Type: manual\n\nGiven a phone\nWhen I open it\nThen it works\n',
+      acs: MANUAL_AC,
     });
     repo.write('feature.txt', 'on\n');
     repo.commit();
@@ -471,7 +484,7 @@ describe('signed approvals', () => {
     useKey(signing());
     repo.git('switch', '-q', '-c', 'feature/search');
     approvedFeature(repo, 'search', {
-      extra: '\n## AC-02: Works on a real phone\n- Type: manual\n\nGiven a phone\nWhen I open it\nThen it works\n',
+      acs: MANUAL_AC,
     });
     assert.match(repo.git('cat-file', 'commit', 'HEAD'), /^gpgsig -----BEGIN SSH SIGNATURE-----/m, 'the approval is signed');
     repo.write('feature.txt', 'on\n');

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { EXIT, FwError, bullets, print, renderTemplate } from '../lib/core.js';
-import { ID_PATTERN } from '../lib/docs.js';
+import { ID_PATTERN } from '../lib/schemas.js';
 import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature } from '../lib/git.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
 import { NEXT_ACTION, featureState } from '../lib/state.js';
@@ -144,7 +144,7 @@ export const newFeature = {
       if (!project.exists(rel)) writeFileSync(project.abs(rel), renderTemplate(`feature/${name}`, vars));
     }
 
-    print(`Created ${f.spec}, ${f.tasks} and ${f.progress}.`, `Fill the spec and write the AC tests, then: fw lint ${id}`);
+    print(`Created ${f.spec}, ${f.tasks} and ${f.progress}.`, `Fill the spec (its format: fw card spec) and write the AC tests, then: fw lint ${id}`);
     return EXIT.OK;
   },
 };
