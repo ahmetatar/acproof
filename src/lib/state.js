@@ -2,6 +2,7 @@ import { designLint, designState } from './design.js';
 import { EXIT, FwError, print, runShell, tail } from './core.js';
 import { changedSince } from './git.js';
 import { effectiveVerdict, lockHash, lockProblems, readLock, readReport } from './approval.js';
+import { flaggedAtHead } from './guard.js';
 import { CONFIG_FILE, loadSpec } from './project.js';
 import { AC_TYPES } from './schemas.js';
 import { withApprovedTests } from './testroots.js';
@@ -63,7 +64,7 @@ export function featureState(project, id, { strict = false } = {}) {
   const lock = readLock(project, id);
   if (!lock) return { state: 'draft', reasons: [] };
 
-  const broken = lockProblems(project, lock);
+  const broken = [...lockProblems(project, lock), ...tampered(project, id, lock)];
   if (strict) {
     const design = designState(project);
     if (design?.state === 'lock-broken') broken.push(...design.reasons);
@@ -107,6 +108,20 @@ export function featureState(project, id, { strict = false } = {}) {
   if (open.length) return { state: 'needs-human', reasons: open };
 
   return { state: 'done', reasons: [] };
+}
+
+/**
+ * The feature's guarded files whose content at HEAD a Bash command committed around fw (the hook flagged it). Empty
+ * where the hook never ran (CI).
+ * @param {Project} project
+ * @param {string} id
+ * @param {{ files?: Record<string, string> }} lock
+ * @returns {string[]} reasons
+ */
+export function tampered(project, id, lock) {
+  const f = project.feature(id);
+  const paths = [f.lock, f.report, f.reportMd, CONFIG_FILE, ...Object.keys(lock.files || {})];
+  return flaggedAtHead(project, paths).map((p) => `${p} at HEAD was committed around fw (the hook flagged it): commit it as fw wrote it (git checkout <that commit>^ -- <file>), or drop that commit`);
 }
 
 /**

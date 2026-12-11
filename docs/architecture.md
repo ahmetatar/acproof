@@ -15,7 +15,7 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 | Kind | Name | Role |
 |---|---|---|
 | CLI | `fw` (`bin/fw`, `src/commands/*.js`) | everything code can check: order, hashes, test runs, exit codes |
-| Hook | `PreToolUse` → `fw hook` | blocks edits to locked files, Claude Code settings (beyond permissions) and the plugin, human-only commands, an evaluator started with anything but `Evaluate <id>`, `SendMessage` to it, `fw judge` outside it; before a Bash command, records the guarded files |
+| Hook | `PreToolUse` → `fw hook` | blocks edits to locked files, `config.json` and `.github/workflows/` after an approval, Claude Code settings (beyond permissions) and the plugin, human-only commands, an evaluator started with anything but `Evaluate <id>`, `SendMessage` to it, `fw judge` outside it; before a Bash command, records the guarded files |
 | Hook | `PostToolUse` (Write, Edit, MultiEdit) → `fw hook` | after the agent writes PLAN.md, a spec, tasks.md, progress.md or DESIGN.md, shows it what `fw lint` finds, by line and column |
 | Hook | `PostToolUse`, `PostToolUseFailure` → `fw hook` | after a Bash command, puts back any guarded file it changed to content fw did not write (settings: all but permissions) |
 | Hook | `SubagentStart` → `fw hook` | records an evaluator started the allowed way; only it may run `fw judge` |
@@ -28,7 +28,7 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 | Skill | `verify` | `fw verify`, then the evaluator |
 | Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs before approval |
 | Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `fw judge` |
-| CI | `fw check [--rerun <types>] [--regression <types>]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), reported tests and every done feature's tests pass here; every approval and changed setting listed |
+| CI | `fw check [--rerun <types>] [--regression <types>]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), each feature the branch builds done for its code, the gates, reported tests and every done feature's tests pass here; every approval, evaluator run, changed setting and changed file CI, the gates or the evaluator rely on listed |
 
 ## Overview
 
@@ -195,14 +195,17 @@ stateDiagram-v2
 | Done features' AC tests | `fw check --regression` in CI; `fw verify`, `fw gates <id>` with `regression` set | a branch that breaks an earlier feature getting merged |
 | Clean tree, report per commit | `fw verify`, `fw judge`, `fw status` | a verdict for code other than the committed code |
 | PreToolUse hook | every Edit/Write/Bash | edits to locked files and reports, `fw approve/reopen/signoff`, `fw judge` by the builder, `fw verify` by the evaluator |
-| PostToolUse hook | every Bash | a shell write to a locked file, lock.json, a report, Claude Code settings or the plugin, however the command names it |
-| Evaluator spawn check | PreToolUse (Agent, SendMessage), SubagentStart | a project agent posing as the evaluator, an evaluator told what to conclude |
+| PostToolUse hook | every Bash | a shell write to a locked file, lock.json, a report, `config.json` or a CI workflow after an approval, Claude Code settings or the plugin, however the command names it; content it put back is flagged, so a commit carrying it cannot be checked out of HEAD and keeps the feature `lock-broken` |
+| Evaluator spawn check | PreToolUse (Agent, SendMessage), SubagentStart | a project agent posing as the evaluator, an evaluator told what to conclude in its prompt (the files the builder writes are claims it checks) |
 | Signed approvals | `fw check`, with `allowed_signers` | an approval or sign-off the human did not sign |
-| `--rerun` | `fw check` in CI | a report claiming tests that fail on the code |
-| Stop hook | end of every turn on `feature/<id>` | declaring done early |
+| Done for the PR's code | `fw check` in CI | a feature merged unverified, failing, unevaluated, or with a report for other code or a rewritten history |
+| `--rerun` | `fw check` in CI | a report claiming tests that fail on the code; failing gates |
+| Stop hook | end of every turn on `feature/<id>` | stopping while the feature can be moved on (a stuck agent may stop; the PR still is not done) |
 | Separate evaluator | `agents/evaluator.md` | the builder grading its own work |
-| `fw check` | CI | changed locked files and other things that got past the hooks; lists each approval for the PR reviewer |
+| `fw check` | CI | changed locked files and other things that got past the hooks; lists each approval and evaluator run for the PR reviewer |
 
 The hooks are a brake, not a wall: they run as the same user as the agent, read `fw` commands as text, and check a
 background command only when it starts. What holds regardless runs in CI: signatures, lock hashes and the re-run
-tests. The evaluator's verdicts are the PR reviewer's to confirm.
+tests, and that each feature the branch builds is done for its code. That the evaluator, not a forged report, wrote
+the verdicts is the PR reviewer's to confirm; the workflow file that runs `fw check` must be protected on the base
+branch, since a PR runs its own.

@@ -32,12 +32,16 @@ import { findProject } from './project.js';
  * human's commands' never), when it matches its lock.json hash, when it
  * is in the file's history on a ref that existed before the command (git switch, checkout, rebase), or, for the
  * working tree, when it is what HEAD has.
+ * Content the check found unvouched is flagged in the ledger, and nothing vouches for it afterwards, not HEAD or the
+ * history: a command that commits it and a later one that checks it out of HEAD are both put back, and while HEAD
+ * holds it the feature is lock-broken (flaggedAtHead), so the commit must be reverted.
  * The same snapshot covers the harness (harness.js): Claude Code's settings, where a change to anything but
  * "permissions" is put back, and the plugin's own files, put back (or, in a git checkout of the plugin, reported).
  */
 
 const LEDGER = 'fw-written.json';
 const KEEP = 20;
+const KEEP_FLAGGED = 50;
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
@@ -77,6 +81,42 @@ export function recordWrites(project, paths, by = 'fw') {
     writeFileSync(file, `${JSON.stringify(ledger)}\n`);
   } catch {
     // the hook then treats the write as unvouched; it never blocks fw itself
+  }
+}
+
+/** Adds the unvouched content a command wrote to the ledger's `flagged` list. Never throws. */
+function recordFlagged(project, entries) {
+  if (!entries.length) return;
+  try {
+    const file = gitPath(LEDGER, project.root);
+    const ledger = readJson(file) ?? {};
+    const flagged = (ledger.flagged ??= {});
+    for (const [p, blob] of entries) {
+      if (blob && !(flagged[p] ?? []).includes(blob)) flagged[p] = [...(flagged[p] ?? []), blob].slice(-KEEP_FLAGGED);
+    }
+    writeFileSync(file, `${JSON.stringify(ledger)}\n`);
+  } catch {
+    // without the record a later checkout from HEAD is not caught; fw check in CI still is the wall
+  }
+}
+
+/**
+ * The paths among `paths` whose content at HEAD the Bash check flagged: a command committed it around fw.
+ * @param {Project} project
+ * @param {string[]} paths repo-relative
+ * @returns {string[]}
+ */
+export function flaggedAtHead(project, paths) {
+  try {
+    const flagged = readJson(gitPath(LEDGER, project.root))?.flagged ?? {};
+    const candidates = paths.filter((p) => flagged[p]?.length);
+    if (!candidates.length) return [];
+    const head = revParse(project, 'HEAD');
+    if (!head) return [];
+    const atHead = treeBlobs(project, head, candidates);
+    return candidates.filter((p) => atHead[p] && flagged[p].includes(atHead[p]));
+  } catch {
+    return [];
   }
 }
 
@@ -131,8 +171,9 @@ function problems(project, snap) {
   // of those, only lock.json and reports are checked, which nothing but fw writes.
   const added = guardedPaths(project).filter((p) => !(p in snap.files) && /(^|\/)(lock|report)\.(json|md)$/.test(p));
   const paths = [...Object.keys(snap.files), ...added].sort();
-  const vouch = voucher(project, snap);
+  const { vouch, isFlagged } = voucher(project, snap);
   const out = [];
+  const flag = [];
 
   const committed = new Set(); // paths a commit made by the command changed to content nothing vouches for
   if (head && head !== snap.head) {
@@ -140,7 +181,8 @@ function problems(project, snap) {
       for (const [p, blob] of changes) {
         if (vouch(p, blob, () => blobSha(project, blob))) continue;
         committed.add(p);
-        out.push(`commit ${sha.slice(0, 12)} changed ${p}: undo that commit`);
+        flag.push([p, blob]);
+        out.push(`commit ${sha.slice(0, 12)} changed ${p}: drop that commit, or commit the file as it is put back below (until then the feature is lock-broken)`);
       }
     }
   }
@@ -149,12 +191,16 @@ function problems(project, snap) {
   const now = blobs(project, paths);
   for (const p of paths) {
     const blob = now[p];
-    const headVouches = !committed.has(p) && blob === (atHead[p] ?? null);
+    const headBlob = atHead[p] ?? null;
+    const headVouches = !committed.has(p) && blob === headBlob && !isFlagged(p, blob);
     if (headVouches || vouch(p, blob, () => hashFile(project, p))) continue;
-    const target = head === snap.head || committed.has(p) ? snap.files[p] ?? null : atHead[p] ?? null;
+    flag.push([p, blob]);
+    const before = snap.files[p] ?? null;
+    const target = head === snap.head || committed.has(p) || isFlagged(p, headBlob) ? before : headBlob;
     restore(project, p, target);
     out.push(`${p} was ${change(target, blob)}; put back as it was`);
   }
+  recordFlagged(project, flag);
 
   out.push(...harnessProblems(project, snap, head));
 
@@ -208,13 +254,18 @@ function harnessProblems(project, snap, head) {
   return out;
 }
 
-/** (path, blob, sha) → true when the content is vouched for. `sha`: a function giving its sha256, for the lock check. */
+/**
+ * vouch: (path, blob, sha) → true when the content is vouched for. `sha`: a function giving its sha256, for the lock
+ * check. isFlagged: (path, blob) → true for content an earlier check found unvouched; nothing vouches for it.
+ */
 function voucher(project, snap) {
   const ledger = readJson(gitPath(LEDGER, project.root)) ?? {};
   const locked = lockedHashes(project, snap);
   const history = new Map();
-  return (p, blob, sha) => {
+  const isFlagged = (p, blob) => Boolean(blob) && Boolean(ledger.flagged?.[p]?.includes(blob));
+  const vouch = (p, blob, sha) => {
     if ((snap.files[p] ?? null) === blob) return true;
+    if (isFlagged(p, blob)) return false;
     if (ledger.fw?.[p]?.includes(blob)) return true;
     if (snap.byEvaluator && ledger.judge?.[p]?.includes(blob)) return true;
     if (blob && locked.has(p) && sha() === locked.get(p)) return true;
@@ -222,6 +273,7 @@ function voucher(project, snap) {
     if (!history.has(p)) history.set(p, historyBlobs(project, snap, p));
     return history.get(p).has(blob);
   };
+  return { vouch, isFlagged };
 }
 
 /**

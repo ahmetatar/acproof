@@ -2,9 +2,9 @@
 
 <!-- Written by fw verify. Do not edit. -->
 
-- Commit: `7333aac866939625df0c04e55359d9898a551568`
-- Created: 2026-12-11T11:40:42.794Z
-- Evaluator: ran 2026-12-11T11:40:42.988Z
+- Commit: `0ad5ef19ae44c635a7b07b3577e6d29011e660e6`
+- Created: 2026-12-11T11:58:35.895Z
+- Evaluator: ran 2026-12-11T11:58:36.104Z
 
 ## Gates
 
@@ -32,7 +32,7 @@
 `node --test tests/orders/find.test.js` → exit 0
 
 ```
-✔ AC-01: staff get an order by its id (16.280833ms)
+✔ AC-01: staff get an order by its id (16.778708ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -40,7 +40,7 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 95.524167
+ℹ duration_ms 93.632875
 ```
 
 ### AC-02: An unknown id is a 404
@@ -50,7 +50,7 @@
 `node --test tests/orders/not-found.test.js` → exit 0
 
 ```
-✔ AC-02: an unknown id is a 404 (16.964ms)
+✔ AC-02: an unknown id is a 404 (17.3325ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -58,5 +58,5 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 103.978833
+ℹ duration_ms 98.301208
 ```

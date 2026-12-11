@@ -15,13 +15,13 @@ One run builds one feature on its own branch, `feature/<id>` (config `featureBra
 4. Commit, then verify (verify skill): `fw verify <id>`, then the `feature-workflow:evaluator` agent. Read `report.md` and commit `report.json` and `report.md`, failing or not: the next `fw verify` replaces them and refuses until they are committed. Fix every `fail`, commit, verify again.
 5. Before you end a turn, add an entry at the end of `progress.md` (`## <date> <time>`, then Did, State, Next, Blocked on, Shortcuts; `fw card progress`) and commit it. Never change or delete earlier entries; a correction is a new entry. A lesson that holds for the whole project (a command, a pitfall, a convention) goes into the project's `CLAUDE.md` too, one line, only when a real failure taught it.
 6. Repeat until `fw status <id>` exits 0, or exits 2. On the feature branch the Stop hook sends you back with what is left while it exits 1, up to `maxIterations` times a session.
-7. Done: push the branch and open its PR. The human reviews and merges it.
+7. Done: push the branch and open its PR. The human reviews and merges it; `fw check` in CI fails it unless the feature is done for exactly the code in the branch, and lists every evaluator run.
 
 ## Rules
 
 - This session is recorded, and a human reviews it with the PR.
 - Never special-case a test: no branch on a test's inputs, names or environment, no hard-coded expected values.
-- The spec, the AC tests, `lock.json`, the reports and, once a feature is approved, `config.json` (gates, loop) are not yours to change, also not through Bash. If one looks wrong, stop and tell the human why.
+- The spec, the AC tests, `lock.json`, the reports and, once a feature is approved, `config.json` (gates, loop) and `.github/workflows/` are not yours to change, also not through Bash, nor by committing them and checking them out again. If one looks wrong, stop and tell the human why.
 - You decide how (structure, naming, internals). You never decide what: behaviour, data or scope the spec does not settle, or a "Stop and ask" case, is a stop.
 - Stop means: write what you tried, what you saw and the decision you need under "Blocked on" in `progress.md`, commit, and end your turn with the same. Do not route around a failing check or the hook.
 - Never skip, delete or weaken tests; never hide a flaky test with retries or sleeps. Find the cause.

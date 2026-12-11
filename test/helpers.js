@@ -126,6 +126,13 @@ export function verifyAndPass(repo, id = 'search', verdicts = PASS) {
   return judge(repo, id, verdicts);
 }
 
+/** A report that lies: it claims the current commit (as a forged one would), committed. */
+export function claimHead(repo, id = 'search') {
+  const path = `docs/features/${id}/report.json`;
+  repo.write(path, JSON.stringify({ ...JSON.parse(repo.read(path)), commit: repo.git('rev-parse', 'HEAD') }));
+  repo.commit('the report claims this commit');
+}
+
 export function hookInput(repo, tool, toolInput, extra = {}) {
   return JSON.stringify({ cwd: repo.dir, tool_name: tool, tool_input: toolInput, ...extra });
 }

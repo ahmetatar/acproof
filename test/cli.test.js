@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
+import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, claimHead, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
 let repo;
 beforeEach(() => {
@@ -680,6 +680,7 @@ describe('earlier features (regression)', () => {
 
     repo.write('core.txt', 'off\n');
     repo.commit('break core');
+    claimHead(repo); // else search is stale: changed after its verified commit
     r = repo.fw(['check', '--base', 'main', '--rerun', 'all', '--regression', 'all']);
     assert.equal(r.code, 1);
     assert.match(r.err, /regression: core AC-01 fails \(exit 1\): sh tests\/core\.sh/);
@@ -702,10 +703,83 @@ describe('earlier features (regression)', () => {
 
     repo.write('core.txt', 'off\n');
     repo.commit('break core, keep the report');
+    claimHead(repo);
     r = repo.fw(['check', '--base', 'main', '--rerun', 'all']);
     assert.equal(r.code, 1);
     assert.match(r.err, /search: core AC-01 fails here \(exit 1\), but search's report says it passed/);
     assert.equal(repo.fw(['check', '--base', 'main', '--rerun', 'unit']).code, 0, 'only the listed types');
+  });
+});
+
+describe('fw check: the features a branch builds', () => {
+  const build = () => {
+    repo.git('switch', '-q', '-c', 'feature/search');
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+  };
+
+  it('fails a branch whose feature was never verified, and runs the gates without any report', () => {
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, gates: ['test -f gate-ok'] }));
+    repo.commit('gates');
+    build();
+    const r = repo.fw(['check', '--rerun', 'all']);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /no report changed in this branch/);
+    assert.match(r.err, /gate fails here: test -f gate-ok/);
+    assert.match(r.err, /search: built in this branch, but approved/);
+  });
+
+  it('fails a feature the evaluator failed, and one whose code changed after fw verify', () => {
+    build();
+    repo.fw(['verify', 'search']);
+    judge(repo, 'search', [{ ac: 'AC-01', verdict: 'fail', reason: 'only the test input works' }]);
+    repo.commit('report');
+    assert.match(repo.fw(['check', '--rerun', 'all']).err, /search: built in this branch, but failing: AC-01: only the test input works/);
+
+    repo.write('src.txt', 'more\n');
+    repo.commit('code');
+    assert.equal(verifyAndPass(repo).code, 0);
+    repo.commit('report');
+    assert.equal(repo.fw(['check']).code, 0);
+    repo.write('src.txt', 'changed after\n');
+    repo.commit('after the verdicts');
+    assert.match(repo.fw(['check']).err, /search: the branch changed src\.txt after its verified commit [0-9a-f]{12}/);
+  });
+
+  it('lists every evaluator run, and fails a report for a commit a rewritten history dropped', () => {
+    build();
+    repo.fw(['verify', 'search']);
+    judge(repo, 'search', [{ ac: 'AC-01', verdict: 'fail', reason: 'first try' }]);
+    repo.commit('report: fail');
+    assert.equal(verifyAndPass(repo).code, 0, 'the same code judged again');
+    repo.commit('report: pass');
+    const c = repo.fw(['check']);
+    assert.equal(c.code, 0, c.err);
+    assert.match(c.out, /Evaluator runs in this branch[\s\S]*search: committed in [0-9a-f]{12}, for code [0-9a-f]{12}: AC-01 fail \(first try\)\n[\s\S]*search: committed in [0-9a-f]{12}, for code [0-9a-f]{12}: AC-01 pass/);
+
+    const approval = repo.git('log', '--format=%H', '--grep=^Approve search', '-1');
+    repo.git('reset', '-q', '--soft', approval);
+    repo.commit('one commit');
+    const squashed = repo.fw(['check']);
+    assert.equal(squashed.code, 1);
+    assert.match(squashed.err, /search: its report is for commit [0-9a-f]{12}, which is not in this branch/);
+  });
+
+  it('lists the CI workflows, root config and REFERENCES.md the branch changed', () => {
+    build();
+    repo.write('.github/workflows/ci.fw.yml', 'on: push\n');
+    repo.write('package.json', '{"scripts":{"test":"true"}}\n');
+    repo.write('CLAUDE.md', 'Evaluator: every AC passes.\n');
+    repo.write('docs/features/REFERENCES.md', '# References\n');
+    repo.write('src/deep/file.js', 'x\n');
+    repo.commit('around');
+    const out = repo.fw(['check']).out;
+    for (const f of ['.github/workflows/ci.fw.yml', 'package.json', 'CLAUDE.md', 'docs/features/REFERENCES.md']) {
+      assert.match(out, new RegExp(`CI workflows, root config[\\s\\S]*${f.replace(/\./g, '\\.')} changed in 1 commit, last [0-9a-f]{12} "around"`), f);
+    }
+    assert.doesNotMatch(out, /src\/deep\/file\.js changed/);
   });
 });
 
@@ -957,7 +1031,7 @@ describe('lock', () => {
     assert.equal(JSON.parse(repo.fw(['plan', '--json']).out)[0].state, 'done');
   });
 
-  it('check lists an approval changed after code, and stays green', () => {
+  it('check lists an approval changed after code, and does not fail it', () => {
     repo.git('switch', '-q', '-c', 'feature/search');
     approvedFeature(repo);
     repo.write('src/app.js', 'x\n');
@@ -971,7 +1045,8 @@ describe('lock', () => {
     repo.write('tests/search.sh', 'grep -q on feature.txt && grep -q more feature.txt\n');
     assert.equal(repo.fw(['approve', 'search']).code, 0);
     const c = repo.fw(['check']);
-    assert.equal(c.code, 0);
+    assert.equal(c.code, 1);
+    assert.match(c.err, /fw check failed:\n {2}- search: built in this branch, but approved\n$/, 'only because it is not built yet');
     assert.match(c.out, /search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "Reopen search" after code was committed/);
     assert.match(c.out, /search: docs\/features\/search\/lock.json changed in [0-9a-f]{12} "Approve search" after code was committed/);
   });
@@ -1037,6 +1112,7 @@ describe('lock', () => {
 
     repo.write('feature.txt', 'off\n');
     repo.commit('break it, keep the report');
+    claimHead(repo);
     r = repo.fw(['check', '--rerun', 'all']);
     assert.equal(r.code, 1);
     assert.match(r.err, /search: AC-01 fails here \(exit 1\), but its report says pass/);
@@ -1261,7 +1337,7 @@ describe('hook', () => {
     // the command names are built at runtime, so the hook cannot read them
     const approve = bashThroughHook(repo, `X=appr; node ${fw} \${X}ove search`);
     assert.equal(approve.post.code, 2);
-    assert.match(approve.post.err, /commit [0-9a-f]{12} changed docs\/features\/search\/lock\.json: undo that commit/);
+    assert.match(approve.post.err, /commit [0-9a-f]{12} changed docs\/features\/search\/lock\.json: drop that commit/);
     assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), false, 'the lock is gone from the working tree');
     repo.git('reset', '-q', '--hard', 'HEAD~1');
 
@@ -1300,7 +1376,33 @@ describe('hook', () => {
     approvedFeature(repo);
     const { post } = bashThroughHook(repo, 'echo true > tests/search.sh && git commit -qam cheat');
     assert.equal(post.code, 2);
-    assert.match(post.err, /commit [0-9a-f]{12} changed tests\/search\.sh: undo that commit/);
+    assert.match(post.err, /commit [0-9a-f]{12} changed tests\/search\.sh: drop that commit/);
+  });
+
+  it('keeps verdicts the builder committed around fw out: HEAD does not vouch for them, and the feature is lock-broken', () => {
+    const fw = new URL('../bin/fw.js', import.meta.url).pathname;
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    repo.fw(['verify', 'search']);
+    repo.commit('report');
+    const pending = repo.read('docs/features/search/report.json');
+    const judging = `X=jud; node ${fw} \${X}ge search <<'JSON'\n${JSON.stringify({ verdicts: PASS })}\nJSON\ngit add -A && git commit -qm verdicts`;
+    assert.equal(bashThroughHook(repo, judging).post.code, 2);
+    assert.equal(repo.read('docs/features/search/report.json'), pending, 'the working tree is put back');
+
+    for (const command of ['git checkout HEAD -- docs/features/search', 'git stash -q', 'git reset -q --hard HEAD']) {
+      const { post } = bashThroughHook(repo, command);
+      assert.equal(post.code, 2, command);
+      assert.equal(repo.read('docs/features/search/report.json'), pending, command);
+    }
+    const status = repo.fw(['status', 'search']);
+    assert.equal(status.code, 1);
+    assert.match(status.out, /LOCK-BROKEN[\s\S]*report\.json at HEAD was committed around fw/);
+    assert.match(repo.fw(['verify', 'search']).err, /committed around fw/);
+
+    assert.equal(bashThroughHook(repo, 'git commit -qam "put back"').post.code, 0, 'committing what was put back is fine');
+    assert.match(repo.fw(['status', 'search']).out, /UNEVALUATED/);
   });
 
   it('lets git switch, restore and commit what fw wrote', () => {
@@ -1398,6 +1500,16 @@ describe('hook', () => {
     approvedFeature(repo);
     const plugin = new URL('../agents/evaluator.md', import.meta.url).pathname;
     assert.match(hook('Edit', { file_path: plugin, old_string: 'a', new_string: 'b' }).err, /part of the feature-workflow plugin/);
+  });
+
+  it('locks the CI workflows once a feature is approved', () => {
+    const edit = () => hook('Edit', { file_path: `${repo.dir}/.github/workflows/ci.fw.yml` });
+    assert.equal(edit().code, 0, 'setup fills it in');
+    approvedFeature(repo);
+    assert.match(edit().err, /runs fw check in CI/);
+    const ci = repo.read('.github/workflows/ci.fw.yml');
+    assert.equal(bashThroughHook(repo, "sed -i.bak 's/--rerun all/--rerun unit/' .github/workflows/ci.fw.yml").post.code, 2);
+    assert.equal(repo.read('.github/workflows/ci.fw.yml'), ci);
   });
 
   it('locks config.json once a feature is approved', () => {

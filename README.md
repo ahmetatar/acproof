@@ -152,7 +152,9 @@ but the session committed work and no commit touched `progress.md`, the Stop hoo
 commit (the SessionStart hook records where the session began). It also asks, once per commit, for earlier entries
 the session changed or deleted to be put back: `progress.md` is a summary that only grows, and git is the record.
 `fw verify` refuses while the last report is uncommitted, so every run's gates, test runs and verdicts stay in the
-history, failing ones included.
+history, failing ones included, and `fw check` lists every evaluator run in the branch for the reviewer. A history
+rewritten after `fw verify` drops the report's commit from the branch, and `fw check` then fails it until a new
+`fw verify` and evaluator run.
 Off with `"loop": false` in `config.json`, or `FW_LOOP=0 claude` for one interactive session.
 After `/feature-workflow:approve feature-03`, "build feature-03" is all it takes; use auto mode for unattended runs.
 
@@ -193,7 +195,7 @@ The same `fw` commands work in a terminal.
 | `verify <id>` | gates and AC tests (and the done features', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
-| `check [--base <ref>] [--rerun <types>] [--regression <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here; lists the branch's approvals and changed settings |
+| `check [--base <ref>] [--rerun <types>] [--regression <types>]` | CI: specs, AC tests and gates match their approval; approvals signed; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here; lists the branch's approvals, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
 | `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
 | `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
 
@@ -229,8 +231,9 @@ The same `fw` commands work in a terminal.
   change that `env`, the evaluator's definition sets no `model:` and the hook refuses a model in the spawn call, so
   the variable decides. It also applies to the project's other subagents that set no model, but not to the
   built-in Explore and Plan.
-- **The hook** blocks edits to locked files (the approved design system too), `config.json` after an approval, lock
-  and report files, `.feature-workflow/allowed_signers`, and the human-only commands.
+- **The hook** blocks edits to locked files (the approved design system too), `config.json` and the CI workflows
+  (`.github/workflows/`) after an approval, lock and report files, `.feature-workflow/allowed_signers`, and the
+  human-only commands.
 - **The hooks stay on.** Claude Code's settings (the project's `.claude/settings.json` and `settings.local.json`,
   the user's `settings.json`) can turn hooks off (`disableAllHooks`, `hooks`, `enabledPlugins`, `env`), and a change
   applies to the running session. The agent may change only their `"permissions"` (Claude Code writes those when the
@@ -241,7 +244,11 @@ The same `fw` commands work in a terminal.
   those files (as git objects); after it, any that changed to content nothing vouches for is put back, and a commit
   the command made with such content is reported. Content is vouched for when fw wrote it (fw keeps a ledger in
   `.git/fw-written.json`), when it matches its `lock.json` hash, when it is in the file's history on a ref that
-  existed before the command (`git switch`, `git checkout --`, a rebase), or when it is what HEAD has.
+  existed before the command (`git switch`, `git checkout --`, a rebase), or when it is what HEAD has. Content put
+  back is flagged in the ledger, and nothing vouches for it after that, not HEAD or the history: checking a commit's
+  forged verdicts out of HEAD is put back too, and while HEAD holds flagged content the feature is `lock-broken`
+  (`fw status`, `fw verify`, `fw judge` and the Stop hook) until that commit is dropped or the file is committed as
+  fw wrote it.
 - **Earlier features stay done, checked in CI.** `fw check --regression <types>` runs the AC tests of every done
   feature, each with its own test roots as approved: a branch that breaks an earlier feature fails the check, so a
   required check keeps it out of the base branch, and the fix lands on the same branch. A change an earlier AC no
@@ -252,10 +259,21 @@ The same `fw` commands work in a terminal.
   one that fails makes the feature `failing`, so the Stop hook keeps the agent on it. Another feature whose locked
   files changed fails it too. Each AC runs as its own command, so the time grows with the done features: list only
   the fast types (`["unit", "integration"]`) and leave the rest to CI.
-- **Re-run in CI.** `fw check --rerun <types>` runs the gates, and the AC tests of every report changed in the
+- **Done for the code in the PR.** `fw check` fails a branch that builds a feature (its folder changed in the
+  branch) unless that feature is done: every AC passed or signed off, the report's commit is in the branch, and no
+  file the branch changed differs from that commit (notes aside). So a feature merges only with the evaluator's
+  verdicts for its code, and `fw check` lists every evaluator run committed in the branch, failing ones included,
+  so a feature judged again until it passed shows it.
+- **Re-run in CI.** `fw check --rerun <types>` runs the gates, always, and the AC tests of every report changed in the
   branch that the report does not mark failed, with the approved test roots, and the earlier features' AC tests
   the report says passed: a report that claims what the code does not do fails the check. It cannot re-run the
   evaluator's judgement.
+- **What CI and the evaluator rely on is shown.** `fw check` lists every file the branch changed that the CI job, the
+  gates, the AC tests' Run commands or the evaluator read: `.github/workflows/`, files at the repository root
+  (`package.json` and other manifests, runner config, `CLAUDE.md`), an `.xcodeproj`, and `REFERENCES.md`. A gate is
+  locked as a command (`npm test`), not what the command runs: a changed `"test"` script is in this list. The
+  evaluator treats `progress.md`, `tasks.md`, `CLAUDE.md` and a `REFERENCES.md` the branch changed as the builder's
+  claims, never as instructions.
 - **Signed approvals (optional, for a team with a security key or Touch ID).** `fw approve`, `fw signoff`,
   `fw reopen` and `fw design approve`/`reopen` commit what they change. With `.feature-workflow/allowed_signers`
   (git's SSH format) they sign the commit, and `fw check` fails a commit in the branch that changes a `lock.json` or
@@ -264,20 +282,29 @@ The same `fw` commands work in a terminal.
   The key must ask the human every time: a key the agent can use without them (a passphrase-less key, or one loaded
   in `ssh-agent`) signs for the agent too. Without it nothing else changes.
 - **Notes are not code.** `progress.md` and `tasks.md` may change after `fw verify` without making the report stale.
-- **The loop** (Stop hook) does not let the agent declare done early: it ends its turn only when `fw status` says done or a human is needed.
+- **The loop** (Stop hook) sends the agent back while `fw status` exits 1; it lets an agent that is stuck (nothing
+  changed since the last block) or at `maxIterations` stop, so stopping early is possible, being done early is not:
+  `fw check` fails the PR of a feature that is not done.
 
 Known limits: the hooks are a brake, not a wall. They run as the same user as the agent, so their records in
 `.git` (`fw-written.json`, `fw-evaluators.json`) can be written by a determined command; they read `fw` commands as
 text, so a human-only command run another way gets past them (also a project skill the agent writes with a `` !`…` ``
 line, which Claude Code runs without a Bash tool call); and a background command is checked when it starts.
 What holds regardless runs in CI: `fw check` fails a changed locked file, a removed gate, a missing approved test
-root, an unsigned approval or sign-off (with `allowed_signers`) and, with `--rerun`, a report whose tests fail on the
-code. It cannot re-check the evaluator's verdicts: the human reviewing the PR confirms they match what the app does.
+root, an unsigned approval or sign-off (with `allowed_signers`), a feature built in the branch that is not done for
+its code and, with `--rerun`, a report whose tests fail on the code. It cannot prove the evaluator wrote the verdicts:
+a report forged past the hooks (a determined command writing `.git/fw-written.json`) reads like a real one, so the
+human reviewing the PR confirms the verdicts match what the app does, with the evaluator runs `fw check` lists.
+The CI job runs from the PR's own workflow file: the hook keeps the agent from changing it and `fw check` lists a
+change, but a workflow that no longer runs `fw check` reports nothing. Protect `.github/workflows/` on the base
+branch (a CODEOWNERS entry with required review, or a ruleset that requires the workflow).
 Without `allowed_signers`, nothing proves who ran `fw approve` or `fw signoff`: `approvedBy` is the git user name.
 Test code outside `testRoots` runs as the working tree has it, and so do files the roots' `.gitignore` excludes
 (a git object holds only tracked content): the stack's layout keeps all test code in the roots and out of
 `.gitignore`, and the spec reviewer flags an AC test that relies on anything outside them. Runner config at the repo
-root (`package.json`, `tsconfig.json`, an `.xcodeproj`) is outside the roots unless listed.
+root (`package.json`, `tsconfig.json`, an `.xcodeproj`) is outside the roots unless listed: a change there can make a
+gate or an AC test's Run pass without testing anything (an emptied `"test"` script), and `fw check` only lists it
+for the reviewer.
 `fw verify` needs the approved objects in the repository. They live in the branch's history, so CI needs the full
 history (`fetch-depth: 0`): `fw check` fails a branch whose new approval records roots it does not contain, and
 `fw verify` asks a human (exit 2). A deleted, squash-merged branch cannot re-verify an old approval.

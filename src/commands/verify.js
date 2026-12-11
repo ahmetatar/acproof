@@ -5,10 +5,12 @@ import {
 import { EXIT, FwError, UsageError, bullets, print, runShell, tail, warn } from '../lib/core.js';
 import { designLint, designPaths, designState, readDesignLock } from '../lib/design.js';
 import { AC_TYPES } from '../lib/schemas.js';
-import { commitsSince, dirtyPaths, git, head, refExists } from '../lib/git.js';
+import { changedSince, commitsSince, dirtyPaths, git, head, refExists } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
-import { exitCodeFor, featureState, noteFiles, regressionProblem, regressionTypes, runGates, runRegressions } from '../lib/state.js';
+import {
+  exitCodeFor, featureState, noteFiles, regressionProblem, regressionTypes, runGates, runRegressions, tampered,
+} from '../lib/state.js';
 import { approvedTests, missingObjects, restoreTests, withApprovedTests } from '../lib/testroots.js';
 
 /**
@@ -109,7 +111,7 @@ export const verify = {
     if (!lock) throw new FwError(`${id} is not approved yet (no lock.json). A human runs: fw approve ${id}`, EXIT.NEEDS_HUMAN);
     const tests = approvedTests(project, id, lock);
     if (restoreTests(project)) print('Restored the test roots an interrupted run left swapped.');
-    const broken = lockProblems(project, lock);
+    const broken = [...lockProblems(project, lock), ...tampered(project, id, lock)];
     const design = designState(project);
     if (design?.state === 'lock-broken') broken.push(...design.reasons);
     if (broken.length) throw new FwError(`locked files changed:\n${bullets(broken).join('\n')}\nRestore them; only a human can change the spec (fw reopen).`);
@@ -235,8 +237,14 @@ export const check = {
     'Also lists every approval (lock.json change) in this branch, marking those made after (or',
     'together with) code: nothing proves who ran fw approve, so the reviewer confirms each was',
     'theirs. It does not fail the check, since a human may reopen and re-approve a spec mid-build.',
-    'Lists every setting in config.json that differs from the base (gates, loop, design ...), and every',
-    'commit that changes .claude/settings.json or .claude/settings.local.json.',
+    'Lists every setting in config.json that differs from the base (gates, loop, design ...), every',
+    'commit that changes .claude/settings.json or .claude/settings.local.json, and every file the CI job,',
+    'the gates, the Run commands or the evaluator rely on that the branch changed: .github/workflows,',
+    'files at the repository root (manifests, runner config, CLAUDE.md), an .xcodeproj and REFERENCES.md.',
+    '',
+    'Fails when a feature this branch builds (its folder changed here) is not done: its state (fw status),',
+    'a report whose commit is not in the branch, or a file the branch changed after that commit. Lists',
+    'every evaluator run committed in the branch, failing ones included, for the reviewer.',
     'With .feature-workflow/allowed_signers on the base: fails a commit in this branch that changes a',
     'lock.json (an approval or a reopen) or a report\'s sign-offs, unless a key in that file signed it.',
     'Base: --base, else origin/<base>, else <base>.',
@@ -245,7 +253,7 @@ export const check = {
     'does not match tokens.json, or code uses a raw value DESIGN.md forbids (fw design lint).',
     'Lists the design approvals in this branch too.',
     '',
-    'With --rerun: runs the gates and, for each feature whose report.json changed in this branch (every',
+    'With --rerun: runs the gates (always) and, for each feature whose report.json changed in this branch (every',
     'feature with a report when there is no base), the AC tests of the listed types that the report does',
     'not mark failed, with the test roots as approved, and the earlier features\' AC tests of those types',
     'the report says passed, each with its own approved roots. Fails when one fails here: the report claimed',
@@ -303,6 +311,19 @@ export const check = {
       if (settings.length) print(`Settings changed in this branch (review them in the PR):`, ...bullets(settings));
       const harness = commits.flatMap((c) => c.files.filter((f) => PROJECT_SETTINGS.includes(f)).map((f) => `${f} changed in ${c.sha.slice(0, 12)} "${c.subject}"`));
       if (harness.length) print('Claude Code settings changed in this branch (they can turn the hooks off; review them in the PR):', ...bullets(harness));
+      const relied = reliedOnChanges(project, commits);
+      if (relied.length) {
+        print('CI workflows, root config (manifests, runner config, CLAUDE.md) and REFERENCES.md changed in this branch (the CI job, the gates, the AC tests\' Run commands and the evaluator rely on them; review them in the PR):', ...bullets(relied));
+      }
+
+      // the features this branch builds: each must be done, for code in this branch
+      const built = [...locks.keys()].filter((id) => [...touched].some((f) => f.startsWith(`${project.feature(id).dir}/`)));
+      for (const id of built) {
+        if (problems.some((p) => p.startsWith(`${id}: `))) continue; // its lock is broken: already a problem
+        problems.push(...notDone(project, id, touched).map((p) => `${id}: ${p}`));
+      }
+      const runs = evaluatorRuns(project, commits, built);
+      if (runs.length) print('Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):', ...bullets(runs));
     } else {
       print(`fw check: no base branch to compare with (${values.base || `origin/${project.config.base}`}); approval history not checked.`);
     }
@@ -371,11 +392,9 @@ function rerunTypes(value, flag) {
  * approved test roots. Problems: what failed here.
  */
 function rerun(project, ids, locks, types) {
-  if (!ids.length) {
-    print('fw check --rerun: no report changed in this branch; nothing to run again.');
-    return [];
-  }
-  print(`Running again: the gates, and the AC tests of ${ids.join(', ')}`);
+  print(ids.length
+    ? `Running again: the gates, and the AC tests of ${ids.join(', ')}`
+    : 'Running again: the gates (no report changed in this branch, so no AC tests).');
   const problems = runGates(project).filter((g) => g.code !== 0).map((g) => `gate fails here: ${g.command} (exit ${g.code})`);
   for (const id of ids) {
     const { spec } = loadSpec(project, id);
@@ -391,6 +410,61 @@ function rerun(project, ids, locks, types) {
     problems.push(...rerunRegressions(project, id, types));
   }
   return problems;
+}
+
+/**
+ * Why a feature this branch builds is not done for the code in the branch: its state, a report whose commit is not in
+ * the branch (history rewritten after fw verify), or a file the branch changed after that commit.
+ * @returns {string[]} empty when it is done
+ */
+function notDone(project, id, touched) {
+  const { state, reasons } = featureState(project, id);
+  if (state !== 'done') {
+    return [`built in this branch, but ${state}${reasons.length ? `: ${reasons.join('; ')}` : ''}`];
+  }
+  const { commit } = readReport(project, id);
+  try {
+    git(['merge-base', '--is-ancestor', commit, 'HEAD'], project.root);
+  } catch {
+    return [`its report is for commit ${String(commit).slice(0, 12)}, which is not in this branch (history rewritten after fw verify?): run fw verify and the evaluator again`];
+  }
+  const notes = new Set(noteFiles(project, id));
+  const changed = changedSince(commit, project.root).filter((p) => touched.has(p) && !notes.has(p));
+  if (changed.length) {
+    return [`the branch changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''} after its verified commit ${commit.slice(0, 12)}: run fw verify and the evaluator again`];
+  }
+  return [];
+}
+
+/** Every evaluator run (fw judge) committed in the branch for `ids`, oldest first: one line each, with its verdicts. */
+function evaluatorRuns(project, commits, ids) {
+  const out = [];
+  for (const id of ids) {
+    const file = project.feature(id).report;
+    const seen = new Set();
+    for (const c of commits) {
+      if (!c.files.includes(file)) continue;
+      const r = reportAt(project, c.sha, file);
+      if (!r.evaluator?.ran || seen.has(r.evaluator.at)) continue;
+      seen.add(r.evaluator.at);
+      const verdicts = (r.acs ?? []).map((ac) => (ac.verdict === 'pass' ? `${ac.id} pass` : `${ac.id} ${ac.verdict} (${ac.reason})`));
+      out.push(`${id}: committed in ${c.sha.slice(0, 12)}, for code ${String(r.commit).slice(0, 12)}: ${verdicts.join(', ')}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Files the CI job, the gates, the AC tests' Run commands or the evaluator rely on, changed in the branch: CI workflows,
+ * files at the repository root (manifests, runner config, CLAUDE.md), Xcode projects and REFERENCES.md. One line per file.
+ */
+function reliedOnChanges(project, commits) {
+  const references = `${project.featuresDir}/REFERENCES.md`;
+  const relied = (f) => f.startsWith('.github/workflows/') || !f.includes('/') || /^[^/]+\.xcodeproj\//.test(f) || f === references;
+  const last = new Map();
+  for (const c of commits) for (const f of c.files.filter(relied)) last.set(f, { c, n: (last.get(f)?.n ?? 0) + 1 });
+  return [...last].sort(([a], [b]) => a.localeCompare(b))
+    .map(([f, { c, n }]) => `${f} changed in ${n} commit${n === 1 ? '' : 's'}, last ${c.sha.slice(0, 12)} "${c.subject}"`);
 }
 
 /** The earlier features' AC tests of `types` that id's report says passed, run here with each feature's approved roots. */

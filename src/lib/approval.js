@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXIT, FwError } from './core.js';
@@ -117,10 +117,23 @@ export function lockProblems(project, lock) {
   return problems;
 }
 
+/** Where the CI workflows live: the job that runs fw check. */
+export const WORKFLOWS_DIR = '.github/workflows';
+
+/**
+ * @param {Project} project
+ * @returns {string[]} the CI workflow files, repo-relative
+ */
+export function workflowFiles(project) {
+  const dir = project.abs(WORKFLOWS_DIR);
+  if (!existsSync(dir)) return [];
+  return readdirSync(dir, { withFileTypes: true }).filter((d) => d.isFile()).map((d) => `${WORKFLOWS_DIR}/${d.name}`);
+}
+
 /**
  * Every repo-relative path an agent must not write: spec.md and AC tests of approved features, lock and report files,
  * and the design system's lock; once the design system or a feature is approved, its locked files and config.json too
- * (gates, the loop and "design" live there). Helpers and fixtures stay writable: fw verify runs the approved ones.
+ * (gates, the loop and "design" live there); once a feature is approved, the CI workflows (the job running fw check). Helpers and fixtures stay writable: fw verify runs the approved ones.
  * @param {Project} project
  * @returns {Set<string>}
  */
@@ -132,6 +145,7 @@ export function protectedPaths(project) {
     paths.add(f.lock).add(f.report).add(f.reportMd);
     if (!project.exists(f.lock)) continue;
     paths.add(CONFIG_FILE);
+    for (const w of workflowFiles(project)) paths.add(w);
     try {
       const lock = readLock(project, id);
       for (const file of Object.keys(lock.files || {})) paths.add(file);

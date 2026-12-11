@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { protectedPaths } from '../lib/approval.js';
+import { WORKFLOWS_DIR, protectedPaths } from '../lib/approval.js';
 import { EXIT, readJson, warn } from '../lib/core.js';
 import { designProtectedPaths } from '../lib/design.js';
 import { git, gitPath } from '../lib/git.js';
@@ -193,6 +193,7 @@ function lockedMessage(project, rel) {
   if (project.designDir && (rel.startsWith(`${project.designDir}/`) || designProtectedPaths(project).includes(rel))) {
     return `${rel} is part of the approved design system: tokens and generated code change only through a human (fw design reopen). Need a token that does not exist? Stop and ask for it.`;
   }
+  if (rel.startsWith(`${WORKFLOWS_DIR}/`)) return `${rel} runs fw check in CI: once a feature is approved, only the human changes the CI workflows. Stop and ask them.`;
   if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked once a feature or the design system is approved (gates, the loop, the design system live there): ask the human to change it.`;
   return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
 }
