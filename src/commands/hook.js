@@ -9,7 +9,7 @@ import {
   EVALUATOR, checkBash, isEvaluatorAddress, isStartedEvaluator, recordSpawn, recordStart, snapshotBash, spawnProblem,
 } from '../lib/guard.js';
 import { harnessEditProblem } from '../lib/harness.js';
-import { CONFIG_FILE, findProject } from '../lib/project.js';
+import { CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 import { swapPending } from '../lib/testroots.js';
 
@@ -24,6 +24,8 @@ import { swapPending } from '../lib/testroots.js';
 const BLOCK = 2;
 
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
+/** The tools that write a Markdown file: after them, the workflow's documents are checked. */
+const DOC_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 const HUMAN_ONLY = /\b(?:fw|feature-workflow|fw\.js)\s+(approve|reopen|signoff|design\s+approve|design\s+reopen)\b/;
 /** The plugin's slash commands for them, e.g. in a `claude -p "/feature-workflow:approve <id>"` the agent starts. */
 const HUMAN_SLASH = /(?:^|[\s"'`(=])\/(?:feature-workflow:)?(approve|reopen|signoff|design-approve|design-reopen)\b/;
@@ -52,6 +54,8 @@ export const hook = {
     'Does nothing outside a project that uses the workflow.',
     'A brake, not a wall: fw check in CI catches what gets past it.',
     '',
+    'After an Edit, Write or MultiEdit of one of the workflow\'s documents (PLAN.md, spec.md, tasks.md,',
+    'progress.md, DESIGN.md), shows the agent what fw lint finds wrong in it, with line and column.',
     'As the Stop hook (the loop): on a feature branch (feature/<id>), blocks the agent from ending',
     'its turn while fw status <id> exits 1, and tells it what is left. It lets the agent stop when',
     'nothing changed since the last block, or after maxIterations blocks in one session.',
@@ -69,6 +73,12 @@ export const hook = {
       input = JSON.parse(readFileSync(0, 'utf8') || '{}');
     } catch {
       return EXIT.OK;
+    }
+    if (input.hook_event_name === 'PostToolUse' && DOC_TOOLS.has(input.tool_name)) {
+      const problems = editedDocumentProblems(input, cwd);
+      if (!problems) return EXIT.OK;
+      warn(problems);
+      return BLOCK;
     }
     if (input.hook_event_name === 'PostToolUse' || input.hook_event_name === 'PostToolUseFailure') {
       if (input.tool_name !== 'Bash') return EXIT.OK;
@@ -110,6 +120,30 @@ export const hook = {
     return EXIT.OK;
   },
 };
+
+/**
+ * What fw lint finds wrong in the document an Edit, Write or MultiEdit just wrote (PostToolUse). Never throws: a broken
+ * document or repository must not trap the agent.
+ * @param {{ cwd?: string, tool_input?: { file_path?: string } }} input the hook's JSON
+ * @param {string} cwd
+ * @returns {string | null} the message for the agent, or null when the file is clean or not one of the documents
+ */
+function editedDocumentProblems(input, cwd) {
+  try {
+    const target = input.tool_input?.file_path;
+    const project = target && findProject(input.cwd || cwd);
+    if (!project) return null;
+    const rel = project.toRel(target, input.cwd || cwd);
+    const found = rel && documentProblems(project, rel);
+    if (!found?.problems.length) return null;
+    return [
+      `${rel} does not read the way fw reads it (the format: fw card ${found.kind}). Fix it:`,
+      ...found.problems.map((p) => `  - ${/^\d+:\d+ /.test(p) ? `${rel}:${p}` : p}`),
+    ].join('\n');
+  } catch {
+    return null;
+  }
+}
 
 /**
  * Why the agent may not make this tool call (PreToolUse).
@@ -292,7 +326,7 @@ function progressReason(project, input, id) {
   }
   return [
     `Before you stop: this session committed work on ${id}, but no commit touched ${progress}.`,
-    'Add an entry (Did, State, Next, Blocked on, Shortcuts) and commit it.',
+    'Add an entry (Did, State, Next, Blocked on, Shortcuts; the format: fw card progress) and commit it.',
   ].join('\n');
 }
 

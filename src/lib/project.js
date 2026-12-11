@@ -1,9 +1,10 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { FwError, UsageError } from './core.js';
-import { designPaths } from './design.js';
+import { designPaths, parseDesign } from './design.js';
 import { isUnwritten, lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
 import { repoRoot } from './git.js';
+import { tmd, tmdConfig } from './schemas.js';
 import { loadTokens } from './tokens.js';
 
 /**
@@ -240,6 +241,41 @@ export function requireCleanSpec(project, id, spec) {
   if (errors.length) {
     throw new FwError(`${project.feature(id).spec} has problems:\n${errors.map((e) => `  - ${e}`).join('\n')}`);
   }
+}
+
+/**
+ * What fw finds wrong in one of the workflow's documents, as fw lint reports it: the plan, a spec, a task list, a
+ * progress log or DESIGN.md (its text only; tokens and the code are fw design lint's).
+ * @param {Project} project
+ * @param {string} rel repo-relative path
+ * @returns {{ kind: string, problems: string[] } | null} null for a file that is none of them, or does not exist;
+ *   problems: `line:column message (code)` or a message without a position
+ */
+export function documentProblems(project, rel) {
+  const text = project.read(rel);
+  if (text == null) return null;
+  if (rel === project.planPath) {
+    const plan = parsePlan(text);
+    return { kind: 'plan', problems: isUnwritten(plan) ? [] : validatePlan(plan) };
+  }
+  if (project.designDir && rel === designPaths(project.designDir).doc) return { kind: 'design', problems: parseDesign(text).errors };
+  const m = new RegExp(`^${escapeRe(project.featuresDir)}/([^/]+)/(spec|tasks|progress)\\.md$`).exec(rel);
+  if (!m) return null;
+  const [, id, kind] = m;
+  if (kind === 'spec') return { kind, problems: specErrors(project, id, parseSpec(text)) };
+  // tasks.md refers to the spec next to it: the project check reads both.
+  let errors;
+  try {
+    errors = tmd.checkProject(tmdConfig(project), project.root, { files: [rel] });
+  } catch (e) {
+    return { kind, problems: [`typed-markdown cannot check it: ${e.message}`] };
+  }
+  return { kind, problems: errors.map((e) => `${e.range.start.line}:${e.range.start.column} ${e.message} (${e.code})`) };
+}
+
+/** The text with every regular expression character escaped. */
+function escapeRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
 /**

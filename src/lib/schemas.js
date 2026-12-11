@@ -110,7 +110,7 @@ export function schemas() {
       body: checklist(
         { id: token({ pattern: /^T-\d+$/, example: 'T-01' }), title: text({ example: 'Return a known order' }) },
         { fields: fields({ Covers: refs('spec', { field: 'Acceptance criteria', scope: 'directory', example: ['AC-01'] }) }).optional() },
-      ),
+      ).optional(),
     }),
     progress: doc({
       title: text({ example: 'Progress' }),
@@ -121,7 +121,7 @@ export function schemas() {
           fields: fields({
             Did: text(),
             State: inline({ status: oneOf(STATES), note: text().optional() }),
-            Next: text(),
+            Next: text().none(),
             'Blocked on': text().none(),
             Shortcuts: text().none(),
           }),

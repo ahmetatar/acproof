@@ -287,6 +287,29 @@ describe('lint', () => {
     assert.equal(repo.fw(['lint', 'search']).code, 0, 'a manual AC has no test');
   });
 
+  it('checks tasks.md (each Covers names an AC of the spec next to it) and progress.md', () => {
+    addFeature(repo, 'search');
+    repo.write('docs/features/search/tasks.md', '# Tasks\n\nThe plan.\n\n- [x] `T-01` Turn it on\n  - **Covers:** `AC-01`\n- [ ] `T-02` Log it\n  - **Covers:** `AC-02`\n');
+    repo.write('docs/features/search/progress.md', '# Progress\n\nNotes.\n\n## 2026-12-11\n\n- **Did:** built it\n- **State:** `done`\n- **Next:** —\n- **Blocked on:** —\n- **Shortcuts:** —\n');
+    const r = repo.fw(['lint', 'search']);
+    assert.equal(r.code, 1);
+    assert.deepEqual(r.err.split('\n').filter((l) => l.startsWith('  - ')), [
+      '  - docs/features/search/tasks.md:8:17 no "spec" entry in docs/features/search/ has the id "AC-02". Did you mean "AC-01"? (dangling-ref)',
+      '  - docs/features/search/progress.md:5:4 "2026-12-11" does not match /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$/ (pattern-mismatch)',
+    ]);
+    repo.write('docs/features/search/tasks.md', '# Tasks\n\nThe plan.\n\n- [x] `T-01` Turn it on\n  - **Covers:** `AC-01`\n');
+    repo.write('docs/features/search/progress.md', repo.read('docs/features/search/progress.md').replace('## 2026-12-11', '## 2026-12-11 09:30'));
+    const clean = repo.fw(['lint', 'search']);
+    assert.equal(clean.code, 0, clean.err);
+  });
+
+  it('the templates fw new writes for tasks.md and progress.md read cleanly', () => {
+    repo.write('docs/features/PLAN.md', PLAN);
+    repo.fw(['new', 'core']);
+    const r = repo.fw(['lint', 'core']);
+    assert.doesNotMatch(r.err, /tasks\.md|progress\.md/);
+  });
+
   it('requires REFERENCES.md for e2e ACs', () => {
     addFeature(repo, 'search', { type: 'e2e' });
     assert.equal(repo.fw(['lint', 'search']).code, 0);
@@ -906,6 +929,63 @@ describe('gates', () => {
     assert.match(r.out, /test {2}FAIL {2}AC-01 {2}sh tests\/search\.sh/);
     repo.write('feature.txt', 'on\n');
     assert.equal(repo.fw(['gates', 'search']).code, 0);
+  });
+});
+
+describe('hook: documents after an edit', () => {
+  const post = (tool, rel, extra = {}) => repo.fw(['hook'], { input: hookInput(repo, tool, { file_path: rel.startsWith('/') ? rel : `${repo.dir}/${rel}` }, { hook_event_name: 'PostToolUse', ...extra }) });
+
+  it('shows the agent what fw lint finds in the document it just wrote, with line and column', () => {
+    addFeature(repo, 'search');
+    repo.write('docs/features/search/spec.md', repo.read('docs/features/search/spec.md').replace('- **Tests:**', '- **Test:**'));
+    for (const tool of ['Write', 'Edit', 'MultiEdit']) {
+      assert.deepEqual(post(tool, 'docs/features/search/spec.md'), {
+        code: 2,
+        out: '',
+        err: [
+          'docs/features/search/spec.md does not read the way fw reads it (the format: fw card spec). Fix it:',
+          '  - docs/features/search/spec.md:29:3 unknown field "Test". Did you mean "Tests"? (unknown-field)',
+          '',
+        ].join('\n'),
+      }, tool);
+    }
+    repo.write('docs/features/PLAN.md', PLAN.replace('### `core` Core\n', '### `core` Core\n\n- **Depends:** `ui`\n'));
+    const plan = post('Write', 'docs/features/PLAN.md', { cwd: `${repo.dir}/docs` });
+    assert.equal(plan.code, 2);
+    assert.match(plan.err, /^docs\/features\/PLAN\.md does not read the way fw reads it \(the format: fw card plan\)\. Fix it:\n  - dependency cycle: ui -> api -> core -> ui\n$/);
+  });
+
+  it('checks DESIGN.md, a path relative to the session\'s folder, and no file that only starts like a document', () => {
+    addFeature(repo, 'search');
+    repo.fw(['design', 'init', '--targets', 'swiftui:App/DS']);
+    const design = post('Write', 'docs/design/DESIGN.md');
+    assert.equal(design.code, 2);
+    assert.match(design.err, /^docs\/design\/DESIGN\.md does not read the way fw reads it \(the format: fw card design\)\. Fix it:\n  - docs\/design\/DESIGN\.md:\d+:\d+ the section "Intent" is empty \(empty-value\)\n$/);
+    repo.write('docs/features/search/spec.md', repo.read('docs/features/search/spec.md').replace('- **Tests:**', '- **Test:**'));
+    const rel = repo.fw(['hook'], { input: hookInput(repo, 'Edit', { file_path: 'search/spec.md' }, { hook_event_name: 'PostToolUse', cwd: `${repo.dir}/docs/features` }) });
+    assert.equal(rel.code, 2);
+    assert.match(rel.err, /^docs\/features\/search\/spec\.md does not read/);
+    repo.write('docs/features/search/spec.md.orig', '# broken\n');
+    assert.deepEqual(post('Write', 'docs/features/search/spec.md.orig'), { code: 0, out: '', err: '' });
+  });
+
+  it('is quiet for a clean document, any other file, another tool, a file outside the project and a project without fw', () => {
+    addFeature(repo, 'search');
+    repo.write('notes.md', '# anything\n');
+    assert.deepEqual(post('Write', 'docs/features/search/spec.md'), { code: 0, out: '', err: '' });
+    assert.deepEqual(post('Write', 'notes.md'), { code: 0, out: '', err: '' });
+    assert.deepEqual(post('Write', 'docs/features/PLAN.md'), { code: 0, out: '', err: '' }, 'the plan fw init wrote');
+    repo.write('docs/features/search/spec.md', '# broken\n');
+    assert.equal(post('NotebookEdit', 'docs/features/search/spec.md').code, 0);
+    assert.equal(post('Write', '/tmp/elsewhere/spec.md').code, 0);
+    assert.equal(repo.fw(['hook'], { input: JSON.stringify({ hook_event_name: 'PostToolUse', tool_name: 'Write', tool_input: {} }) }).code, 0);
+    const plain = makeRepo({ setup: false });
+    try {
+      plain.write('docs/features/x/spec.md', '# broken\n');
+      assert.equal(plain.fw(['hook'], { input: hookInput(plain, 'Write', { file_path: `${plain.dir}/docs/features/x/spec.md` }, { hook_event_name: 'PostToolUse' }) }).code, 0);
+    } finally {
+      plain.cleanup();
+    }
   });
 });
 

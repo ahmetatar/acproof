@@ -1,7 +1,7 @@
 import { DESIGN_NEXT, designState } from '../lib/design.js';
 import { EXIT, UsageError, bullets, print, printJson, table, warn } from '../lib/core.js';
 import { buildOrder, isUnwritten, parsePlan, validatePlan } from '../lib/docs.js';
-import { loadPlan, loadProject, loadSpec, specErrors } from '../lib/project.js';
+import { documentProblems, loadPlan, loadProject } from '../lib/project.js';
 import { KINDS, formatCard } from '../lib/schemas.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
@@ -194,13 +194,14 @@ export const card = {
 
 // ── fw lint ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw lint [<id>...]: structure problems of PLAN.md and the specs. */
+/** fw lint [<id>...]: structure problems of PLAN.md and the features' spec.md, tasks.md and progress.md. */
 export const lint = {
   name: 'lint',
-  summary: 'Check the structure of PLAN.md and feature specs',
+  summary: 'Check the structure of PLAN.md and each feature\'s spec.md, tasks.md and progress.md',
   usage: 'fw lint [<id>...]',
   description: [
-    'Without ids: PLAN.md and every feature that has a spec.md.',
+    'Without ids: PLAN.md and every feature that has a spec.md. A task\'s Covers must name an AC of its spec.',
+    'Only the spec is needed for fw approve and fw verify; tasks.md and progress.md are the agent\'s notes.',
     'Checks structure only, against the format fw card prints (sections, fields, Given/When/Then, test paths),',
     'each problem with its line and column. Whether the criteria are good is a review job.',
   ],
@@ -208,20 +209,22 @@ export const lint = {
   run({ positionals, cwd }) {
     const project = loadProject(cwd);
     const problems = [];
+    const add = (rel, where) => {
+      const found = documentProblems(project, rel);
+      if (found) problems.push(...found.problems.map((e) => located(rel, e, where)));
+    };
 
-    if (positionals.length === 0) {
-      const text = project.read(project.planPath);
-      const plan = text == null ? null : parsePlan(text);
-      if (plan && !isUnwritten(plan)) problems.push(...validatePlan(plan).map((e) => located(project.planPath, e)));
-    }
+    if (positionals.length === 0) add(project.planPath);
     const ids = positionals.length ? positionals : project.featureIds();
     for (const id of ids) {
-      try {
-        const { spec } = loadSpec(project, id);
-        problems.push(...specErrors(project, id, spec).map((e) => located(project.feature(id).spec, e, id)));
-      } catch (e) {
-        problems.push(`${id}: ${e.message}`);
+      const f = project.feature(id);
+      if (!project.exists(f.spec)) {
+        problems.push(`${id}: no spec for ${id} (${f.spec}). Create it with: fw new ${id}`);
+        continue;
       }
+      add(f.spec, id);
+      add(f.tasks);
+      add(f.progress);
     }
 
     if (problems.length) {

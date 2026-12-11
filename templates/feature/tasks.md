@@ -1,6 +1,9 @@
 # Tasks — {{id}}
 
-The agent's plan for building {{id}}, in order. Not locked: revise it as you learn.
-Done is decided by the ACs in spec.md, not by these boxes.
+The agent's plan for building {{id}}, in order. Not locked: revise it as you learn. Done is decided by the ACs in spec.md, not by these boxes.
 
-- [ ] T-01: <smallest vertical slice> (AC-01)
+<!-- One task per line, smallest vertical slice first (the format: fw card tasks), e.g.
+
+- [ ] `T-01` Return a known order
+  - **Covers:** `AC-01`
+-->
