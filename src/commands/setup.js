@@ -146,9 +146,25 @@ export const newFeature = {
     }
 
     print(`Created ${f.spec}, ${f.tasks} and ${f.progress}.`, `Fill the spec (its format: fw card spec) and write the AC tests, then: fw lint ${id}`);
+    print(...dependencyNote(project, plan, id));
     return EXIT.OK;
   },
 };
+
+/**
+ * A note when the plan says `id` depends on features that are not done: nothing stops working on it, but the plan's
+ * order is the human's, and fw next lists what is ready.
+ * @returns {string[]} empty when every dependency is done
+ */
+function dependencyNote(project, plan, id) {
+  const deps = plan?.features.find((f) => f.id === id)?.dependsOn ?? [];
+  const open = deps.map((d) => [d, featureState(project, d).state]).filter(([, state]) => state !== 'done');
+  if (!open.length) return [];
+  return [
+    `Note: ${id} depends on ${open.map(([d, state]) => `${d} (${state})`).join(', ')}, not done yet (${project.planPath}).`,
+    'Build those first (fw next lists what is ready), unless the human asked for this one now.',
+  ];
+}
 
 // ── fw start ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -175,6 +191,7 @@ export const start = {
     const { state, reasons } = featureState(project, id, { strict: true });
     print(`${id}: ${state.toUpperCase()}`, ...bullets(reasons));
     if (state !== 'done') print(`Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`);
+    if (state !== 'done') print(...dependencyNote(project, loadPlan(project), id));
     return EXIT.OK;
   },
 };
