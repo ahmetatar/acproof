@@ -3,7 +3,7 @@ import { EXIT, FwError, print, tail } from './core.js';
 import { changedSince } from './git.js';
 import { effectiveVerdict, featureLockProblems, lockHash, readLock, readReport } from './approval.js';
 import { flaggedAtHead } from './guard.js';
-import { CONFIG_FILE, loadSpec } from './project.js';
+import { CONFIG_FILE, loadPlan, loadSpec } from './project.js';
 import { AC_TYPES } from './schemas.js';
 import { withApprovedTests } from './testroots.js';
 
@@ -213,6 +213,11 @@ export function runGates(project) {
   return results;
 }
 
+/** The AC types a local verification may run of other features: e2e drives the app, so only CI runs it again. */
+export function localRegressionTypes() {
+  return AC_TYPES.filter((t) => t !== 'manual' && t !== 'e2e');
+}
+
 /**
  * The AC types of the done features that every verification runs again (`regression` in config.json).
  * @param {Project} project
@@ -220,11 +225,35 @@ export function runGates(project) {
  */
 export function regressionTypes(project) {
   const value = project.config.regression;
-  const automated = AC_TYPES.filter((t) => t !== 'manual');
-  if (!Array.isArray(value) || value.some((t) => !automated.includes(t))) {
-    throw new FwError(`"regression" in ${CONFIG_FILE} is a list of AC types (${automated.join(', ')}), or [] for none; it is ${JSON.stringify(value)}.`);
+  const local = localRegressionTypes();
+  if (!Array.isArray(value) || value.some((t) => !local.includes(t))) {
+    throw new FwError(`"regression" in ${CONFIG_FILE} is a list of AC types (${local.join(', ')}), or [] for none; e2e runs again only in CI (fw check --regression e2e); it is ${JSON.stringify(value)}.`);
   }
   return value;
+}
+
+/**
+ * The done features a local verification of `id` runs again: what it depends on in PLAN.md, directly or not, since a
+ * change most likely breaks what it builds on. Every other done feature is CI's (fw check --regression), so a
+ * verification costs the same in a project of hundreds of features. Empty without a plan.
+ * @param {Project} project
+ * @param {string} id
+ * @returns {string[]}
+ */
+export function regressionScope(project, id) {
+  const plan = loadPlan(project);
+  if (!plan) return [];
+  const byId = new Map(plan.features.map((f) => [f.id, f]));
+  const seen = new Set();
+  const visit = (f) => {
+    for (const d of f?.dependsOn ?? []) {
+      if (seen.has(d) || d === id) continue;
+      seen.add(d);
+      visit(byId.get(d));
+    }
+  };
+  visit(byId.get(id));
+  return [...seen].sort();
 }
 
 /**
@@ -232,14 +261,18 @@ export function regressionTypes(project) {
  * fw gates) or of the pull request (fw check --regression). Each runs with its own feature's test roots as approved.
  * A feature whose locked files changed is a failure too. Prints one line each.
  * @param {Project} project
- * @param {{ ids?: string[], exclude?: string[], types?: string[] }} [options] ids: the features to look at (default
- *   all); exclude: features to leave out (the one at hand); types: default `regression` in config.json
+ * @param {{ ids?: string[], exclude?: string[], types?: string[], shard?: { index: number, count: number } }} [options]
+ *   ids: the features to look at (default all); exclude: features to leave out (the one at hand); types: default
+ *   `regression` in config.json; shard: run only every count-th AC test, from the index-th (1-based), counted over
+ *   every feature in order, so `count` CI jobs with index 1..count together run each test once
  * @returns {Array<{ feature: string, ac: string | null, type: string | null, run: string | null, code: number, output: string }>}
  *   ac null: the feature's locked files changed (output says which)
  */
-export function runRegressions(project, { ids = project.featureIds(), exclude = [], types = regressionTypes(project) } = {}) {
+export function runRegressions(project, { ids = project.featureIds(), exclude = [], types = regressionTypes(project), shard = null } = {}) {
   const results = [];
   if (!types.length) return results;
+  let position = 0;
+  const mine = () => !shard || position++ % shard.count === shard.index - 1;
   for (const other of ids) {
     if (exclude.includes(other)) continue;
     const { state, reasons } = featureState(project, other);
@@ -249,7 +282,7 @@ export function runRegressions(project, { ids = project.featureIds(), exclude = 
       continue;
     }
     if (state !== 'done') continue;
-    const acs = loadSpec(project, other).spec.acs.filter((ac) => types.includes(ac.type));
+    const acs = loadSpec(project, other).spec.acs.filter((ac) => types.includes(ac.type)).filter(mine);
     if (!acs.length) continue;
     const runAll = () => acs.map((ac) => {
       const r = project.run(ac.run);

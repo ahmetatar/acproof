@@ -388,7 +388,7 @@ try {
   step('1. Set up', 'An empty Node project (package.json only). The agent sets the workflow up.');
   fw('agent', ['init']);
   const config = JSON.parse(readFileSync(join(dir, '.feature-workflow/config.json'), 'utf8'));
-  writes('agent', { '.feature-workflow/config.json': `${json({ ...config, gates: ['node --test "tests/*.test.js"'], testRoots: ['tests'], regression: ['e2e', 'integration', 'unit'] })}\n` });
+  writes('agent', { '.feature-workflow/config.json': `${json({ ...config, gates: ['node --test "tests/*.test.js"'], testRoots: ['tests'], regression: ['integration', 'unit'] })}\n` });
   sh('agent', 'git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1');
 
   step('2. Plan', 'The agent writes PLAN.md from what the human asked for; fw derives the build order.');

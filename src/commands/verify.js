@@ -10,7 +10,7 @@ import { changedSince, commitsSince, dirtyPaths, git, head, refExists, sharesHis
 import { PROJECT_SETTINGS } from '../lib/harness.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import {
-  exitCodeFor, featureState, noteFiles, regressionProblem, regressionTypes, runGates, runRegressions, tampered,
+  exitCodeFor, featureState, noteFiles, regressionProblem, regressionScope, regressionTypes, runGates, runRegressions, tampered,
 } from '../lib/state.js';
 import { approvedTests, missingObjects, restoreTests, withApprovedTests } from '../lib/testroots.js';
 
@@ -33,8 +33,9 @@ export const gates = {
     `Runs every gate in ${CONFIG_FILE} (and fw design lint, with a design system) on the working tree.`,
     'With an id, also re-runs the AC tests that passed in the feature\'s last report: start a session',
     'with it, to find what is already broken before new work. Like fw verify, it runs them with',
-    'the test roots as approved. Also runs the AC tests of every other done feature, of the types',
-    `"regression" in ${CONFIG_FILE} names, each with its own test roots as approved.`,
+    'the test roots as approved. Also runs the AC tests of each done feature it depends on in PLAN.md',
+    `(directly or not), of the types "regression" in ${CONFIG_FILE} names (never e2e), each with its own`,
+    'test roots as approved. Every other done feature is CI\'s: fw check --regression.',
     'Writes no report; fw verify does.',
     'Without an id it fails when no gates are set: setup is not done.',
   ],
@@ -63,7 +64,7 @@ export const gates = {
           }
         });
       }
-      for (const r of runRegressions(project, { exclude: [id] })) {
+      for (const r of runRegressions(project, { ids: regressionScope(project, id) })) {
         if (r.code !== 0) failed.push({ command: regressionProblem(r), code: r.code, output: r.ac ? r.output : '' });
       }
     }
@@ -90,9 +91,10 @@ export const verify = {
     '  1. runs the gates from config.json (and fw design lint, with a design system) and every',
     '     automated AC test, on this commit; the AC tests run with the test roots as approved',
     '     (lock.json): a helper or fixture changed since approval does not change the result;',
-    '     It also runs the AC tests of every other done feature, of the types "regression" in',
-    '     config.json names, each with its own test roots as approved: one that fails here fails',
-    '     this feature, as does another feature whose locked files changed;',
+    '     It also runs the AC tests of each done feature it depends on in PLAN.md (directly or',
+    '     not), of the types "regression" in config.json names (never e2e), each with its own test',
+    '     roots as approved: one that fails here fails this feature, as does a dependency whose',
+    '     locked files changed. Every other done feature is CI\'s (fw check --regression);',
     '  2. writes report.json and report.md for this commit;',
     '  3. if they pass, the feature is unevaluated: start the feature-workflow:evaluator agent.',
     '     It checks each test against its Given/When/Then, drives the app as REFERENCES.md says,',
@@ -141,7 +143,7 @@ export const verify = {
       });
     });
 
-    const regressions = runRegressions(project, { exclude: [id] });
+    const regressions = runRegressions(project, { ids: regressionScope(project, id) });
 
     const testsPass = gates.every((g) => g.code === 0) && regressions.every((r) => r.code === 0)
       && results.every((r) => r.code === null || r.code === 0);
@@ -228,7 +230,7 @@ export const judge = {
 export const check = {
   name: 'check',
   summary: 'CI check: every locked file matches its approval; approvals made after code are listed',
-  usage: 'fw check [<id>...] [--base <ref> | --without-base] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit>]',
+  usage: 'fw check [<id>...] [--base <ref> | --without-base] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit> [--shard <k>/<n>]]',
   description: [
     'Fails when spec.md or an AC test of an approved feature no longer matches lock.json.',
     'Run it in CI on every pull request. Helpers and fixtures may change: fw verify runs the',
@@ -269,12 +271,15 @@ export const check = {
     'With --regression: runs the AC tests of the listed types of every done feature (those --rerun',
     'already ran left out), each with its test roots as approved. Fails when one fails here: the branch',
     'breaks a feature that was done.',
+    'With --shard k/n: runs only the k-th of n even parts of those AC tests, so n parallel CI jobs share',
+    'them (ci.fw.yml splits e2e in 4); a job joining them is the required check.',
   ],
   options: {
     base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
     'without-base': { type: 'boolean', description: 'skip the checks that compare with the base, instead of failing without one' },
     rerun: { type: 'string', description: 'run the gates and these AC types again: all, or a list such as integration,unit' },
     regression: { type: 'string', description: 'run these AC types of every done feature: all, or a list such as integration,unit' },
+    shard: { type: 'string', description: 'with --regression: run only part k of n of those AC tests, as k/n' },
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
@@ -299,6 +304,7 @@ export const check = {
 
     const types = values.rerun === undefined ? null : rerunTypes(values.rerun, '--rerun');
     const regression = values.regression === undefined ? null : rerunTypes(values.regression, '--regression');
+    const shard = parseShard(values.shard, regression);
     let reported = [...locks.keys()];
     const base = resolveBase(project, values, problems);
     if (base) {
@@ -347,10 +353,10 @@ export const check = {
       problems.push(...rerun(project, rerunIds, locks, types));
     }
     if (regression) {
-      print(`Running the ${regression.join(', ')} AC tests of every done feature`);
+      print(`Running the ${regression.join(', ')} AC tests of every done feature${shard ? `, part ${shard.index} of ${shard.count}` : ''}`);
       // a feature whose locked files changed is already a problem above
       const exclude = regression.every((t) => types?.includes(t)) ? rerunIds : [];
-      const results = runRegressions(project, { ids, exclude, types: regression }).filter((r) => r.ac);
+      const results = runRegressions(project, { ids, exclude, types: regression, shard }).filter((r) => r.ac);
       problems.push(...results.filter((r) => r.code !== 0).map(regressionProblem));
     }
 
@@ -415,6 +421,17 @@ function reportAt(project, rev, file) {
   } catch {
     return {};
   }
+}
+
+/** --shard's k/n, or null without it; a usage error for anything else, or without --regression. */
+function parseShard(value, regression) {
+  if (value === undefined) return null;
+  const m = /^(\d+)\/(\d+)$/.exec(value);
+  const index = m ? Number(m[1]) : 0;
+  const count = m ? Number(m[2]) : 0;
+  if (!m || count < 1 || index < 1 || index > count) throw new UsageError(`--shard takes k/n with 1 <= k <= n, such as 2/4; it is ${value}.`);
+  if (!regression) throw new UsageError('--shard splits the --regression AC tests: give --regression too.');
+  return { index, count };
 }
 
 /** --rerun's (or --regression's) AC types: `all` or a list of automated types; throws a usage error on anything else. */

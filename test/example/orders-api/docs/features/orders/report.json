@@ -1,8 +1,8 @@
 {
   "feature": "orders",
-  "commit": "e6935917341f2f4e4de7bce37a1f1b21b22dbb33",
-  "lockHash": "b7ab083c2a788e006fe8e18ae2c4258aead05a058f9d3776d3972846f192f260",
-  "createdAt": "2026-12-11T17:08:50.551Z",
+  "commit": "8a20ab0d9342a0d38443de2ab518aab0c6bd33fe",
+  "lockHash": "30bf813d3df9199e2ceedb86397207108708f8ec4599b457b4e911c69bb8c78e",
+  "createdAt": "2026-12-11T19:06:55.194Z",
   "gates": [
     {
       "command": "node --test \"tests/*.test.js\"",
@@ -27,7 +27,7 @@
       ],
       "run": "node --test tests/acceptance/orders/find.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-01: staff get an order by its id\nok 1 - AC-01: staff get an order by its id\n  ---\n  duration_ms: 25.46541\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 88.237103",
+      "output": "TAP version 13\n# Subtest: AC-01: staff get an order by its id\nok 1 - AC-01: staff get an order by its id\n  ---\n  duration_ms: 24.201399\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 82.798616",
       "verdict": "pass",
       "reason": "Started the server, GET /orders/1001 returned 200 with the order as JSON; the test asserts the full body."
     },
@@ -40,7 +40,7 @@
       ],
       "run": "node --test tests/acceptance/orders/not-found.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-02: an unknown id is a 404\nok 1 - AC-02: an unknown id is a 404\n  ---\n  duration_ms: 20.965682\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 83.016557",
+      "output": "TAP version 13\n# Subtest: AC-02: an unknown id is a 404\nok 1 - AC-02: an unknown id is a 404\n  ---\n  duration_ms: 19.182056\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 75.772244",
       "verdict": "pass",
       "reason": "GET /orders/9999 returned 404 with { \"error\": \"order not found\" }, the test checks status and body."
     }
@@ -48,6 +48,6 @@
   "signoffs": {},
   "evaluator": {
     "ran": true,
-    "at": "2026-12-11T17:08:50.686Z"
+    "at": "2026-12-11T19:06:55.333Z"
   }
 }

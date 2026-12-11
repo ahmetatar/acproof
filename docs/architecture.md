@@ -28,7 +28,8 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 | Skill | `verify` | `fw verify`, then the evaluator |
 | Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs before approval |
 | Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `fw judge` |
-| CI | `fw check [--rerun <types>] [--regression <types>]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), each feature the branch builds done for its code, the gates, reported tests and every done feature's tests pass here; every approval, evaluator run, changed setting and changed file CI, the gates or the evaluator rely on listed |
+| CI | `fw check [--rerun <types>] [--regression <types> [--shard k/n]]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), each feature the branch builds done for its code, the gates, reported tests and every done feature's tests pass here; every approval, evaluator run, changed setting and changed file CI, the gates or the evaluator rely on listed; `ci.fw.yml` runs the e2e regression in four parallel parts, joined by the required `fw check` job |
+| PR loop | `fw pr <id>` | waits for the PR head commit's checks; reruns a first failure once; exit 0 green, 1 fix and push (or still running), 2 a human (flaky, outside fw check, stuck) |
 
 ## Overview
 
@@ -192,7 +193,7 @@ stateDiagram-v2
 | Red check | `fw approve` | a test that passes before the feature exists |
 | `lock.json` hashes | `fw status`, `fw verify`, `fw check` | a changed spec or AC test, a removed gate |
 | Approved test roots | `fw verify`, `fw gates <id>` | a weakened helper or fixture changing a verdict |
-| Done features' AC tests | `fw check --regression` in CI; `fw verify`, `fw gates <id>` with `regression` set | a branch that breaks an earlier feature getting merged |
+| Done features' AC tests | `fw check --regression` in CI, e2e in four parts; `fw verify`, `fw gates <id>` with `regression` set: the fast types of the feature's dependencies in `PLAN.md` | a branch that breaks an earlier feature getting merged |
 | Clean tree, report per commit | `fw verify`, `fw judge`, `fw status` | a verdict for code other than the committed code |
 | PreToolUse hook | every Edit/Write/Bash | edits to locked files and reports, `fw approve/reopen/signoff`, `fw judge` by the builder, `fw verify` by the evaluator |
 | PostToolUse hook | every Bash | a shell write to a locked file, lock.json, a report, `config.json` or a CI workflow after an approval, Claude Code settings or the plugin, however the command names it; content it put back is flagged, so a commit carrying it cannot be checked out of HEAD and keeps the feature `lock-broken` |

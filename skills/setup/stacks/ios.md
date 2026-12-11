@@ -62,7 +62,7 @@ xcodebuild test -project <App>.xcodeproj -scheme <App> -destination 'platform=iO
 
 `testRoots`: `["<App>Tests", "<App>AcceptanceTests", "<App>UITests"]`. `regression`: `[]`.
 
-The gates run only `<App>Tests`, never an AC test: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`fw approve` refuses such a gate). A unit or integration AC's Run is `xcodebuild test ... -only-testing:<App>AcceptanceTests/<Suite>/<test>`. Simulator runs are slow, so `regression` stays `[]`: `ci.fw.yml` runs every AC test through `--rerun all --regression all`, each AC's Run, on a macOS runner (`runs-on: macos-latest`, which also has `xcodebuild` for the gates).
+The gates run only `<App>Tests`, never an AC test: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`fw approve` refuses such a gate). A unit or integration AC's Run is `xcodebuild test ... -only-testing:<App>AcceptanceTests/<Suite>/<test>`. Simulator runs are slow, so `regression` stays `[]`: `ci.fw.yml` runs every AC test, each AC's Run, the e2e ones in its four parallel parts, on a macOS runner (`runs-on: macos-latest` for the `fw-check` job, which also has `xcodebuild` for the gates).
 
 ## REFERENCES.md
 

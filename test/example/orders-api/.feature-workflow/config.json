@@ -12,7 +12,6 @@
   "maxIterations": 10,
   "commandTimeout": 600,
   "regression": [
-    "e2e",
     "integration",
     "unit"
   ]
