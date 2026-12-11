@@ -89,6 +89,12 @@ export function featureState(project, id, { strict = false } = {}) {
     }
   }
 
+  // fw verify writes only pending and fail; pass and needs-human come from fw judge, which records its run
+  const judged = report.acs.filter((ac) => ac.verdict === 'pass' || ac.verdict === 'needs-human');
+  if (judged.length && !report.evaluator?.ran) {
+    return { state: 'stale', reasons: [`the report has verdicts no evaluator run gave (${judged.map((ac) => ac.id).join(', ')})`] };
+  }
+
   const gateFailures = report.gates.filter((g) => g.code !== 0).map((g) => `gate failed: ${g.command} (exit ${g.code})`);
   const regressions = (report.regressions ?? []).filter((r) => r.code !== 0).map(regressionProblem);
   const failures = report.acs

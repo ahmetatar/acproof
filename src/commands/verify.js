@@ -322,7 +322,8 @@ export const check = {
         if (problems.some((p) => p.startsWith(`${id}: `))) continue; // its lock is broken: already a problem
         problems.push(...notDone(project, id, touched).map((p) => `${id}: ${p}`));
       }
-      const runs = evaluatorRuns(project, commits, built);
+      const { runs, problems: forged } = evaluatorRuns(project, commits, built);
+      problems.push(...forged);
       if (runs.length) print('Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):', ...bullets(runs));
     } else {
       print(`fw check: no base branch to compare with (${values.base || `origin/${project.config.base}`}); approval history not checked.`);
@@ -436,22 +437,36 @@ function notDone(project, id, touched) {
   return [];
 }
 
-/** Every evaluator run (fw judge) committed in the branch for `ids`, oldest first: one line each, with its verdicts. */
+/**
+ * Every evaluator run (fw judge) committed in the branch for `ids`, oldest first: one line each, with its verdicts.
+ * Each commit's report is compared with its parent's: verdicts changed with no new evaluator run, or a new fw verify
+ * that carries the evaluator's verdicts, were not written by fw (problems).
+ * @returns {{ runs: string[], problems: string[] }}
+ */
 function evaluatorRuns(project, commits, ids) {
-  const out = [];
+  const runs = [];
+  const problems = [];
+  const verdictsOf = (r) => JSON.stringify((r.acs ?? []).map((ac) => [ac.id, ac.verdict, ac.reason]));
   for (const id of ids) {
     const file = project.feature(id).report;
-    const seen = new Set();
     for (const c of commits) {
       if (!c.files.includes(file)) continue;
+      const before = reportAt(project, `${c.sha}^`, file);
       const r = reportAt(project, c.sha, file);
-      if (!r.evaluator?.ran || seen.has(r.evaluator.at)) continue;
-      seen.add(r.evaluator.at);
-      const verdicts = (r.acs ?? []).map((ac) => (ac.verdict === 'pass' ? `${ac.id} pass` : `${ac.id} ${ac.verdict} (${ac.reason})`));
-      out.push(`${id}: committed in ${c.sha.slice(0, 12)}, for code ${String(r.commit).slice(0, 12)}: ${verdicts.join(', ')}`);
+      const judged = Boolean(r.evaluator?.ran) && r.evaluator.at !== before.evaluator?.at;
+      const at = `${c.sha.slice(0, 12)} "${c.subject}"`;
+      if (judged) {
+        const verdicts = (r.acs ?? []).map((ac) => (ac.verdict === 'pass' ? `${ac.id} pass` : `${ac.id} ${ac.verdict} (${ac.reason})`));
+        runs.push(`${id}: committed in ${c.sha.slice(0, 12)}, for code ${String(r.commit).slice(0, 12)}: ${verdicts.join(', ')}`);
+      } else if (r.createdAt !== before.createdAt) {
+        const carried = (r.acs ?? []).filter((ac) => ac.verdict === 'pass' || ac.verdict === 'needs-human');
+        if (carried.length) problems.push(`${id}: ${at} is a new fw verify, but its report has the evaluator's verdicts (${carried.map((ac) => ac.id).join(', ')}) and no evaluator run: fw did not write it`);
+      } else if (verdictsOf(r) !== verdictsOf(before)) {
+        problems.push(`${id}: ${at} changed the evaluator's verdicts without an evaluator run (fw judge): fw did not write them`);
+      }
     }
   }
-  return out;
+  return { runs, problems };
 }
 
 /**

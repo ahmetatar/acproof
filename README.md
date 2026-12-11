@@ -263,7 +263,9 @@ The same `fw` commands work in a terminal.
   branch) unless that feature is done: every AC passed or signed off, the report's commit is in the branch, and no
   file the branch changed differs from that commit (notes aside). So a feature merges only with the evaluator's
   verdicts for its code, and `fw check` lists every evaluator run committed in the branch, failing ones included,
-  so a feature judged again until it passed shows it.
+  so a feature judged again until it passed shows it. A verdict only `fw judge` gives (`pass`, `needs-human`) in a
+  report with no evaluator run makes the feature `stale`, and `fw check` fails a commit that changes the verdicts
+  without a new evaluator run, or a new `fw verify` that already carries them.
 - **Re-run in CI.** `fw check --rerun <types>` runs the gates, always, and the AC tests of every report changed in the
   branch that the report does not mark failed, with the approved test roots, and the earlier features' AC tests
   the report says passed: a report that claims what the code does not do fails the check. It cannot re-run the
@@ -294,9 +296,10 @@ text, so a human-only command run another way gets past them (also a project ski
 line, which Claude Code runs without a Bash tool call); and a background command is checked when it starts.
 What holds regardless runs in CI: `fw check` fails a changed locked file, a removed gate, a missing approved test
 root, an unsigned approval or sign-off (with `allowed_signers`), a feature built in the branch that is not done for
-its code and, with `--rerun`, a report whose tests fail on the code. It cannot prove the evaluator wrote the verdicts:
-a report forged past the hooks (a determined command writing `.git/fw-written.json`) reads like a real one, so the
-human reviewing the PR confirms the verdicts match what the app does, with the evaluator runs `fw check` lists.
+its code, verdicts no evaluator run recorded and, with `--rerun`, a report whose tests fail on the code. It cannot
+prove the evaluator wrote the verdicts: a report forged past the hooks with a new evaluator run in it reads like a real
+one, so the human reviewing the PR confirms the verdicts match what the app does, with the evaluator runs `fw check`
+lists (a forged one among them).
 The CI job runs from the PR's own workflow file: the hook keeps the agent from changing it and `fw check` lists a
 change, but a workflow that no longer runs `fw check` reports nothing. Protect `.github/workflows/` on the base
 branch (a CODEOWNERS entry with required review, or a ruleset that requires the workflow).

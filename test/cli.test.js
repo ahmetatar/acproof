@@ -767,6 +767,54 @@ describe('fw check: the features a branch builds', () => {
     assert.match(squashed.err, /search: its report is for commit [0-9a-f]{12}, which is not in this branch/);
   });
 
+  // The report's verdicts rewritten by hand (past the hook), committed: as fw judge would have them, or not.
+  const forge = (change, message = 'forge') => {
+    const path = 'docs/features/search/report.json';
+    const r = JSON.parse(repo.read(path));
+    change(r);
+    repo.write(path, `${JSON.stringify(r, null, 2)}\n`);
+    repo.commit(message);
+  };
+  const pass = (r) => { r.acs = r.acs.map((ac) => ({ ...ac, verdict: 'pass', reason: 'checked' })); };
+
+  it('fails verdicts changed without an evaluator run, even keeping its timestamp', () => {
+    build();
+    repo.fw(['verify', 'search']);
+    judge(repo, 'search', [{ ac: 'AC-01', verdict: 'fail', reason: 'the result is not sorted' }]);
+    repo.commit('report: fail');
+    forge(pass);
+    assert.equal(repo.fw(['status', 'search']).code, 0, 'the report reads as a real run');
+    const c = repo.fw(['check']);
+    assert.equal(c.code, 1);
+    assert.match(c.err, /search: [0-9a-f]{12} "forge" changed the evaluator's verdicts without an evaluator run \(fw judge\)/);
+  });
+
+  it('calls a report stale whose verdicts no evaluator run gave', () => {
+    build();
+    repo.fw(['verify', 'search']);
+    repo.commit('report');
+    forge(pass);
+    const s = repo.fw(['status', 'search']);
+    assert.equal(s.code, 1);
+    assert.match(s.out, /STALE[\s\S]*verdicts no evaluator run gave \(AC-01\)/);
+    assert.equal(repo.fw(['check']).code, 1);
+  });
+
+  it('fails a new fw verify that carries the evaluator\'s verdicts', () => {
+    build();
+    repo.fw(['verify', 'search']);
+    judge(repo, 'search', [{ ac: 'AC-01', verdict: 'fail', reason: 'the result is not sorted' }]);
+    repo.commit('report: fail');
+    repo.write('src.txt', 'fixed\n');
+    repo.commit('fix');
+    const head = repo.git('rev-parse', 'HEAD');
+    forge((r) => { pass(r); r.commit = head; r.createdAt = new Date().toISOString(); }, 'verify again');
+    assert.equal(repo.fw(['status', 'search']).code, 0, 'the report reads as a real run');
+    const c = repo.fw(['check']);
+    assert.equal(c.code, 1);
+    assert.match(c.err, /search: [0-9a-f]{12} "verify again" is a new fw verify, but its report has the evaluator's verdicts \(AC-01\) and no evaluator run/);
+  });
+
   it('lists the CI workflows, root config and REFERENCES.md the branch changed', () => {
     build();
     repo.write('.github/workflows/ci.fw.yml', 'on: push\n');
