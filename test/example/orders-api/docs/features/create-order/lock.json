@@ -1,7 +1,7 @@
 {
   "feature": "create-order",
   "approvedBy": "Example Human",
-  "approvedAt": "2026-12-11T11:58:37.845Z",
+  "approvedAt": "2026-12-11T13:38:01.794Z",
   "files": {
     "docs/features/create-order/spec.md": "702d091ef8458b62eceb1b535d8ce1b922c8dd9d47572ab1693eed615eaa6e5b",
     "tests/create-order/create.test.js": "b4e501fa21ce5789789a7b5611777ac9bd0616ce08e6090674abb6f227ed544b",
@@ -14,7 +14,7 @@
     }
   },
   "gates": [
-    "node --test tests/"
+    "node --test \"tests/**/*.test.js\""
   ],
   "redExitCodes": {
     "AC-01": 1,

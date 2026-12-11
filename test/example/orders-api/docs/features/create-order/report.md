@@ -2,15 +2,15 @@
 
 <!-- Written by fw verify. Do not edit. -->
 
-- Commit: `02c6639c476e0b44ce34b996b226b06e57f3f5fe`
-- Created: 2026-12-11T11:58:39.283Z
-- Evaluator: ran 2026-12-11T11:58:39.495Z
+- Commit: `3afea485907f72f241e116392a88228404422f7f`
+- Created: 2026-12-11T13:38:03.328Z
+- Evaluator: ran 2026-12-11T13:38:03.405Z
 
 ## Gates
 
 | Command | Exit |
 |---|---|
-| `node --test tests/` | 0 |
+| `node --test "tests/**/*.test.js"` | 0 |
 
 ## Test roots (as approved; the AC tests ran with these)
 
@@ -33,15 +33,22 @@
 `node --test tests/create-order/create.test.js` → exit 0
 
 ```
-✔ AC-01: a valid order is created and can be read back (21.266041ms)
-ℹ tests 1
-ℹ suites 0
-ℹ pass 1
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 0
-ℹ todo 0
-ℹ duration_ms 105.397958
+TAP version 13
+# Subtest: AC-01: a valid order is created and can be read back
+ok 1 - AC-01: a valid order is created and can be read back
+  ---
+  duration_ms: 23.024626
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 79.423357
 ```
 
 ### AC-02: An invalid total is refused
@@ -51,19 +58,26 @@
 `node --test tests/create-order/invalid.test.js` → exit 0
 
 ```
-✔ AC-02: an invalid total is refused (23.102625ms)
-ℹ tests 1
-ℹ suites 0
-ℹ pass 1
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 0
-ℹ todo 0
-ℹ duration_ms 120.968375
+TAP version 13
+# Subtest: AC-02: an invalid total is refused
+ok 1 - AC-02: an invalid total is refused
+  ---
+  duration_ms: 25.090782
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 124.366224
 ```
 
 ### AC-03: The on-call engineer can follow requests in the log
 
 **Verdict:** needs-human — The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.
 
-**Signed off** by Example Human on 2026-12-11T11:58:39.824Z: Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200.
+**Signed off** by Example Human on 2026-12-11T13:38:03.540Z: Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200.

@@ -1,7 +1,7 @@
 {
   "feature": "orders",
   "approvedBy": "Example Human",
-  "approvedAt": "2026-12-11T11:58:34.600Z",
+  "approvedAt": "2026-12-11T13:37:59.483Z",
   "files": {
     "docs/features/orders/spec.md": "6214cc0fdb9450a47806d7b091176fc3e800037dee2cac527466f1980acd1a96",
     "tests/orders/find.test.js": "a961ea04cbba3f79c237f1256f53c5372707199482fb192ef063f833d3fa6bd6",
@@ -14,7 +14,7 @@
     }
   },
   "gates": [
-    "node --test tests/"
+    "node --test \"tests/**/*.test.js\""
   ],
   "redExitCodes": {
     "AC-01": 1,

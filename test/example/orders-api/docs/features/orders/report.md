@@ -2,15 +2,15 @@
 
 <!-- Written by fw verify. Do not edit. -->
 
-- Commit: `0ad5ef19ae44c635a7b07b3577e6d29011e660e6`
-- Created: 2026-12-11T11:58:35.895Z
-- Evaluator: ran 2026-12-11T11:58:36.104Z
+- Commit: `3621ff0c86a47b569acc2f1358af57a165e0b3a5`
+- Created: 2026-12-11T13:38:00.608Z
+- Evaluator: ran 2026-12-11T13:38:00.694Z
 
 ## Gates
 
 | Command | Exit |
 |---|---|
-| `node --test tests/` | 0 |
+| `node --test "tests/**/*.test.js"` | 0 |
 
 ## Test roots (as approved; the AC tests ran with these)
 
@@ -32,15 +32,22 @@
 `node --test tests/orders/find.test.js` → exit 0
 
 ```
-✔ AC-01: staff get an order by its id (16.778708ms)
-ℹ tests 1
-ℹ suites 0
-ℹ pass 1
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 0
-ℹ todo 0
-ℹ duration_ms 93.632875
+TAP version 13
+# Subtest: AC-01: staff get an order by its id
+ok 1 - AC-01: staff get an order by its id
+  ---
+  duration_ms: 25.134703
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 95.097747
 ```
 
 ### AC-02: An unknown id is a 404
@@ -50,13 +57,20 @@
 `node --test tests/orders/not-found.test.js` → exit 0
 
 ```
-✔ AC-02: an unknown id is a 404 (17.3325ms)
-ℹ tests 1
-ℹ suites 0
-ℹ pass 1
-ℹ fail 0
-ℹ cancelled 0
-ℹ skipped 0
-ℹ todo 0
-ℹ duration_ms 98.301208
+TAP version 13
+# Subtest: AC-02: an unknown id is a 404
+ok 1 - AC-02: an unknown id is a 404
+  ---
+  duration_ms: 27.372651
+  type: 'test'
+  ...
+1..1
+# tests 1
+# suites 0
+# pass 1
+# fail 0
+# cancelled 0
+# skipped 0
+# todo 0
+# duration_ms 102.163705
 ```

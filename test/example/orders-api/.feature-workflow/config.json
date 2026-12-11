@@ -2,7 +2,7 @@
   "base": "main",
   "featuresDir": "docs/features",
   "gates": [
-    "node --test tests/"
+    "node --test \"tests/**/*.test.js\""
   ],
   "testRoots": [
     "tests"

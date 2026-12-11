@@ -80,7 +80,7 @@ const json = (v) => JSON.stringify(v, null, 2);
 
 // ── the project's files ──────────────────────────────────────────────────────────────────────────────────────────────
 
-const PACKAGE = `${json({ name: NAME, version: '0.1.0', private: true, type: 'module', scripts: { start: 'node src/server.js', test: 'node --test tests/' } })}\n`;
+const PACKAGE = `${json({ name: NAME, version: '0.1.0', private: true, type: 'module', scripts: { start: 'node src/server.js', test: 'node --test "tests/**/*.test.js"' } })}\n`;
 
 const PLAN = `# Plan
 
@@ -388,7 +388,7 @@ try {
   step('1. Set up', 'An empty Node project (package.json only). The agent sets the workflow up.');
   fw('agent', ['init']);
   const config = JSON.parse(readFileSync(join(dir, '.feature-workflow/config.json'), 'utf8'));
-  writes('agent', { '.feature-workflow/config.json': `${json({ ...config, gates: ['node --test tests/'], testRoots: ['tests'] })}\n` });
+  writes('agent', { '.feature-workflow/config.json': `${json({ ...config, gates: ['node --test "tests/**/*.test.js"'], testRoots: ['tests'] })}\n` });
   sh('agent', 'git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1');
 
   step('2. Plan', 'The agent writes PLAN.md from what the human asked for; fw derives the build order.');
