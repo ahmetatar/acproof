@@ -95,26 +95,58 @@ export function bullets(items, indent = '  ') {
 
 const MAX_BUFFER = 64 * 1024 * 1024;
 
+/*
+ * A test that starts a server in the background and exits leaves the server holding the output pipe, and spawnSync
+ * waits for the pipe: fw would hang until the server stops, which may be never. So the command runs in its own process
+ * group under a small runner that ends when `sh` exits, and ends the rest of the group then.
+ */
+const GROUP_RUNNER = `
+const { spawn } = require('node:child_process');
+const [command, timeoutMs] = process.argv.slice(1);
+const child = spawn('sh', ['-c', command], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+const out = [];
+child.stdout.on('data', (d) => out.push(d));
+child.stderr.on('data', (d) => out.push(d));
+const killGroup = (signal) => { try { process.kill(-child.pid, signal); } catch {} };
+let code = 1;
+let timedOut = false;
+let ended = false;
+const end = () => {
+  if (ended) return;
+  ended = true;
+  if (timedOut) out.push(Buffer.from('\\n[timed out]'));
+  process.stdout.write(Buffer.concat(out), () => process.exit(timedOut ? 124 : code));
+};
+if (Number(timeoutMs) > 0) {
+  setTimeout(() => { timedOut = true; killGroup('SIGTERM'); setTimeout(() => killGroup('SIGKILL'), 2000).unref(); }, Number(timeoutMs)).unref();
+}
+child.on('exit', (c) => {
+  code = c ?? 1;
+  killGroup('SIGTERM'); // what the command left running: a server, a watcher
+  setTimeout(() => killGroup('SIGKILL'), 2000).unref();
+  setTimeout(end, 3000); // a process that left the group still holds the pipe
+});
+child.on('close', end);
+`;
+
 /**
- * Runs a shell command; returns its exit code and combined output.
+ * Runs a shell command; returns its exit code and combined output. Processes it leaves running are ended when it exits.
  * @param {string} command run with `sh -c`, stderr merged into stdout
  * @param {{ cwd?: string, timeoutMs?: number, env?: Record<string, string> }} [options]
  * @returns {{ command: string, code: number, output: string, durationMs: number }} code 124 when it timed out
  */
 export function runShell(command, { cwd, timeoutMs, env } = {}) {
   const started = Date.now();
-  const r = spawnSync('sh', ['-c', `(${command}) 2>&1`], {
+  const r = spawnSync(process.execPath, ['-e', GROUP_RUNNER, `(${command}) 2>&1`, String(timeoutMs ?? '')], {
     cwd,
     env: { ...process.env, ...env },
     encoding: 'utf8',
     maxBuffer: MAX_BUFFER,
-    timeout: timeoutMs,
   });
-  const timedOut = r.error?.code === 'ETIMEDOUT';
   return {
     command,
-    code: r.status ?? (timedOut ? 124 : 1),
-    output: (r.stdout || '') + (r.error && !timedOut ? `\n${r.error.message}` : '') + (timedOut ? '\n[timed out]' : ''),
+    code: r.status ?? 1,
+    output: (r.stdout || '') + (r.error ? `\n${r.error.message}` : ''),
     durationMs: Date.now() - started,
   };
 }

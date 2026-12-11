@@ -214,6 +214,18 @@ describe('feature branch', () => {
     assert.throws(() => repo.read('docs/features/core/spec.md'), 'feature/api starts from main, not from feature/core');
   });
 
+  it('new and start note the dependencies that are not done', () => {
+    repo.write('docs/features/PLAN.md', PLAN);
+    repo.commit('plan');
+    assert.doesNotMatch(repo.fw(['new', 'core']).out, /Note:/, 'core depends on nothing');
+    repo.commit('core spec');
+    repo.git('switch', '-q', 'main');
+    const r = repo.fw(['new', 'api']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Note: api depends on core \(no-spec\), not done yet \(docs\/features\/PLAN\.md\)\.\nBuild those first \(fw next lists what is ready\)/);
+    assert.match(repo.fw(['start', 'api']).out, /Note: api depends on core \(no-spec\)/);
+  });
+
   it('start refuses an unknown feature and a base without commits', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     repo.commit('plan');
@@ -346,6 +358,21 @@ describe('verify and status', () => {
     assert.equal(repo.fw(['status', 'search']).code, 2);
     approvedFeature(repo, 'other');
     assert.equal(repo.fw(['status', 'other']).code, 1);
+  });
+
+  it('does not wait for a process an AC test leaves running, and ends it', () => {
+    addFeature(repo, 'search');
+    repo.write('tests/search.sh', 'sleep 120 & grep -q on feature.txt\n'); // a server the test started and left
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    const started = Date.now();
+    const v = repo.fw(['verify', 'search']);
+    assert.equal(v.code, 1, v.err);
+    assert.match(v.out, /test {2}ok {4}AC-01/);
+    assert.ok(Date.now() - started < 30000, `fw verify took ${Date.now() - started} ms`);
+    const left = spawnSync('sh', ['-c', 'for p in /proc/[0-9]*; do tr "\\0" " " < $p/cmdline 2>/dev/null; echo; done | grep -c "^sleep 120 $"'], { encoding: 'utf8' });
+    assert.equal(left.stdout.trim(), '0', 'the left process was ended');
   });
 
   it('refuses to verify uncommitted work', () => {
