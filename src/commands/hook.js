@@ -11,7 +11,7 @@ import {
 import { harnessEditProblem } from '../lib/harness.js';
 import { CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
-import { swapPending } from '../lib/testroots.js';
+import { runningFw, swapPending } from '../lib/testroots.js';
 
 /**
  * fw hook: Claude Code's hooks call it with their JSON on stdin. It blocks what only the human or fw may do, guards
@@ -272,7 +272,9 @@ function loopReason(project, input, id) {
     `Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`,
     ...reasons.map((r) => `  - ${r}`),
   ];
-  if (swapPending(project)) lines.push('An interrupted fw run left the approved test roots in place of yours: run fw gates first, it puts yours back.');
+  const running = runningFw(project);
+  if (running) lines.push(`${running.what} is still running (pid ${running.pid}): wait for it to finish; do not change the test roots or start another fw run meanwhile.`);
+  else if (swapPending(project)) lines.push('An interrupted fw run left the approved test roots in place of yours: run fw gates first, it puts yours back.');
   else if (uncommitted) lines.push('Uncommitted changes; commit them:', ...uncommitted.split('\n').map((p) => `  - ${p}`));
   lines.push(
     `If only a human can decide what comes next, write it under "Blocked on" in ${project.feature(id).progress},`,

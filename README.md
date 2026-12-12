@@ -255,7 +255,9 @@ The same `fw` commands work in a terminal.
   it refuses AC tests that write into a root. `fw verify` and `fw gates <id>` put the approved objects in place of the
   working tree's roots, run the AC tests, and put the working tree back (uncommitted work included), so weakening
   a tracked helper after approval changes no verdict. Nothing else is locked: the agent and later features change
-  helpers freely.
+  helpers freely. One run at a time: while `fw verify`, `fw gates`, `fw approve` or `fw check --rerun`/`--regression`
+  runs (say, in the background), another of them stops and says which is running. A root changed while the approved
+  ones are in place is not overwritten: the run does not count and needs a human, as after a run that was killed.
 - **Interrupted runs.** A run stopped mid-test (Ctrl-C, a timeout) leaves a marker in `.git`: the next `fw verify`
   or `fw gates` puts the roots back, unless they changed since, in which case it stops (exit 2) and prints how to
   recover the pre-run roots. Until then the Stop hook tells the agent to run `fw gates`.

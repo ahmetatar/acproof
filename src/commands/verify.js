@@ -27,6 +27,7 @@ import { approvedTests, missingObjects, restoreTests, withApprovedTests } from '
 /** fw gates [<id>]: runs the gates, and with an id the AC tests that passed in its last report; writes nothing. */
 export const gates = {
   name: 'gates',
+  runLock: () => true,
   summary: 'Run the gates; with an id, also the AC tests that passed in its last report and the done features\' AC tests',
   usage: 'fw gates [<id>]',
   description: [
@@ -83,6 +84,7 @@ export const gates = {
 /** fw verify <id>: runs the gates and AC tests on this commit and writes the report for the evaluator. */
 export const verify = {
   name: 'verify',
+  runLock: () => true,
   summary: 'Run the gates and AC tests on this commit; write the report for the evaluator',
   usage: 'fw verify <id>',
   description: [
@@ -229,6 +231,7 @@ export const judge = {
 /** fw check: the CI check; fails on a broken lock, an unsigned approval or a test that fails here. */
 export const check = {
   name: 'check',
+  runLock: (values) => values.rerun !== undefined || values.regression !== undefined,
   summary: 'CI check: every locked file matches its approval; approvals made after code are listed',
   usage: 'fw check [<id>...] [--base <ref> | --without-base] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit> [--shard <k>/<n>]]',
   description: [

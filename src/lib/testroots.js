@@ -1,4 +1,4 @@
-import { chmodSync, existsSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { EXIT, FwError } from './core.js';
 import { git, gitPath, restore } from './git.js';
 import { CONFIG_FILE } from './project.js';
@@ -70,6 +70,8 @@ export function snapshotRoots(project, roots, force = []) {
  * Runs `fn(swapped)` with the approved test roots of `lock` in the working tree, then puts the working tree's back
  * (uncommitted changes in them included). `swapped`: the roots that differed. Ignored files are left alone.
  * A run killed before it puts them back leaves a marker; the next run puts them back, if nothing touched them since.
+ * Roots that changed while `fn` ran are not overwritten either: it throws (needs a human) and leaves the marker.
+ * Run it holding the run lock (takeRunLock), so no other fw run swaps the roots or runs tests meanwhile.
  * @template T
  * @param {Project} project
  * @param {string} id
@@ -94,15 +96,13 @@ export function withApprovedTests(project, id, lock, fn) {
   }
   const from = pick(now, swapped);
   const to = pick(approved, swapped);
-  const kept = keepOverwritten(project, from, to);
-  writeFileSync(markerPath(project), `${JSON.stringify({ from, to, kept })}\n`);
+  const marker = { from, to, kept: keepOverwritten(project, from, to) };
+  writeFileSync(markerPath(project), `${JSON.stringify(marker)}\n`);
   try {
     swap(project, from, to);
     return fn(swapped);
   } finally {
-    swap(project, to, from);
-    putBack(project, kept);
-    rmSync(markerPath(project), { force: true });
+    swapBack(project, marker, { during: true });
   }
 }
 
@@ -145,6 +145,18 @@ function putBack(project, kept = {}) {
 export function restoreTests(project) {
   const marker = readMarker(project);
   if (!marker) return false;
+  swapBack(project, marker);
+  return true;
+}
+
+/**
+ * Puts the working tree's roots of `marker` back in place of the approved ones, unless the approved ones changed since
+ * they were put in: then it throws (needs a human) and leaves the marker, so that work is not overwritten.
+ * @param {Project} project
+ * @param {{ from: Record<string, RootEntry>, to: Record<string, RootEntry>, kept?: object }} marker
+ * @param {{ during?: boolean }} [options] during: the run that swapped them is putting them back (not a later one)
+ */
+function swapBack(project, marker, { during = false } = {}) {
   const file = markerPath(project);
   const roots = Object.keys(marker.to);
   // the approved files are compared even where they are ignored now: as approved, they are what the run left
@@ -155,7 +167,9 @@ export function restoreTests(project) {
     const saved = roots.filter((r) => marker.from[r]).map((r) => `  ${r}: ${marker.from[r].mode === '040000' ? `git archive ${marker.from[r].object} | tar -x -C ${r}` : `git cat-file blob ${marker.from[r].object} > ${r}`}`);
     throw new FwError(
       [
-        `an interrupted fw run left the approved test roots in place, and ${changed.join(', ')} changed since: fw will not overwrite that.`,
+        during
+          ? `${changed.join(', ')} changed while the AC tests ran with the approved test roots in place: the run does not count, and fw will not overwrite that.`
+          : `an interrupted fw run left the approved test roots in place, and ${changed.join(', ')} changed since: fw will not overwrite that.`,
         'Sort it out, then delete the marker:',
         `  ${file}`,
         ...(saved.length ? ['The roots as they were before the run (uncommitted work included):', ...saved] : []),
@@ -166,7 +180,6 @@ export function restoreTests(project) {
   swap(project, marker.to, marker.from);
   putBack(project, marker.kept);
   rmSync(file, { force: true });
-  return true;
 }
 
 /**
@@ -176,6 +189,62 @@ export function restoreTests(project) {
  */
 export function swapPending(project) {
   return existsSync(markerPath(project));
+}
+
+/**
+ * The run lock: the commands that run the project's tests or swap the test roots (fw verify, gates, approve, check with
+ * --rerun or --regression) hold it while they run, so a second one (say, beside a verify the agent left running in the
+ * background) cannot swap the roots under it or put them back mid-run. A run that was killed leaves the lock behind;
+ * the next one takes it over once its process is gone. So a swap marker a run holding the lock finds is a dead run's.
+ * @param {Project} project
+ * @param {string} what the command, for the message another run shows
+ * @returns {() => void} releases the lock
+ */
+export function takeRunLock(project, what) {
+  const file = runLockPath(project);
+  const temp = `${file}.${process.pid}`;
+  writeFileSync(temp, `${JSON.stringify({ pid: process.pid, what })}\n`);
+  try {
+    for (;;) {
+      try {
+        linkSync(temp, file); // atomic, and never shows another run a lock without its content
+        break;
+      } catch (e) {
+        if (e.code !== 'EEXIST') throw e;
+      }
+      const held = runningFw(project);
+      if (held && held.pid !== process.pid) {
+        throw new FwError(`${held.what} is running (pid ${held.pid}): wait for it to finish, then run this again. If no fw is running, delete ${file}.`);
+      }
+      rmSync(file, { force: true }); // its process is gone
+    }
+  } finally {
+    rmSync(temp, { force: true });
+  }
+  return () => {
+    if (runningFw(project)?.pid === process.pid) rmSync(file, { force: true });
+  };
+}
+
+/**
+ * The fw run holding the run lock, while its process is alive: { pid, what }, or null.
+ * @param {Project} project
+ * @returns {{ pid: number, what: string } | null}
+ */
+export function runningFw(project) {
+  let held;
+  try {
+    held = JSON.parse(readFileSync(runLockPath(project), 'utf8'));
+  } catch {
+    return null; // none, or not one takeRunLock wrote
+  }
+  if (!Number.isInteger(held?.pid) || held.pid <= 0) return null;
+  try {
+    process.kill(held.pid, 0);
+  } catch (e) {
+    if (e.code !== 'EPERM') return null; // EPERM: alive, another user's
+  }
+  return { pid: held.pid, what: String(held.what ?? 'fw') };
 }
 
 /**
@@ -302,4 +371,9 @@ function pick(entries, keys) {
 /** Where a run that swapped the test roots records what it swapped, until it puts them back. */
 function markerPath(project) {
   return gitPath('fw-test-swap', project.root);
+}
+
+/** The run lock (takeRunLock). */
+function runLockPath(project) {
+  return gitPath('fw-run', project.root);
 }

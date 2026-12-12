@@ -22,6 +22,7 @@ import { requireRoots, snapshotRoots } from '../lib/testroots.js';
 /** fw approve <id>: lints the spec, checks every automated AC test fails, then writes and commits lock.json. */
 export const approve = {
   name: 'approve',
+  runLock: () => true,
   summary: 'Human only: approve a spec and lock its done criteria',
   usage: 'fw approve <id> [--allow-green <AC-01,AC-02|all>]',
   description: [

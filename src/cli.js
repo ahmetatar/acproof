@@ -7,6 +7,8 @@ import { card, lint, next, plan, status } from './commands/info.js';
 import { init, newFeature, start } from './commands/setup.js';
 import { check, gates, judge, verify } from './commands/verify.js';
 import { EXIT, FwError, print, warn } from './lib/core.js';
+import { findProject } from './lib/project.js';
+import { takeRunLock } from './lib/testroots.js';
 
 /** Grouped as they appear in `fw help`. */
 const GROUPS = [
@@ -19,7 +21,10 @@ const GROUPS = [
   ['Integration', [hook]],
 ];
 
-/** Every command by name: { name, summary, usage, description, options, run }. */
+/**
+ * Every command by name: { name, summary, usage, description, options, run, runLock? }.
+ * runLock(values): true when the command runs the project's tests or swaps the test roots, so it holds the run lock.
+ */
 export const COMMANDS = new Map(GROUPS.flatMap(([, cmds]) => cmds.map((c) => [c.name, c])));
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
@@ -62,7 +67,10 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
   }
   if (parsed.values.help) return commandHelp(command.name);
 
+  let release = null;
   try {
+    const project = command.runLock?.(parsed.values) ? findProject(cwd) : null;
+    if (project) release = takeRunLock(project, ['fw', ...argv].join(' '));
     return await command.run({ positionals: parsed.positionals, values: parsed.values, cwd });
   } catch (e) {
     if (e instanceof FwError) {
@@ -70,6 +78,8 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
       return e.code;
     }
     throw e;
+  } finally {
+    release?.();
   }
 }
 

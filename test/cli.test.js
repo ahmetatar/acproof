@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, claimHead, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
@@ -1255,6 +1255,77 @@ describe('lock', () => {
     assert.match(v.err, /tests changed since: fw will not overwrite that/);
     assert.match(v.err, /git archive [0-9a-f]{40} \| tar -x -C tests/);
     assert.equal(repo.read('tests/helper.sh'), 'echo newer work\n');
+  });
+
+  // fw verify search left running (as the agent's background command) while its AC test waits for `go`, with the
+  // approved helper (true) in place of the committed one (exit 1). finish(): lets it end, { code, out, err }.
+  // A failed test removes the repository, and with it wait-me: the AC test stops waiting.
+  const runningVerify = async () => {
+    repo.write('docs/features/search/spec.md', specText('search'));
+    repo.write('tests/helper.sh', 'true\n');
+    repo.write('tests/search.sh', 'if [ -e wait-me ]; then touch started; while [ -e wait-me ] && [ ! -e go ]; do sleep 0.1; done; fi; sh tests/helper.sh && grep -q on feature.txt\n');
+    assert.equal(repo.fw(['approve', 'search']).code, 0);
+    repo.write('tests/helper.sh', 'exit 1\n');
+    repo.write('feature.txt', 'on\n');
+    repo.write('wait-me', '');
+    repo.commit('build');
+    const child = spawn(process.execPath, [new URL('../bin/fw.js', import.meta.url).pathname, 'verify', 'search'], {
+      cwd: repo.dir,
+      env: { ...process.env, FW_LOOP: '', CLAUDE_CONFIG_DIR: repo.claudeConfig },
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d; });
+    child.stderr.on('data', (d) => { err += d; });
+    let exited = false;
+    const done = new Promise((resolve) => child.on('close', (code) => { exited = true; resolve({ code, out, err }); }));
+    for (let i = 0; !existsSync(`${repo.dir}/started`); i++) {
+      if (exited || i > 600) throw new Error(`fw verify did not reach the AC test: ${out}${err}`);
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    return { finish: () => { repo.write('go', ''); return done; } };
+  };
+  const runLock = () => `${repo.dir}/.git/fw-run`;
+
+  it('keeps a test root changed while the AC tests run, and does not count that run', async () => {
+    const v = await runningVerify();
+    repo.write('tests/helper.sh', 'echo my edit\n');
+    const r = await v.finish();
+    assert.equal(r.code, 2);
+    assert.match(r.err, /tests changed while the AC tests ran with the approved test roots in place: the run does not count/);
+    assert.equal(repo.read('tests/helper.sh'), 'echo my edit\n', 'the edit is not overwritten');
+    assert.equal(existsSync(`${repo.dir}/docs/features/search/report.json`), false, 'no report from that run');
+  });
+
+  it('runs one fw run at a time, so a second cannot swap the roots back mid-run', async () => {
+    const v = await runningVerify();
+    for (const args of [['gates'], ['gates', 'search'], ['approve', 'search'], ['check', '--rerun', 'all']]) {
+      const r = repo.fw(args);
+      assert.equal(r.code, 1, args.join(' '));
+      assert.match(r.err, /fw verify search is running \(pid \d+\): wait for it to finish/, args.join(' '));
+    }
+    assert.equal(repo.fw(['status', 'search']).code, 1, 'a command that runs no tests does not wait');
+    assert.equal(repo.read('tests/helper.sh'), 'true\n', 'the approved helper is still in place');
+    const r = await v.finish();
+    assert.match(r.out, /test {2}ok {4}AC-01/);
+    assert.equal(repo.read('tests/helper.sh'), 'exit 1\n');
+    assert.equal(existsSync(runLock()), false, 'the lock is released');
+  });
+
+  it('takes over the run lock of a run that is gone, and the Stop hook says to wait for one that is not', () => {
+    approvedFeature(repo);
+    const gone = spawnSync('true').pid;
+    writeFileSync(runLock(), `${JSON.stringify({ pid: gone, what: 'fw verify search' })}\n`);
+    const g = repo.fw(['gates', 'search']);
+    assert.doesNotMatch(g.err, /is running/);
+    assert.equal(existsSync(runLock()), false);
+
+    repo.git('switch', '-q', '-c', 'feature/search');
+    writeFileSync(runLock(), `${JSON.stringify({ pid: process.pid, what: 'fw verify search' })}\n`);
+    const s = repo.fw(['hook'], { input: stopInput(repo) });
+    assert.equal(s.code, 2);
+    assert.match(s.err, /fw verify search is still running \(pid \d+\): wait for it to finish/);
+    assert.doesNotMatch(s.err, /run fw gates first/);
   });
 
   it('refuses overlapping test roots', () => {
