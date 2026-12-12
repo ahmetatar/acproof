@@ -384,7 +384,7 @@ function pushReason(project, input, id) {
   writeFileSync(file, `${JSON.stringify({ session, head: headSha })}\n`);
   return [
     `DONE HERE, NOT PUSHED: ${id} is done for HEAD, but ${ahead === null ? 'the branch has never been pushed' : `HEAD is ${ahead} commit${ahead === 1 ? '' : 's'} ahead of its upstream`}.`,
-    'Push it (git push -u origin HEAD), open its PR if there is none, and follow the PR loop (implement skill, step 8).',
+    'Push it (git push -u origin HEAD) and open its PR if there is none (implement skill, step 7).',
     `If you cannot push, write why under "Blocked on" in ${project.feature(id).progress}, commit, and stop again.`,
   ].join('\n');
 }

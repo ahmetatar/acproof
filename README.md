@@ -39,7 +39,6 @@ your own CI (`fw check` is a command: any CI runs it). When the done features' t
 | Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
 | Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit (with `regression` set, the fast tests of the done features it depends on too); then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
-| PR loop | agent | the project's CI commands | push (the Stop hook waits for it), open the PR, wait for CI on its head commit: fix what fails and push again, until every check passes or a human is needed |
 | Merge | **human** | — | reviews the feature's PR and merges it |
 
 One run builds one feature on its own branch, `feature/<id>`, and ends with one PR (spec, tests, `lock.json`,
@@ -153,6 +152,8 @@ there and a commit; lessons for the whole project go into its `CLAUDE.md`. When 
 but the session committed work and no commit touched `progress.md`, the Stop hook asks for the entry, once per
 commit (the SessionStart hook records where the session began). It also asks, once per commit, for earlier entries
 the session changed or deleted to be put back: `progress.md` is a summary that only grows, and git is the record.
+Once the feature is done, it asks once per commit for HEAD to be pushed (git only; a repository without a remote
+is left alone). There the run ends: the agent opens the PR, and what happens to it is the team's process.
 `fw verify` refuses while the last report is uncommitted, so every run's gates, test runs and verdicts stay in the
 history, failing ones included, and `fw check` lists every evaluator run in the branch for the reviewer. A history
 rewritten after `fw verify` drops the report's commit from the branch, and `fw check` then fails it until a new
@@ -302,13 +303,6 @@ The same `fw` commands work in a terminal.
   `failing`, so the Stop hook keeps the agent on it. A dependency whose locked files changed fails it too. A local
   verification so costs the same with five features or five hundred: every other done feature is CI's. Which types
   are cheap enough here is the stack's: a CLI's e2e test runs in milliseconds, an iOS one boots a simulator.
-- **CI decides the PR, and the agent stays on it.** Once the feature is done, the Stop hook keeps the agent going
-  until HEAD is pushed (git only: a branch with no remote is left alone). Then the agent opens the PR and waits for
-  the checks of its head commit with the commands the project's `CLAUDE.md` names ("PR checks": `gh` for GitHub,
-  another CLI for another CI), reads a failed log, fixes, commits, runs `fw verify` and the evaluator, commits the
-  report and pushes; a fix without a new report would leave the feature stale, and `fw check` would fail it. The
-  implement skill says when to stop for a human instead: a failure outside `fw check`, a flaky test, a contradicting
-  spec, or the same failure after two fixes. `ci.fw.yml` cancels the run of a commit a newer push replaced.
 - **Done for the code in the PR.** `fw check` fails a branch that builds a feature (its folder changed in the
   branch) unless that feature is done: every AC passed or signed off, the report's commit is in the branch, and no
   file the branch changed differs from that commit (notes aside). So a feature merges only with the evaluator's
