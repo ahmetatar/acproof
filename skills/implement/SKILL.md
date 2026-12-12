@@ -16,10 +16,11 @@ One run builds one feature on its own branch, `feature/<id>` (config `featureBra
 5. Before you end a turn, add an entry at the end of `progress.md` (`## <date> <time>`, then Did, State, Next, Blocked on, Shortcuts; `fw card progress`) and commit it. Never change or delete earlier entries; a correction is a new entry. A lesson that holds for the whole project (a command, a pitfall, a convention) goes into the project's `CLAUDE.md` too, one line, only when a real failure taught it.
 6. Repeat until `fw status <id>` exits 0, or exits 2. On the feature branch the Stop hook sends you back with what is left while it exits 1, up to `maxIterations` times a session.
 7. Done here: push the branch and open its PR (`git push -u origin HEAD`, `gh pr create`). CI decides the rest: it runs every done feature's tests, the e2e ones in four parallel parts, and `fw check` fails the PR unless the feature is done for exactly the code in the branch.
-8. The PR loop: `fw pr <id>` waits for the checks of the PR's head commit and says what to do.
-   - Exit 1, still running: run `fw pr <id>` again. If the session has to end first, schedule a check-in every 5 minutes that runs this step (Claude Code: `/loop 5m`, or a scheduled task) and end the turn.
-   - Exit 1, failing: fix the code it names (never a locked test; another feature's AC this spec contradicts is a stop), commit, `fw verify <id>`, the evaluator, commit the report, push, then `fw pr <id>` again. A fix pushed without a new report fails `fw check`.
-   - Exit 2: a flaky test, a failure outside `fw check` (setup, runner), or the same failure after two fixes. Write it under "Blocked on" in `progress.md`, commit, push, stop, and cancel the check-in.
+8. The PR loop: `fw pr <id>` waits for the checks of the PR's head commit.
+   - Still running (exit 1, `PENDING`): run `fw pr <id>` again. If the session has to end first, schedule a check-in every 5 minutes that runs this step (Claude Code: `/loop 5m`, or a scheduled task) and end the turn.
+   - Failing (exit 1, `FAILING`): read each failed check's log (`gh run view <run> --log-failed`), fix the code (never a locked test), commit, `fw verify <id>`, the evaluator, commit the report, push, then `fw pr <id>` again. A fix pushed without a new report fails `fw check`.
+   - Stop instead of fixing, and write why under "Blocked on" in `progress.md`, commit, push, cancel the check-in, when: the failure is outside `fw check` (installing, the runner, a command not found); a test failed and then passed with no change to the code (flaky: only a human changes a locked test); another feature's AC fails because this spec contradicts it; or the same failure is still there after two fixes.
+   - Exit 2: a human is needed; stop the same way.
    - Exit 0: every check passed. Cancel the check-in and tell the human the PR is ready to review and merge; they merge it.
 
 ## Rules

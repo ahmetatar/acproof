@@ -199,7 +199,7 @@ The same `fw` commands work in a terminal.
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
 | `check [--base <ref> \| --without-base] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals signed; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
-| `pr <id> [--wait <s>]` | after the PR is open: waits for its checks on the head commit; 0 every check passed, 1 still running or fw check failed (fix, verify, push, again), 2 a human (flaky test, a failure outside fw check, the same failure after two fixes, more than `maxIterations` rounds) |
+| `pr <id> [--wait <s>]` | after the PR is open: the feature done for HEAD, HEAD pushed, then waits for that commit's checks; 0 every check passed, 1 still running or a check failed (read its log, fix, verify, push, again), 2 a human (the PR closed) |
 | `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
 | `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
 
@@ -273,14 +273,14 @@ The same `fw` commands work in a terminal.
   `failing`, so the Stop hook keeps the agent on it. A dependency whose locked files changed fails it too. A local
   verification so costs the same with five features or five hundred: every other done feature, and every e2e test,
   is CI's, where `ci.fw.yml` splits the e2e tests over four parallel jobs.
-- **CI decides the PR, and the agent stays on it.** Once the feature is done and its PR open, `fw pr <id>` waits for
-  the checks of the PR's head commit (never an earlier push's), up to `--wait` seconds, and says what they mean. The
-  first failure on a commit is rerun once (`gh run rerun --failed`), so a test that then passes is reported as flaky
-  (exit 2), not fixed as a bug. A failure that repeats is the agent's (exit 1): fix, commit, `fw verify`, the
-  evaluator, commit the report, push, `fw pr` again; a fix without a new report would leave the feature stale, and
-  `fw check` would fail it. A failure outside `fw check` (setup, runner) or a command that did not run, the same
-  failure after two fixes, or more than `maxIterations` failing commits is a human's (exit 2). `ci.fw.yml` cancels
-  the run of a commit a newer push replaced. Needs the GitHub CLI, signed in.
+- **CI decides the PR, and the agent stays on it.** Once the feature is done and its PR open, `fw pr <id>` checks
+  what it knows for certain (the feature is done for HEAD, HEAD is the PR's head commit) and waits up to `--wait`
+  seconds for that commit's checks, never an earlier push's: exit 0 all passed, 1 still running or a check failed.
+  The agent reads a failed log itself (`gh run view --log-failed`) and fixes, commits, runs `fw verify` and the
+  evaluator, commits the report and pushes; a fix without a new report would leave the feature stale, and `fw check`
+  would fail it. The implement skill says when to stop for a human instead: a failure outside `fw check`, a flaky
+  test, a contradicting spec, or the same failure after two fixes. `ci.fw.yml` cancels the run of a commit a newer
+  push replaced. Needs the GitHub CLI, signed in.
 - **Done for the code in the PR.** `fw check` fails a branch that builds a feature (its folder changed in the
   branch) unless that feature is done: every AC passed or signed off, the report's commit is in the branch, and no
   file the branch changed differs from that commit (notes aside). So a feature merges only with the evaluator's

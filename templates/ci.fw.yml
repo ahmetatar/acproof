@@ -15,7 +15,7 @@ jobs:
     name: fw check (${{ matrix.part }})
     runs-on: ubuntu-latest
     strategy:
-      fail-fast: false # every part reports, so fw pr can tell a real failure from a flaky one
+      fail-fast: false # every part reports: one failing part does not hide another's result
       matrix:
         include:
           # the history checks, the gates, this branch's AC tests, and the fast types of every done feature

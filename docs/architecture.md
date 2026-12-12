@@ -29,7 +29,7 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 | Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs before approval |
 | Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `fw judge` |
 | CI | `fw check [--rerun <types>] [--regression <types> [--shard k/n]]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), each feature the branch builds done for its code, the gates, reported tests and every done feature's tests pass here; every approval, evaluator run, changed setting and changed file CI, the gates or the evaluator rely on listed; `ci.fw.yml` runs the e2e regression in four parallel parts, joined by the required `fw check` job |
-| PR loop | `fw pr <id>` | waits for the PR head commit's checks; reruns a first failure once; exit 0 green, 1 fix and push (or still running), 2 a human (flaky, outside fw check, stuck) |
+| PR loop | `fw pr <id>` | the feature done for HEAD, HEAD the PR's head commit, then waits for that commit's checks: exit 0 green, 1 still running or failed (the agent reads the log, fixes, verifies, pushes), 2 a human |
 
 ## Overview
 

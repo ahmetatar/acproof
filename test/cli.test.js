@@ -2205,8 +2205,6 @@ const s = JSON.parse(fs.readFileSync(${JSON.stringify(scenario)}, 'utf8'));
 const out = (v, code = 0) => { process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v)); process.exit(code); };
 if (args[0] === 'pr' && args[1] === 'view') s.view ? out(s.view) : (process.stderr.write('no pull requests found\\n'), process.exit(1));
 if (args[0] === 'pr' && args[1] === 'checks') out(s.checks, s.checks.some((c) => c.bucket === 'fail') ? 1 : 0);
-if (args[0] === 'run' && args[1] === 'view') out(s.logs?.[args[2]] ?? '');
-if (args[0] === 'run' && args[1] === 'rerun') out('');
 process.exit(1);
 `);
     chmodSync(gh, 0o755);
@@ -2225,7 +2223,6 @@ process.exit(1);
   };
   const view = () => ({ number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN', headRefOid: repo.git('rev-parse', 'HEAD') });
   const link = (run) => `https://github.com/o/r/actions/runs/${run}/job/1`;
-  const log = (...problems) => ['fw-check\tfw check\t2026-12-11T10:00:00.0000000Z fw check failed:', ...problems.map((p) => `fw-check\tfw check\t2026-12-11T10:00:00.0000000Z   - ${p}`), 'fw-check\tfw check\t2026-12-11T10:00:01.0000000Z ##[error]Process completed with exit code 1.'].join('\n');
   const failing = (run = '11') => [
     { name: 'fw check (checks)', bucket: 'pass', link: link(run) },
     { name: 'fw check (e2e 2/4)', bucket: 'fail', link: link(run) },
@@ -2262,65 +2259,27 @@ process.exit(1);
     assert.deepEqual([g.code, state(g)], [0, 'green']);
   });
 
-  it('reruns a first failure once; failing again is the agent\'s to fix, passing is a flaky test for a human', () => {
+  it('lists the failed checks of the head commit for the agent to read, and reruns nothing', () => {
     doneHere();
-    setScenario({ view: view(), checks: failing(), logs: { 11: log('regression: core AC-02 fails (exit 1): npx playwright test e2e/core.spec.ts') } });
-    const first = fwPr();
-    assert.deepEqual([first.code, state(first)], [1, 'rerun']);
-    assert.match(readFileSync(calls, 'utf8'), /^run rerun 11 --failed$/m);
-    assert.doesNotMatch(first.out, /outside fw check/, 'the joining job is not a failure of its own');
-
-    const again = fwPr();
-    assert.deepEqual([again.code, state(again)], [1, 'failing']);
-    assert.match(JSON.parse(again.out).reasons[0], /regression: core AC-02 fails/);
-    assert.match(JSON.parse(again.out).next, /fw verify search, the evaluator, commit the report, git push/);
-    assert.equal(readFileSync(calls, 'utf8').match(/run rerun/g).length, 1, 'rerun once per commit');
-
-    repo.write('feature.txt', 'on\nflaky\n');
-    repo.commit('another commit');
-    assert.equal(verifyAndPass(repo).code, 0);
-    repo.commit('report');
-    setScenario({ view: view(), checks: failing('12'), logs: { 12: log('search: AC-01 fails here (exit 1), but its report says pass: sh tests/search.sh') } });
-    assert.equal(state(fwPr()), 'rerun');
-    setScenario({ view: view(), checks: failing('12').map((c) => ({ ...c, bucket: 'pass' })) });
-    const flaky = fwPr();
-    assert.deepEqual([flaky.code, state(flaky)], [2, 'flaky']);
-    assert.match(flaky.out, /search: AC-01 fails here/);
+    setScenario({ view: view(), checks: failing() });
+    const r = fwPr();
+    assert.deepEqual([r.code, state(r)], [1, 'failing']);
+    const out = JSON.parse(r.out);
+    assert.deepEqual(out.reasons, [`fw check (e2e 2/4): failed ${link('11')}`, `fw check: failed ${link('11')}`]);
+    assert.match(out.next, /gh run view <run> --log-failed\), fix the code \(never a locked test\), commit, fw verify search, the evaluator, commit the report, git push/);
+    assert.doesNotMatch(readFileSync(calls, 'utf8'), /run rerun|run view/);
   });
 
-  it('hands a failure outside fw check, or a command that did not run, to a human', () => {
+  it('hands a closed PR to a human, and a missing gh too', () => {
     doneHere();
-    setScenario({ view: view(), checks: [{ name: 'fw check (checks)', bucket: 'fail', link: link(21) }], logs: { 21: 'fw-check\tInstall\t2026-12-11T10:00:00.0000000Z npm ERR! network' } });
-    fwPr();
-    const outside = fwPr();
-    assert.deepEqual([outside.code, state(outside)], [2, 'infra']);
-    assert.match(outside.out, /fw check \(checks\): failed outside fw check/);
-
-    repo.write('feature.txt', 'on\nagain\n');
-    repo.commit('next');
-    verifyAndPass(repo);
-    repo.commit('report');
-    setScenario({ view: view(), checks: failing('22'), logs: { 22: log('regression: core AC-02 fails (exit 127): npx playwright test') } });
-    fwPr();
-    const notRun = fwPr();
-    assert.deepEqual([notRun.code, state(notRun)], [2, 'infra']);
-  });
-
-  it('stops for a human when two fixes leave the same failure', () => {
-    doneHere();
-    const same = log('regression: core AC-02 fails (exit 1): npx playwright test e2e/core.spec.ts');
-    for (let round = 1; round <= 3; round++) {
-      if (round > 1) {
-        repo.write('feature.txt', `on\nfix ${round}\n`);
-        repo.commit(`fix ${round}`);
-        assert.equal(verifyAndPass(repo).code, 0);
-        repo.commit('report');
-      }
-      setScenario({ view: view(), checks: failing(`3${round}`), logs: { [`3${round}`]: same } });
-      fwPr();
-      const r = fwPr();
-      assert.equal(state(r), round < 3 ? 'failing' : 'stuck', `round ${round}`);
-    }
-    assert.match(fwPr().out, /the same failure on 3 commits/);
+    setScenario({ view: { ...view(), state: 'CLOSED' }, checks: [] });
+    const closed = fwPr();
+    assert.deepEqual([closed.code, state(closed)], [2, 'closed']);
+    setScenario({ view: { ...view(), state: 'MERGED' }, checks: [] });
+    assert.equal(fwPr().code, 0, 'merged');
+    const missing = repo.fw(['pr', 'search', '--wait', '0'], { env: { FW_GH: `${repo.dir}-gh/none` } });
+    assert.equal(missing.code, 2);
+    assert.match(missing.err, /gh is not available/);
+    assert.equal(repo.fw(['pr', 'search', '--wait', 'x'], { env: { FW_GH: gh } }).code, 64);
   });
 });
