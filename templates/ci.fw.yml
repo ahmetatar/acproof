@@ -1,5 +1,6 @@
-# feature-workflow check, written by `fw init`. Make the joining job "fw check" the required check on the base branch.
-# A project with its own CI can move these jobs into it and delete this file.
+# feature-workflow check, written by `fw init`. Make "fw check" a required check on the base branch.
+# A project with its own CI can move these steps into it and delete this file. When the done features' AC tests
+# take too long for one job, split them: README, "Parallel CI parts".
 name: fw check
 
 on:
@@ -12,24 +13,8 @@ concurrency:
 
 jobs:
   fw-check:
-    name: fw check (${{ matrix.part }})
+    name: fw check
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false # every part reports: one failing part does not hide another's result
-      matrix:
-        include:
-          # the history checks, the gates, this branch's AC tests, and the fast types of every done feature
-          - part: checks
-            args: --rerun all --regression integration,unit
-          # every done feature's e2e AC tests, in 4 parallel parts
-          - part: e2e 1/4
-            args: --regression e2e --shard 1/4
-          - part: e2e 2/4
-            args: --regression e2e --shard 2/4
-          - part: e2e 3/4
-            args: --regression e2e --shard 3/4
-          - part: e2e 4/4
-            args: --regression e2e --shard 4/4
     steps:
       - uses: actions/checkout@v4
         with:
@@ -47,17 +32,6 @@ jobs:
       - name: Install what the gates and AC tests need
         run: echo "Fill in the install steps in .github/workflows/ci.fw.yml" && exit 1
 
-      # Keep the types CI can run: without a way to drive the app, drop the e2e parts and `--rerun all` becomes
-      # `--rerun integration,unit`.
+      # Keep the types CI can run: `all`, or e.g. `integration,unit` when CI cannot drive the app.
       - name: fw check
-        run: fw check --base "origin/${{ github.base_ref }}" ${{ matrix.args }}
-
-  # The required check: passes only when every part passed.
-  fw-check-done:
-    name: fw check
-    needs: fw-check
-    if: always()
-    runs-on: ubuntu-latest
-    steps:
-      - name: Every part passed
-        run: test "${{ needs.fw-check.result }}" = success
+        run: fw check --base "origin/${{ github.base_ref }}" --rerun all --regression all

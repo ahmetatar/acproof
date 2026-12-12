@@ -60,7 +60,8 @@ export const hook = {
     'its turn while fw status <id> exits 1, and tells it what is left. It lets the agent stop when',
     'nothing changed since the last block, or after maxIterations blocks in one session.',
     'When it would let the agent stop, but the agent committed work this session and no commit',
-    'touched the feature\'s progress.md, it asks once (per commit) for a progress entry.',
+    'touched the feature\'s progress.md, it asks once (per commit) for a progress entry. Once the',
+    'feature is done, and the repository has a remote, it asks once (per commit) for HEAD to be pushed.',
     'As the SessionStart hook: records where the session started (HEAD and time) for that check.',
     'As the UserPromptSubmit hook: records whether the prompt is one of the human\'s slash commands',
     '(/feature-workflow:approve ...); the Stop hook lets that turn end.',
@@ -254,7 +255,7 @@ export function stopReason(project, input) {
     if (prompt?.session === (input.session_id ?? '') && prompt.human) return null;
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
     if (!id) return null;
-    return loopReason(project, input, id) ?? progressReason(project, input, id);
+    return loopReason(project, input, id) ?? progressReason(project, input, id) ?? pushReason(project, input, id);
   } catch {
     return null;
   }
@@ -357,6 +358,34 @@ function progressReason(project, input, id) {
   return [
     `Before you stop: this session committed work on ${id}, but no commit touched ${progress}.`,
     'Add an entry (Did, State, Next, Blocked on, Shortcuts; the format: fw card progress) and commit it.',
+  ].join('\n');
+}
+
+/**
+ * Asks for the push when the feature is done for HEAD but HEAD is not on the remote, so the PR and CI see the work.
+ * Git only, no network: compares HEAD with the branch's upstream as last fetched or pushed. Null without a remote (a
+ * local project), for a feature not done, and once per HEAD and session, so an agent that cannot push is not trapped.
+ */
+function pushReason(project, input, id) {
+  if (exitCodeFor(featureState(project, id, { strict: true }).state) !== EXIT.OK) return null;
+  if (!git(['remote'], project.root)) return null;
+  let ahead;
+  try {
+    ahead = Number(git(['rev-list', '--count', '@{upstream}..HEAD'], project.root));
+  } catch {
+    ahead = null; // no upstream: never pushed
+  }
+  if (ahead === 0) return null;
+  const file = gitPath('fw-push', project.root);
+  const session = input.session_id ?? '';
+  const headSha = git(['rev-parse', 'HEAD'], project.root);
+  const last = readJson(file);
+  if (last?.session === session && last.head === headSha) return null;
+  writeFileSync(file, `${JSON.stringify({ session, head: headSha })}\n`);
+  return [
+    `DONE HERE, NOT PUSHED: ${id} is done for HEAD, but ${ahead === null ? 'the branch has never been pushed' : `HEAD is ${ahead} commit${ahead === 1 ? '' : 's'} ahead of its upstream`}.`,
+    'Push it (git push -u origin HEAD), open its PR if there is none, and follow the PR loop (implement skill, step 8).',
+    `If you cannot push, write why under "Blocked on" in ${project.feature(id).progress}, commit, and stop again.`,
   ].join('\n');
 }
 

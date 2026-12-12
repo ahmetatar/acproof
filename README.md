@@ -21,11 +21,10 @@ CLI (Node 20+, no dependencies): inside Claude Code the plugin's `bin/` is on th
 and the human's commands are slash commands (see [Human commands](#human-commands)).
 CI, and your own terminal if you want `fw` there: `npm install -g github:ahmetatar/feature-workflow`.
 Then in a project: `fw init`, or ask Claude to "set up the feature workflow". `fw init` also writes
-`.github/workflows/ci.fw.yml`, a GitHub Actions workflow (an existing file is left alone): one job runs the history
-checks, the gates, the branch's AC tests and the fast types of every done feature (`fw check --rerun all --regression
-integration,unit`), four run every done feature's e2e AC tests in parallel parts (`--regression e2e --shard k/4`),
-and a job joining them, `fw check`, is the one to make required. Fill in what your gates and tests need, or move its
-steps into your own CI.
+`.github/workflows/ci.fw.yml`, a GitHub Actions job that runs `fw check --rerun all --regression all` (an existing
+file is left alone): fill in what your gates and tests need, and make it a required check, or move its steps into
+your own CI (`fw check` is a command: any CI runs it). When the done features' tests outgrow one job, split them:
+[Parallel CI parts](#parallel-ci-parts).
 
 ## Flow
 
@@ -40,7 +39,7 @@ steps into your own CI.
 | Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | on `feature/<id>`: code until the locked tests pass; the Stop hook keeps it going |
 | Verify | `fw`, then the evaluator agent | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit (with `regression` set, the fast tests of the done features it depends on too); then a separate agent checks each AC, drives the app and records its verdicts |
 | Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
-| PR loop | agent | `fw pr <id>` | push, open the PR, then wait for CI on its head commit: fix what fails and push again, until every check passes or a human is needed |
+| PR loop | agent | the project's CI commands | push (the Stop hook waits for it), open the PR, wait for CI on its head commit: fix what fails and push again, until every check passes or a human is needed |
 | Merge | **human** | — | reviews the feature's PR and merges it |
 
 One run builds one feature on its own branch, `feature/<id>`, and ends with one PR (spec, tests, `lock.json`,
@@ -161,6 +160,37 @@ rewritten after `fw verify` drops the report's commit from the branch, and `fw c
 Off with `"loop": false` in `config.json`, or `FW_LOOP=0 claude` for one interactive session.
 After `/feature-workflow:approve feature-03`, "build feature-03" is all it takes; use auto mode for unattended runs.
 
+## Parallel CI parts
+
+`fw check --regression <types> --shard k/n` runs only the k-th of n even parts of the done features' AC tests, so n
+jobs side by side run each test once. How to split is the project's: a stack whose e2e tests are slow (a simulator,
+a browser) runs them in parts, one whose tests are fast keeps one job. In GitHub Actions, a matrix and a job joining
+it, which is then the required check:
+
+```yaml
+jobs:
+  fw-check:
+    name: fw check (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: checks, args: --rerun all --regression integration,unit }
+          - { part: e2e 1/4, args: --regression e2e --shard 1/4 }
+          - { part: e2e 2/4, args: --regression e2e --shard 2/4 }
+          - { part: e2e 3/4, args: --regression e2e --shard 3/4 }
+          - { part: e2e 4/4, args: --regression e2e --shard 4/4 }
+    # runs-on and steps as in ci.fw.yml, ending in:
+    #   fw check --base "origin/${{ github.base_ref }}" ${{ matrix.args }}
+  fw-check-done:
+    name: fw check
+    needs: fw-check
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - run: test "${{ needs.fw-check.result }}" = success
+```
+
 ## Human commands
 
 The human's commands are the plugin's slash commands, typed in the Claude Code session; each runs its `fw` command
@@ -199,7 +229,6 @@ The same `fw` commands work in a terminal.
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
 | `check [--base <ref> \| --without-base] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals signed; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
-| `pr <id> [--wait <s>]` | after the PR is open: the feature done for HEAD, HEAD pushed, then waits for that commit's checks; 0 every check passed, 1 still running or a check failed (read its log, fix, verify, push, again), 2 a human (the PR closed) |
 | `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
 | `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
 
@@ -268,19 +297,18 @@ The same `fw` commands work in a terminal.
   that still pass). Every feature with a `lock.json` is checked, its `spec.md` there or not, and `fw check` lists
   each feature approved on the base that the branch un-approves or removes, whose tests then no longer run.
 - **And locally, what the feature builds on.** `"regression"` in `config.json` (default `[]`) lists the AC types
-  (`unit`, `integration`; never `e2e`) `fw verify <id>` and `fw gates <id>` run of each done feature `<id>` depends
+  `fw verify <id>` and `fw gates <id>` run of each done feature `<id>` depends
   on in `PLAN.md`, directly or not, the same way; the report records them, and one that fails makes the feature
   `failing`, so the Stop hook keeps the agent on it. A dependency whose locked files changed fails it too. A local
-  verification so costs the same with five features or five hundred: every other done feature, and every e2e test,
-  is CI's, where `ci.fw.yml` splits the e2e tests over four parallel jobs.
-- **CI decides the PR, and the agent stays on it.** Once the feature is done and its PR open, `fw pr <id>` checks
-  what it knows for certain (the feature is done for HEAD, HEAD is the PR's head commit) and waits up to `--wait`
-  seconds for that commit's checks, never an earlier push's: exit 0 all passed, 1 still running or a check failed.
-  The agent reads a failed log itself (`gh run view --log-failed`) and fixes, commits, runs `fw verify` and the
-  evaluator, commits the report and pushes; a fix without a new report would leave the feature stale, and `fw check`
-  would fail it. The implement skill says when to stop for a human instead: a failure outside `fw check`, a flaky
-  test, a contradicting spec, or the same failure after two fixes. `ci.fw.yml` cancels the run of a commit a newer
-  push replaced. Needs the GitHub CLI, signed in.
+  verification so costs the same with five features or five hundred: every other done feature is CI's. Which types
+  are cheap enough here is the stack's: a CLI's e2e test runs in milliseconds, an iOS one boots a simulator.
+- **CI decides the PR, and the agent stays on it.** Once the feature is done, the Stop hook keeps the agent going
+  until HEAD is pushed (git only: a branch with no remote is left alone). Then the agent opens the PR and waits for
+  the checks of its head commit with the commands the project's `CLAUDE.md` names ("PR checks": `gh` for GitHub,
+  another CLI for another CI), reads a failed log, fixes, commits, runs `fw verify` and the evaluator, commits the
+  report and pushes; a fix without a new report would leave the feature stale, and `fw check` would fail it. The
+  implement skill says when to stop for a human instead: a failure outside `fw check`, a flaky test, a contradicting
+  spec, or the same failure after two fixes. `ci.fw.yml` cancels the run of a commit a newer push replaced.
 - **Done for the code in the PR.** `fw check` fails a branch that builds a feature (its folder changed in the
   branch) unless that feature is done: every AC passed or signed off, the report's commit is in the branch, and no
   file the branch changed differs from that commit (notes aside). So a feature merges only with the evaluator's

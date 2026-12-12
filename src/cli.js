@@ -4,7 +4,6 @@ import { approve, reopen, signoff } from './commands/approval.js';
 import { design } from './commands/design.js';
 import { hook } from './commands/hook.js';
 import { card, lint, next, plan, status } from './commands/info.js';
-import { pr } from './commands/pr.js';
 import { init, newFeature, start } from './commands/setup.js';
 import { check, gates, judge, verify } from './commands/verify.js';
 import { EXIT, FwError, print, warn } from './lib/core.js';
@@ -15,7 +14,7 @@ const GROUPS = [
   ['Design system', [design]],
   ['Spec', [newFeature, card, lint]],
   ['Human only', [approve, reopen, signoff]],
-  ['Build and verify', [start, gates, verify, status, check, pr]],
+  ['Build and verify', [start, gates, verify, status, check]],
   ['Evaluator only', [judge]],
   ['Integration', [hook]],
 ];
@@ -98,7 +97,6 @@ function overview() {
     '  write PLAN.md → fw plan → fw next',
     '  fw new <id> (on feature/<id>) → spec + AC tests → fw lint <id> → (human) fw approve <id> → commit',
     '  fw start <id> → fw gates <id> → implement → commit → fw verify <id> → evaluator agent: fw judge <id> → fw status <id> (exit 0 = done)',
-    '  git push, gh pr create → fw pr <id> until exit 0 (CI green) or 2 (a human)',
     '',
     'Exit codes: 0 ok/done, 1 not done or failed, 2 needs a human, 64 usage error.',
     'Run "fw help <command>" or "fw <command> --help" for details.',

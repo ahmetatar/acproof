@@ -60,7 +60,7 @@ npm test
 
 `testRoots`: `["test"]`. `regression`: `["integration", "unit"]`.
 
-An AC's Run is `node --test test/acceptance/<feature>/<file>.test.ts`. `npm test` never reaches `test/acceptance/`: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`fw approve` refuses such a gate). fw runs them instead: `fw verify` the feature's own, and with `regression` the integration and unit AC tests of the done features it depends on in `PLAN.md`. Every other done feature's, and every e2e test, run in CI: `ci.fw.yml` as `fw init` writes it, its e2e parts kept (curl against the started app).
+An AC's Run is `node --test test/acceptance/<feature>/<file>.test.ts`. `npm test` never reaches `test/acceptance/`: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`fw approve` refuses such a gate). fw runs them instead: `fw verify` the feature's own, and with `regression` the integration and unit AC tests of the done features it depends on in `PLAN.md`. Every other done feature's run in CI: `ci.fw.yml` as `fw init` writes it, one job (the tests run in-process, curl against the started app, so they are fast).
 
 ## REFERENCES.md
 

@@ -36,7 +36,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1
-923bf60 Set up the feature workflow
+5074078 Set up the feature workflow
 ```
 
 ## 2. Plan
@@ -59,7 +59,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Plan: orders, create-order" && git log --oneline -1
-5ecc547 Plan: orders, create-order
+795b076 Plan: orders, create-order
 ```
 
 _agent:_
@@ -119,7 +119,7 @@ Running AC-01: node --test tests/acceptance/orders/find.test.js
     # cancelled 0
     # skipped 0
     # todo 0
-    # duration_ms 39.085768
+    # duration_ms 52.360648
 → exit 1
 
 Running AC-02: node --test tests/acceptance/orders/not-found.test.js
@@ -138,12 +138,12 @@ Running AC-02: node --test tests/acceptance/orders/not-found.test.js
     # cancelled 0
     # skipped 0
     # todo 0
-    # duration_ms 40.211513
+    # duration_ms 46.65869
 → exit 1
 
   gate  ok    node --test "tests/*.test.js"
 Approved orders: 3 files locked in docs/features/orders/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in 24f4c19d6dec.
+Committed the spec, lock.json and the test roots as approved in 8d210de1c38c.
 [exit 0]
 ```
 
@@ -167,7 +167,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: implement" && git log --oneline -1
-8a20ab0 orders: implement
+ff05c3e orders: implement
 ```
 
 _agent:_
@@ -188,7 +188,7 @@ _agent:_
 
 ```console
 $ fw verify orders
-Verifying orders at 8a20ab0d9342
+Verifying orders at ff05c3ef3127
   gate  ok    node --test "tests/*.test.js"
   test  ok    AC-01  node --test tests/acceptance/orders/find.test.js
   test  ok    AC-02  node --test tests/acceptance/orders/not-found.test.js
@@ -251,7 +251,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: verified" && git log --oneline -1
-a982fbb orders: verified
+45e9903 orders: verified
 ```
 
 ## orders: CI and merge
@@ -263,10 +263,10 @@ _CI:_
 ```console
 $ fw check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - orders: docs/features/orders/lock.json changed in 24f4c19d6dec "Approve orders" together with code
+  - orders: docs/features/orders/lock.json changed in 8d210de1c38c "Approve orders" together with code
 fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - orders: committed in a982fbb92569, for code 8a20ab0d9342: AC-01 pass, AC-02 pass
+  - orders: committed in 45e9903d2ad2, for code ff05c3ef3127: AC-01 pass, AC-02 pass
 fw check: 1 locked feature intact.
 [exit 0]
 ```
@@ -275,7 +275,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/orders -m "Merge feature/orders" && git log --oneline -1
-a5595d0 Merge feature/orders
+9410455 Merge feature/orders
 ```
 
 _agent:_
@@ -336,7 +336,7 @@ Running AC-01: node --test tests/acceptance/create-order/create.test.js
     # cancelled 0
     # skipped 0
     # todo 0
-    # duration_ms 70.975192
+    # duration_ms 93.564608
 → exit 1
 
 Running AC-02: node --test tests/acceptance/create-order/invalid.test.js
@@ -355,12 +355,12 @@ Running AC-02: node --test tests/acceptance/create-order/invalid.test.js
     # cancelled 0
     # skipped 0
     # todo 0
-    # duration_ms 78.613664
+    # duration_ms 104.08373
 → exit 1
 
   gate  ok    node --test "tests/*.test.js"
 Approved create-order: 3 files locked in docs/features/create-order/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in fe038ff47d08.
+Committed the spec, lock.json and the test roots as approved in d165b624c023.
 [exit 0]
 ```
 
@@ -384,7 +384,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: implement" && git log --oneline -1
-85d1ba6 create-order: implement
+6cb5ec3 create-order: implement
 ```
 
 _agent:_
@@ -407,7 +407,7 @@ _agent:_
 
 ```console
 $ fw verify create-order
-Verifying create-order at 85d1ba695817
+Verifying create-order at 6cb5ec349fd4
   gate  ok    node --test "tests/*.test.js"
   test  ok    AC-01  node --test tests/acceptance/create-order/create.test.js
   test  ok    AC-02  node --test tests/acceptance/create-order/invalid.test.js
@@ -473,7 +473,7 @@ _human (in Claude Code: /feature-workflow:signoff):_
 
 ```console
 $ fw signoff create-order AC-03 --note "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
-Signed off create-order AC-03 in 4d910fe19f43. create-order: done
+Signed off create-order AC-03 in c0b814a1c261. create-order: done
 [exit 0]
 ```
 
@@ -499,7 +499,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: verified" && git log --oneline -1
-5255852 create-order: verified
+dd6c6fb create-order: verified
 ```
 
 ## create-order: CI and merge
@@ -511,10 +511,10 @@ _CI:_
 ```console
 $ fw check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - create-order: docs/features/create-order/lock.json changed in fe038ff47d08 "Approve create-order"
+  - create-order: docs/features/create-order/lock.json changed in d165b624c023 "Approve create-order"
 fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - create-order: committed in 4d910fe19f43, for code 85d1ba695817: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
+  - create-order: committed in c0b814a1c261, for code 6cb5ec349fd4: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
 fw check: 2 locked features intact.
 [exit 0]
 ```
@@ -523,7 +523,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/create-order -m "Merge feature/create-order" && git log --oneline -1
-fc24548 Merge feature/create-order
+d6f572f Merge feature/create-order
 ```
 
 _agent:_

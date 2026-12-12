@@ -1,8 +1,8 @@
 {
   "feature": "create-order",
-  "commit": "85d1ba6958171357ccf07c5a31182551336a8a01",
-  "lockHash": "8677d956d04ffb8d39f1b0425abb018a8dfc8a7896d0178c03300e33d38029bf",
-  "createdAt": "2026-12-11T19:06:58.253Z",
+  "commit": "6cb5ec349fd48427dda14ff25e075a45d5001b55",
+  "lockHash": "e5cb1c11f276e127a7b5402ab6f5faf028095b2f7de34d514d3ed9136757a614",
+  "createdAt": "2026-12-12T11:11:15.757Z",
   "gates": [
     {
       "command": "node --test \"tests/*.test.js\"",
@@ -44,7 +44,7 @@
       ],
       "run": "node --test tests/acceptance/create-order/create.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-01: a valid order is created and can be read back\nok 1 - AC-01: a valid order is created and can be read back\n  ---\n  duration_ms: 24.246038\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 83.584644",
+      "output": "TAP version 13\n# Subtest: AC-01: a valid order is created and can be read back\nok 1 - AC-01: a valid order is created and can be read back\n  ---\n  duration_ms: 32.430065\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 98.06105",
       "verdict": "pass",
       "reason": "POST /orders { \"total\": 19.9 } returned 201 with id \"1\"; GET /orders/1 returned the same order."
     },
@@ -57,7 +57,7 @@
       ],
       "run": "node --test tests/acceptance/create-order/invalid.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-02: an invalid total is refused\nok 1 - AC-02: an invalid total is refused\n  ---\n  duration_ms: 26.626685\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 126.466578",
+      "output": "TAP version 13\n# Subtest: AC-02: an invalid total is refused\nok 1 - AC-02: an invalid total is refused\n  ---\n  duration_ms: 34.659368\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 155.435368",
       "verdict": "pass",
       "reason": "A negative total, a string total and a non-JSON body each returned 400 with the error from the contract."
     },
@@ -76,12 +76,12 @@
   "signoffs": {
     "AC-03": {
       "by": "Example Human",
-      "at": "2026-12-11T19:06:58.603Z",
+      "at": "2026-12-12T11:11:16.163Z",
       "note": "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
     }
   },
   "evaluator": {
     "ran": true,
-    "at": "2026-12-11T19:06:58.378Z"
+    "at": "2026-12-12T11:11:15.900Z"
   }
 }

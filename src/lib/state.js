@@ -213,11 +213,6 @@ export function runGates(project) {
   return results;
 }
 
-/** The AC types a local verification may run of other features: e2e drives the app, so only CI runs it again. */
-export function localRegressionTypes() {
-  return AC_TYPES.filter((t) => t !== 'manual' && t !== 'e2e');
-}
-
 /**
  * The AC types of the done features that every verification runs again (`regression` in config.json).
  * @param {Project} project
@@ -225,9 +220,9 @@ export function localRegressionTypes() {
  */
 export function regressionTypes(project) {
   const value = project.config.regression;
-  const local = localRegressionTypes();
-  if (!Array.isArray(value) || value.some((t) => !local.includes(t))) {
-    throw new FwError(`"regression" in ${CONFIG_FILE} is a list of AC types (${local.join(', ')}), or [] for none; e2e runs again only in CI (fw check --regression e2e); it is ${JSON.stringify(value)}.`);
+  const automated = AC_TYPES.filter((t) => t !== 'manual');
+  if (!Array.isArray(value) || value.some((t) => !automated.includes(t))) {
+    throw new FwError(`"regression" in ${CONFIG_FILE} is a list of AC types (${automated.join(', ')}), or [] for none; it is ${JSON.stringify(value)}.`);
   }
   return value;
 }
@@ -235,7 +230,8 @@ export function regressionTypes(project) {
 /**
  * The done features a local verification of `id` runs again: what it depends on in PLAN.md, directly or not, since a
  * change most likely breaks what it builds on. Every other done feature is CI's (fw check --regression), so a
- * verification costs the same in a project of hundreds of features. Empty without a plan.
+ * verification costs the same in a project of hundreds of features. Empty without a plan. Which types run is the
+ * project's (`regression` in config.json): what is cheap here differs by stack.
  * @param {Project} project
  * @param {string} id
  * @returns {string[]}

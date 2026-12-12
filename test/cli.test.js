@@ -99,12 +99,8 @@ describe('init', () => {
       r.fw(['init']);
       const ci = r.read('.github/workflows/ci.fw.yml');
       assert.match(ci, /fetch-depth: 0/);
-      assert.match(ci, /fw check --base "origin\/\$\{\{ github\.base_ref \}\}" \$\{\{ matrix\.args \}\}/);
-      assert.match(ci, /args: --rerun all --regression integration,unit/);
-      for (const k of [1, 2, 3, 4]) assert.match(ci, new RegExp(`args: --regression e2e --shard ${k}/4`));
-      assert.match(ci, /fail-fast: false/);
+      assert.match(ci, /fw check --base "origin\/\$\{\{ github\.base_ref \}\}" --rerun all --regression all/);
       assert.match(ci, /cancel-in-progress: true/);
-      assert.match(ci, /name: fw check\n\s+needs: fw-check\n\s+if: always\(\)/);
       assert.match(ci, /- name: Install what the gates and AC tests need\n\s+run: echo "Fill in .*" && exit 1/, 'an unfilled install step fails, never passes');
       assert.match(r.git('show', '--name-only', '--format=', 'HEAD'), /\.github\/workflows\/ci\.fw\.yml/);
 
@@ -646,7 +642,7 @@ describe('earlier features (regression)', () => {
     repo.commit('run the fast types of the done features');
   });
 
-  it('runs only the done features the one at hand depends on, and never e2e locally', () => {
+  it('runs only the done features the one at hand depends on', () => {
     doneFeature('core', 'core.txt');
     doneFeature('other', 'other.txt');
     approved('search', 'search.txt');
@@ -663,13 +659,6 @@ describe('earlier features (regression)', () => {
     const chain = repo.fw(['verify', 'search']);
     assert.match(chain.out, /regr {2}ok {4}core AC-01/, 'a dependency of a dependency');
     assert.match(chain.out, /regr {2}FAIL {2}other AC-01/);
-    repo.commit('report');
-
-    setConfig({ regression: ['integration', 'e2e'] });
-    repo.commit('e2e locally');
-    const bad = repo.fw(['verify', 'search']);
-    assert.equal(bad.code, 1);
-    assert.match(bad.err, /e2e runs again only in CI \(fw check --regression e2e\)/);
   });
 
   it('by default runs no done feature\'s tests locally: CI does, with fw check --regression', () => {
@@ -2065,6 +2054,35 @@ describe('stop hook (the loop)', () => {
     assert.match(r.err, /Uncommitted changes; commit them:\n  - tests\/other\.sh/);
   });
 
+  it('asks once for the push when the feature is done but HEAD is not on the remote', () => {
+    const remote = `${repo.dir}-remote.git`;
+    spawnSync('git', ['init', '-q', '--bare', remote]);
+    try {
+      approvedFeature(repo);
+      onBranch();
+      repo.write('feature.txt', 'on\n');
+      repo.commit('build');
+      assert.equal(verifyAndPass(repo).code, 0);
+      repo.commit('report');
+      assert.equal(stop().code, 0, 'no remote: a local project is left alone');
+      repo.git('remote', 'add', 'origin', remote);
+      const never = stop();
+      assert.equal(never.code, 2);
+      assert.match(never.err, /DONE HERE, NOT PUSHED: search is done for HEAD, but the branch has never been pushed/);
+      assert.match(never.err, /git push -u origin HEAD/);
+      assert.equal(stop().code, 0, 'once per commit: an agent that cannot push is not trapped');
+      repo.git('push', '-q', '-u', 'origin', 'HEAD');
+      assert.equal(stop(undefined, 's2').code, 0, 'pushed');
+      repo.write('docs/features/search/progress.md', '## note\n');
+      repo.commit('a progress note: still done');
+      const ahead = stop(undefined, 's2');
+      assert.equal(ahead.code, 2);
+      assert.match(ahead.err, /HEAD is 1 commit ahead of its upstream/);
+    } finally {
+      rmSync(remote, { recursive: true, force: true });
+    }
+  });
+
   it('lets the agent stop once the feature is done', () => {
     approvedFeature(repo);
     onBranch();
@@ -2183,103 +2201,5 @@ describe('stop hook (the loop)', () => {
     const config = JSON.parse(repo.read('.feature-workflow/config.json'));
     repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, loop: false }));
     assert.equal(stop(undefined, 'other-session').code, 0);
-  });
-});
-
-describe('fw pr: the PR loop', () => {
-  // A fake gh: answers from a scenario file the test rewrites, and records each call.
-  let scenario;
-  let calls;
-  let gh;
-  beforeEach(() => {
-    const dir = `${repo.dir}-gh`;
-    scenario = `${dir}/scenario.json`;
-    calls = `${dir}/calls.log`;
-    gh = `${dir}/gh`;
-    spawnSync('mkdir', ['-p', dir]);
-    writeFileSync(gh, `#!/usr/bin/env node
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-fs.appendFileSync(${JSON.stringify(calls)}, args.join(' ') + '\\n');
-const s = JSON.parse(fs.readFileSync(${JSON.stringify(scenario)}, 'utf8'));
-const out = (v, code = 0) => { process.stdout.write(typeof v === 'string' ? v : JSON.stringify(v)); process.exit(code); };
-if (args[0] === 'pr' && args[1] === 'view') s.view ? out(s.view) : (process.stderr.write('no pull requests found\\n'), process.exit(1));
-if (args[0] === 'pr' && args[1] === 'checks') out(s.checks, s.checks.some((c) => c.bucket === 'fail') ? 1 : 0);
-process.exit(1);
-`);
-    chmodSync(gh, 0o755);
-  });
-  afterEach(() => rmSync(`${repo.dir}-gh`, { recursive: true, force: true }));
-
-  const setScenario = (s) => writeFileSync(scenario, JSON.stringify(s));
-  const fwPr = () => repo.fw(['pr', 'search', '--wait', '0', '--json'], { env: { FW_GH: gh } });
-  const state = (r) => JSON.parse(r.out).state;
-  const doneHere = () => {
-    approvedFeature(repo);
-    repo.write('feature.txt', 'on\n');
-    repo.commit();
-    assert.equal(verifyAndPass(repo).code, 0);
-    repo.commit('report');
-  };
-  const view = () => ({ number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN', headRefOid: repo.git('rev-parse', 'HEAD') });
-  const link = (run) => `https://github.com/o/r/actions/runs/${run}/job/1`;
-  const failing = (run = '11') => [
-    { name: 'fw check (checks)', bucket: 'pass', link: link(run) },
-    { name: 'fw check (e2e 2/4)', bucket: 'fail', link: link(run) },
-    { name: 'fw check', bucket: 'fail', link: link(run) },
-  ];
-
-  it('asks for the feature to be done here, pushed and in a PR first', () => {
-    approvedFeature(repo);
-    setScenario({ view: null, checks: [] });
-    let r = fwPr();
-    assert.equal(r.code, 1);
-    assert.equal(state(r), 'not-done-here');
-    repo.write('feature.txt', 'on\n');
-    repo.commit();
-    verifyAndPass(repo);
-    repo.commit('report');
-    r = fwPr();
-    assert.deepEqual([r.code, state(r)], [1, 'no-pr']);
-    setScenario({ view: { ...view(), headRefOid: 'a'.repeat(40) }, checks: [] });
-    r = fwPr();
-    assert.deepEqual([r.code, state(r)], [1, 'not-pushed']);
-  });
-
-  it('waits while checks run, and is done when every check on the head commit passed', () => {
-    doneHere();
-    setScenario({ view: view(), checks: [] });
-    assert.equal(state(fwPr()), 'pending', 'no checks yet');
-    setScenario({ view: view(), checks: [{ name: 'fw check (checks)', bucket: 'pending', link: link(1) }] });
-    const p = fwPr();
-    assert.deepEqual([p.code, state(p)], [1, 'pending']);
-    assert.match(JSON.parse(p.out).next, /fw pr search again/);
-    setScenario({ view: view(), checks: [{ name: 'fw check (checks)', bucket: 'pass' }, { name: 'fw check', bucket: 'pass' }] });
-    const g = fwPr();
-    assert.deepEqual([g.code, state(g)], [0, 'green']);
-  });
-
-  it('lists the failed checks of the head commit for the agent to read, and reruns nothing', () => {
-    doneHere();
-    setScenario({ view: view(), checks: failing() });
-    const r = fwPr();
-    assert.deepEqual([r.code, state(r)], [1, 'failing']);
-    const out = JSON.parse(r.out);
-    assert.deepEqual(out.reasons, [`fw check (e2e 2/4): failed ${link('11')}`, `fw check: failed ${link('11')}`]);
-    assert.match(out.next, /gh run view <run> --log-failed\), fix the code \(never a locked test\), commit, fw verify search, the evaluator, commit the report, git push/);
-    assert.doesNotMatch(readFileSync(calls, 'utf8'), /run rerun|run view/);
-  });
-
-  it('hands a closed PR to a human, and a missing gh too', () => {
-    doneHere();
-    setScenario({ view: { ...view(), state: 'CLOSED' }, checks: [] });
-    const closed = fwPr();
-    assert.deepEqual([closed.code, state(closed)], [2, 'closed']);
-    setScenario({ view: { ...view(), state: 'MERGED' }, checks: [] });
-    assert.equal(fwPr().code, 0, 'merged');
-    const missing = repo.fw(['pr', 'search', '--wait', '0'], { env: { FW_GH: `${repo.dir}-gh/none` } });
-    assert.equal(missing.code, 2);
-    assert.match(missing.err, /gh is not available/);
-    assert.equal(repo.fw(['pr', 'search', '--wait', 'x'], { env: { FW_GH: gh } }).code, 64);
   });
 });

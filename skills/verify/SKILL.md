@@ -16,6 +16,6 @@ You do not judge your own work: the `feature-workflow:evaluator` agent does, and
    /feature-workflow:signoff <id> <AC> --note "<what you checked and saw>"
    ```
    Never write the note yourself and never run `fw signoff`; it commits the report itself.
-5. Commit `report.json` and `report.md`. `fw status <id>` exiting 0 is done here; open the PR then, and stay on it with `fw pr <id>` (implement skill, step 8).
+5. Commit `report.json` and `report.md`. `fw status <id>` exiting 0 is done here; push, open the PR, and stay on it until CI passes (implement skill, step 8).
 
 Never run `fw judge` yourself, never edit, copy or summarise a verdict into the report, never tell the evaluator what to conclude, and never claim done while `fw status <id>` exits non-zero.
