@@ -1,7 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { EXIT, FwError, bullets, print, renderTemplate } from '../lib/core.js';
-import { ID_PATTERN } from '../lib/schemas.js';
 import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature } from '../lib/git.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
 import { NEXT_ACTION, featureState } from '../lib/state.js';
@@ -125,7 +124,6 @@ export const newFeature = {
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
     const id = requireFeatureId(positionals, this.usage);
-    if (!ID_PATTERN.test(id)) throw new FwError(`"${id}" is not a valid id: use lowercase letters, digits and dashes.`);
 
     const plan = loadPlan(project);
     const planned = plan?.features.find((f) => f.id === id);

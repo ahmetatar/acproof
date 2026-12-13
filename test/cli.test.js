@@ -182,6 +182,23 @@ describe('plan', () => {
     assert.match(repo.read('docs/features/core/spec.md'), /The plan's scope: Data\. -->$/m);
     assert.match(repo.read('docs/features/core/progress.md'), /^# Progress — core$/m);
   });
+
+  it('takes a feature id only as fw new makes it, not another spelling of its folder', () => {
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    for (const args of [
+      ['new', 'Search'], ['start', 'search/'], ['status', './search'], ['lint', 'search/../search'], ['gates', 'search/'],
+      ['verify', 'search/'], ['judge', 'search/'], ['approve', '../features/search'], ['reopen', 'Search'],
+      ['signoff', 'search/', 'AC-01'],
+    ]) {
+      const r = repo.fw(args);
+      assert.equal(r.code, 64, args.join(' '));
+      assert.match(r.err, /is not a feature id: lowercase letters, digits and dashes/, args.join(' '));
+    }
+    assert.equal(existsSync(`${repo.dir}/docs/features/search/report.json`), false, 'nothing ran');
+    assert.equal(repo.fw(['status', 'search']).code, 1, 'the id itself still works');
+  });
 });
 
 describe('feature branch', () => {

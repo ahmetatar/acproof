@@ -8,7 +8,7 @@ import { designLint, designPaths, designState, readDesignLock } from '../lib/des
 import { AC_TYPES } from '../lib/schemas.js';
 import { changedSince, commitsSince, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
-import { CONFIG_FILE, DEFAULT_CONFIG, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
+import { CONFIG_FILE, DEFAULT_CONFIG, featureIdArg, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import {
   exitCodeFor, featureState, noteFiles, regressionProblem, regressionScope, regressionTypes, runGates, runRegressions, tampered,
 } from '../lib/state.js';
@@ -43,7 +43,7 @@ export const gates = {
   options: {},
   run({ positionals, cwd }) {
     const project = loadProject(cwd);
-    const id = positionals[0];
+    const id = positionals[0] && featureIdArg(positionals[0]);
     if (restoreTests(project)) print('Restored the test roots an interrupted run left swapped.');
     if (!id && project.config.gates.length === 0 && !project.designDir) {
       warn(`No gates in ${CONFIG_FILE}: add the build, lint and unit test commands.`);

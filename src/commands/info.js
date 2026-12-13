@@ -1,7 +1,7 @@
 import { DESIGN_NEXT, designState } from '../lib/design.js';
 import { EXIT, UsageError, bullets, print, printJson, table, warn } from '../lib/core.js';
 import { buildOrder, isUnwritten, parsePlan, validatePlan } from '../lib/docs.js';
-import { documentProblems, loadPlan, loadProject } from '../lib/project.js';
+import { documentProblems, featureIdArg, loadPlan, loadProject } from '../lib/project.js';
 import { KINDS, formatCard } from '../lib/schemas.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
@@ -37,7 +37,7 @@ export const status = {
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
-    return positionals[0] ? one(project, positionals[0], values.json) : all(project, values.json);
+    return positionals[0] ? one(project, featureIdArg(positionals[0]), values.json) : all(project, values.json);
   },
 };
 
@@ -215,7 +215,7 @@ export const lint = {
     };
 
     if (positionals.length === 0) add(project.planPath);
-    const ids = positionals.length ? positionals : project.featureIds();
+    const ids = positionals.length ? positionals.map(featureIdArg) : project.featureIds();
     for (const id of ids) {
       const f = project.feature(id);
       if (!project.exists(f.spec)) {

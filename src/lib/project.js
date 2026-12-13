@@ -4,7 +4,7 @@ import { FwError, UsageError, runShell } from './core.js';
 import { designPaths, parseDesign } from './design.js';
 import { isUnwritten, lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
 import { repoRoot } from './git.js';
-import { tmd, tmdConfig } from './schemas.js';
+import { ID_PATTERN, tmd, tmdConfig } from './schemas.js';
 import { loadTokens } from './tokens.js';
 
 /**
@@ -307,5 +307,17 @@ function escapeRe(s) {
 export function requireFeatureId(positionals, usage) {
   const id = positionals[0];
   if (!id) throw new UsageError(`a feature id is needed. Usage: ${usage}`);
+  return featureIdArg(id);
+}
+
+/**
+ * A feature id given to a command, as fw new makes it (its folder's name); throws a usage error for anything else.
+ * Another spelling of a folder (`search/`, `./search`, `Search` on a case-insensitive disk) would reach the same files
+ * under paths the hook does not know as fw's.
+ * @param {string} id
+ * @returns {string}
+ */
+export function featureIdArg(id) {
+  if (!ID_PATTERN.test(id)) throw new UsageError(`"${id}" is not a feature id: lowercase letters, digits and dashes, as fw new made it.`);
   return id;
 }
