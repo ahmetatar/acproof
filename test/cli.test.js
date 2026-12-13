@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, linkSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, claimHead, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
@@ -1749,6 +1751,20 @@ describe('hook', () => {
       assert.match(post.err, /BLOCKED[\s\S]*tests\/search\.sh was (changed|removed); put back/, command);
       assert.equal(repo.read('tests/search.sh'), test, command);
     }
+  });
+
+  it('says so when it could not check a command, instead of letting it pass unseen', () => {
+    approvedFeature(repo);
+    const ids = { session_id: 'broken-check', tool_use_id: 'toolu_broken' };
+    const snapshot = join(tmpdir(), 'fw-bash', 'broken-check-toolu_broken.json');
+    const { pre, post } = bashThroughHook(repo, () => {
+      // a snapshot the check cannot read: any error in the check takes this path
+      writeFileSync(snapshot, JSON.stringify({ ...JSON.parse(readFileSync(snapshot, 'utf8')), files: null }));
+    }, ids);
+    assert.equal(pre.code, 0);
+    assert.equal(post.code, 2);
+    assert.match(post.err, /could not check what this command changed \(.+\)[\s\S]*Tell the human/);
+    assert.equal(existsSync(snapshot), false, 'the snapshot is used once');
   });
 
   it('puts back a report or lock.json a shell command wrote, and keeps what fw wrote', () => {

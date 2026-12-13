@@ -150,7 +150,8 @@ export function snapshotBash(project, input) {
 /**
  * After a Bash call: what it changed that only fw may change, with the working tree put back.
  * @param {object} input the PostToolUse hook's JSON
- * @returns {string | null} the message for the agent; null when nothing (or no snapshot to compare with)
+ * @returns {string | null} the message for the agent; null when nothing (or no snapshot to compare with). A check that
+ *   fails says so: silent, it would leave a changed file in place unseen.
  */
 export function checkBash(input) {
   const file = snapshotFile(input);
@@ -161,8 +162,11 @@ export function checkBash(input) {
   if (!project) return null;
   try {
     return problems(project, snap);
-  } catch {
-    return null;
+  } catch (e) {
+    return [
+      `feature-workflow could not check what this command changed (${e?.message ?? e}), so a file only fw or the`,
+      'human change may have changed and stayed so. Tell the human. fw check in CI still checks the branch.',
+    ].join('\n');
   }
 }
 
