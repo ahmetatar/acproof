@@ -164,3 +164,19 @@ export function bashThroughHook(repo, command, extra = {}) {
   const post = repo.fw(['hook'], { input: hookInput(repo, 'Bash', toolInput, { hook_event_name: 'PostToolUse', ...ids }) });
   return { pre, post };
 }
+
+/** The test extensions (test/fixtures/extensions/fw-<name>). */
+export const FIXTURES = new URL('fixtures/extensions/', import.meta.url).pathname;
+
+/**
+ * Installs extensions in the repo's Claude Code, as /plugin install does: { name: folder }, folder default the
+ * fixture's. Replaces what was installed.
+ */
+export function installExtensions(repo, extensions) {
+  const plugins = Object.fromEntries(Object.entries(extensions).map(([name, root]) => [
+    `fw-${name}@feature-workflow`,
+    [{ scope: 'user', installPath: root ?? join(FIXTURES, `fw-${name}`), version: '1.0.0' }],
+  ]));
+  mkdirSync(join(repo.claudeConfig, 'plugins'), { recursive: true });
+  writeFileSync(join(repo.claudeConfig, 'plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins }));
+}

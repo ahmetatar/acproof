@@ -1,8 +1,8 @@
 {
   "feature": "create-order",
-  "commit": "6cb5ec349fd48427dda14ff25e075a45d5001b55",
-  "lockHash": "e5cb1c11f276e127a7b5402ab6f5faf028095b2f7de34d514d3ed9136757a614",
-  "createdAt": "2026-12-12T11:11:15.757Z",
+  "commit": "9ea3b4e6c7a9281d0390ed33b1d7d1c2b9757ec1",
+  "lockHash": "4584468e89a35521ff773be02934b911459ef6f4b76ceba53c6e02c5745ba54f",
+  "createdAt": "2026-12-14T07:30:10.542Z",
   "gates": [
     {
       "command": "node --test \"tests/*.test.js\"",
@@ -44,7 +44,7 @@
       ],
       "run": "node --test tests/acceptance/create-order/create.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-01: a valid order is created and can be read back\nok 1 - AC-01: a valid order is created and can be read back\n  ---\n  duration_ms: 32.430065\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 98.06105",
+      "output": "✔ AC-01: a valid order is created and can be read back (19.571791ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 116.015625",
       "verdict": "pass",
       "reason": "POST /orders { \"total\": 19.9 } returned 201 with id \"1\"; GET /orders/1 returned the same order."
     },
@@ -57,7 +57,7 @@
       ],
       "run": "node --test tests/acceptance/create-order/invalid.test.js",
       "code": 0,
-      "output": "TAP version 13\n# Subtest: AC-02: an invalid total is refused\nok 1 - AC-02: an invalid total is refused\n  ---\n  duration_ms: 34.659368\n  type: 'test'\n  ...\n1..1\n# tests 1\n# suites 0\n# pass 1\n# fail 0\n# cancelled 0\n# skipped 0\n# todo 0\n# duration_ms 155.435368",
+      "output": "✔ AC-02: an invalid total is refused (20.82725ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 123.669291",
       "verdict": "pass",
       "reason": "A negative total, a string total and a non-JSON body each returned 400 with the error from the contract."
     },
@@ -76,12 +76,12 @@
   "signoffs": {
     "AC-03": {
       "by": "Example Human",
-      "at": "2026-12-12T11:11:16.163Z",
+      "at": "2026-12-14T07:30:11.121Z",
       "note": "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
     }
   },
   "evaluator": {
     "ran": true,
-    "at": "2026-12-12T11:11:15.900Z"
+    "at": "2026-12-14T07:30:10.758Z"
   }
 }

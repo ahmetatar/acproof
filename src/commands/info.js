@@ -1,7 +1,7 @@
-import { DESIGN_NEXT, designState } from '../lib/design.js';
 import { EXIT, UsageError, bullets, print, printJson, table, warn } from '../lib/core.js';
 import { buildOrder, isUnwritten, parsePlan, validatePlan } from '../lib/docs.js';
-import { documentProblems, featureIdArg, loadPlan, loadProject } from '../lib/project.js';
+import { extensionStates } from '../lib/extensions.js';
+import { documentProblems, featureIdArg, findProject, loadPlan, loadProject } from '../lib/project.js';
 import { KINDS, formatCard } from '../lib/schemas.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
@@ -25,7 +25,7 @@ export const status = {
     'With an id: done only when every AC passed in a report for exactly the code in the',
     'working tree (only report files may differ), made against the current approval.',
     'Without an id: every feature in the plan (or every spec) and whether all are done,',
-    'and the design system\'s state when there is one (fw design status).',
+    'and the state of each extension that has one (fw ext list).',
     '',
     'Exit codes:',
     '  0  done',
@@ -54,20 +54,22 @@ function one(project, id, json) {
   return code;
 }
 
-/** fw status: every feature in build order (or every spec), and the design system's state. */
+/** fw status: every feature in build order (or every spec), and the extensions' states. */
 function all(project, json) {
   const plan = loadPlan(project);
   const ids = plan ? buildOrder(plan).map((f) => f.id) : project.featureIds();
   const rows = ids.map((id) => ({ id, ...featureState(project, id) }));
-  const design = designState(project);
+  const extensions = extensionStates(project);
   const code = rows.every((r) => r.state === 'done')
     ? EXIT.OK
     : rows.some((r) => exitCodeFor(r.state) === EXIT.NOT_DONE) ? EXIT.NOT_DONE : EXIT.NEEDS_HUMAN;
   if (json) {
-    printJson({ done: code === EXIT.OK, ...(design ? { design: design.state } : {}), features: rows });
+    const states = Object.fromEntries(extensions.map((e) => [e.name, e.state]));
+    printJson({ done: code === EXIT.OK, ...(extensions.length ? { extensions: states } : {}), features: rows });
     return code;
   }
-  if (design) print(`Design system: ${design.state}`, '');
+  for (const e of extensions) print(`${e.label}: ${e.state}`);
+  if (extensions.length) print('');
   if (rows.length === 0) {
     print('No features yet.');
     return EXIT.OK;
@@ -101,7 +103,7 @@ export const next = {
   description: [
     'A feature is ready when every feature it depends on is done.',
     'Features listed together do not depend on each other and can be built in parallel.',
-    'With a design system that is not approved yet, it says so first: features wait for it.',
+    'With an extension that is not ready yet (one a human approves), it says so first: features wait for it.',
   ],
   options: {
     json: { type: 'boolean', description: 'print machine-readable output' },
@@ -109,13 +111,13 @@ export const next = {
   run({ values, cwd }) {
     const project = loadProject(cwd);
     const next = nextFeatures(project);
-    const design = designState(project);
+    const waiting = extensionStates(project).filter((e) => !e.ready);
     if (values.json) {
       printJson(next);
       return EXIT.OK;
     }
-    if (design && design.state !== 'approved') {
-      print(`Design system: ${design.state}. ${DESIGN_NEXT[design.state]}`, ...bullets(design.reasons), 'Features are approved only on top of an approved design system.', '');
+    for (const e of waiting) {
+      print(`${e.label}: ${e.state}. ${e.next}`, ...bullets(e.reasons), `Features are approved only once it is ready.`, '');
     }
     if (next.length === 0) {
       print(loadPlan(project) ? 'Nothing to do: every feature in the plan is done.' : `No features in ${project.planPath} yet.`);
@@ -176,18 +178,23 @@ export const plan = {
 export const card = {
   name: 'card',
   summary: 'Print the format of a document kind (structure, rules, an example): read it before writing one',
-  usage: `fw card <${KINDS.join('|')}>`,
+  usage: `fw card <${KINDS.join('|')}|an extension's kind>`,
   description: [
     'The card comes from the same schema fw reads the document with, so it cannot drift from the checks.',
-    'Kinds: plan (PLAN.md), spec, tasks and progress (in each feature folder), design (DESIGN.md).',
+    'Kinds: plan (PLAN.md), spec, tasks and progress (in each feature folder), and in a project the kinds',
+    'of the extensions it uses (fw ext list).',
   ],
   options: {},
-  run({ positionals }) {
+  run({ positionals, cwd }) {
+    const project = findProject(cwd);
+    const extra = Object.fromEntries((project?.extensions ?? []).flatMap((e) => Object.entries(e.documents).map(([k, d]) => [k, d.schema])));
+    const kinds = [...KINDS, ...Object.keys(extra)];
+    const usage = `fw card <${kinds.join('|')}>`;
     const kind = positionals[0];
-    if (!kind) throw new UsageError(`a kind is needed. Usage: ${card.usage}`);
-    if (positionals.length > 1) throw new UsageError(`one kind at a time. Usage: ${card.usage}`);
-    if (!KINDS.includes(kind)) throw new UsageError(`unknown kind "${kind}". Usage: ${card.usage}`);
-    print(formatCard(kind).trimEnd());
+    if (!kind) throw new UsageError(`a kind is needed. Usage: ${usage}`);
+    if (positionals.length > 1) throw new UsageError(`one kind at a time. Usage: ${usage}`);
+    if (!kinds.includes(kind)) throw new UsageError(`unknown kind "${kind}". Usage: ${usage}`);
+    print(formatCard(kind, extra[kind]).trimEnd());
     return EXIT.OK;
   },
 };

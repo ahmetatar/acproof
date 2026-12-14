@@ -7,16 +7,15 @@ description: 'Write a feature spec with acceptance criteria and their tests befo
 
 The ACs in `spec.md` are the only definition of done. After `fw approve` they and their tests are locked; the builder cannot change them and the evaluator checks the app against them. Write them so nothing is left to guess.
 
-1. `fw new <id>` (with a plan, the id comes from `fw next`). It switches to `feature/<id>`, creating it from the base branch: the spec, its build and its PR share one branch. Read the plan entry, the specs of the features it depends on, and `REFERENCES.md`.
+1. `fw new <id>` (with a plan, the id comes from `fw next`). It switches to `feature/<id>`, creating it from the base branch: the spec, its build and its PR share one branch. Read the plan entry, the specs of the features it depends on, and `REFERENCES.md`. `fw notes spec` prints what the extensions this project uses add to these steps: follow it too.
 2. Fill `spec.md` with the human: goal, scope, contracts, edge cases, stop-and-ask. Ask for what you cannot know; never invent a business rule.
 3. One ``### `AC-NN` <behaviour>`` per observable behaviour, with Type, Tests, Run and **Given** / **When** / **Then** steps, one paragraph each (`fw card spec` prints the format). Then is something you can see from outside: text on screen, status and body, a stored record.
-   Cover every scope item and every edge case listed. Prefer `e2e` for anything a user sees; `manual` only for what no tool here can drive.
+   Cover every scope item and every edge case listed. Prefer `e2e` (through the product's outermost interface: its public API, commands, endpoints or screens) for anything a user observes; `manual` only for what no tool here can drive.
    Never write an AC that a later feature would make false (that something does not exist yet).
    When the feature changes code whose behaviour no test holds yet (code from before the workflow), write an AC that this behaviour stays as it is, for each part the change touches.
-   With a design system, Contracts names the semantic tokens a visible result depends on ("the error text uses `color.feedback.danger`"), never a raw value; a token that does not exist is a question for the human (design skill).
-4. Write each AC's test now, before the code, using only what the Contracts section names (routes, accessibility identifiers, data-testid). The test performs the When and asserts the full Then. `Run` runs just that test.
+4. Write each AC's test now, before the code, using only what the Contracts section names (functions, commands, routes, accessibility identifiers). The test performs the When and asserts the full Then. `Run` runs just that test.
    Put the tests and everything they rely on (helpers, fixtures, seed data, runner config) under the `testRoots` in `config.json`, AC tests where the stack contract (or the project's `CLAUDE.md`) puts them: never where a gate's test command runs them. `fw approve` records the roots; `fw verify` always runs the AC tests with them as approved.
-5. `fw lint <id>` until clean. Then start the `feature-workflow:spec-reviewer` agent with the feature id; fix what it finds, or show the human why not.
+5. `fw lint <id>` until clean. Then start the `feature-workflow:spec-reviewer` agent with the feature id and, when `fw notes spec-reviewer` prints notes, those notes as they are; fix what it finds, or show the human why not.
 6. Tell the human the spec is ready for them: they read the ACs and type `/feature-workflow:approve <id>` (it checks every test fails before the feature exists). End your turn there.
 7. `fw approve` commits the spec, `lock.json` and the test roots itself, on the branch: `fw verify` runs the AC tests with the roots from that commit. Building it is the implement skill, on the same branch.
 

@@ -4,7 +4,7 @@ import {
   writeReport,
 } from '../lib/approval.js';
 import { EXIT, FwError, UsageError, bullets, print, tail, warn } from '../lib/core.js';
-import { designLint, designPaths, designState, readDesignLock } from '../lib/design.js';
+import { extensionGates, extensionLockProblems, extensionLocks, withHook } from '../lib/extensions.js';
 import { AC_TYPES } from '../lib/schemas.js';
 import { changedSince, commitsSince, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
@@ -31,7 +31,7 @@ export const gates = {
   summary: 'Run the gates; with an id, also the AC tests that passed in its last report and the done features\' AC tests',
   usage: 'fw gates [<id>]',
   description: [
-    `Runs every gate in ${CONFIG_FILE} (and fw design lint, with a design system) on the working tree.`,
+    `Runs every gate in ${CONFIG_FILE} (and the extensions' gates) on the working tree.`,
     'With an id, also re-runs the AC tests that passed in the feature\'s last report: start a session',
     'with it, to find what is already broken before new work. Like fw verify, it runs them with',
     'the test roots as approved. Also runs the AC tests of each done feature it depends on in PLAN.md',
@@ -45,7 +45,7 @@ export const gates = {
     const project = loadProject(cwd);
     const id = positionals[0] && featureIdArg(positionals[0]);
     if (restoreTests(project)) print('Restored the test roots an interrupted run left swapped.');
-    if (!id && project.config.gates.length === 0 && !project.designDir) {
+    if (!id && project.config.gates.length === 0 && !extensionGates(project).length) {
       warn(`No gates in ${CONFIG_FILE}: add the build, lint and unit test commands.`);
       return EXIT.NOT_DONE;
     }
@@ -90,7 +90,7 @@ export const verify = {
   description: [
     'Needs an approved spec, intact locked files and a clean working tree (commit first), the last',
     'report included: a new run replaces it, and git keeps every earlier one.',
-    '  1. runs the gates from config.json (and fw design lint, with a design system) and every',
+    '  1. runs the gates from config.json (and the extensions\' gates) and every',
     '     automated AC test, on this commit; the AC tests run with the test roots as approved',
     '     (lock.json): a helper or fixture changed since approval does not change the result;',
     '     It also runs the AC tests of each done feature it depends on in PLAN.md (directly or',
@@ -99,7 +99,7 @@ export const verify = {
     '     locked files changed. Every other done feature is CI\'s (fw check --regression);',
     '  2. writes report.json and report.md for this commit;',
     '  3. if they pass, the feature is unevaluated: start the feature-workflow:evaluator agent.',
-    '     It checks each test against its Given/When/Then, drives the app as REFERENCES.md says,',
+    '     It checks each test against its Given/When/Then, exercises the product as REFERENCES.md says,',
     '     and records its verdicts with fw judge. The agent that built it never writes them.',
     'Exit code as in fw status.',
   ],
@@ -116,9 +116,7 @@ export const verify = {
     if (!lock) throw new FwError(`${id} is not approved yet (no lock.json). A human runs: fw approve ${id}`, EXIT.NEEDS_HUMAN);
     const tests = approvedTests(project, id, lock);
     if (restoreTests(project)) print('Restored the test roots an interrupted run left swapped.');
-    const broken = [...featureLockProblems(project, lock), ...tampered(project, id, lock)];
-    const design = designState(project);
-    if (design?.state === 'lock-broken') broken.push(...design.reasons);
+    const broken = [...featureLockProblems(project, lock), ...tampered(project, id, lock), ...extensionLockProblems(project)];
     if (broken.length) throw new FwError(`locked files changed:\n${bullets(broken).join('\n')}\nRestore them; only a human can change the spec (fw reopen).`);
 
     const notes = new Set(noteFiles(project, id));
@@ -246,7 +244,7 @@ export const check = {
     'theirs. It does not fail the check, since a human may reopen and re-approve a spec mid-build.',
     'Lists every feature approved on the base that the branch un-approves or removes (its AC tests no',
     'longer run). A feature with a lock.json and no spec.md fails: its lock is broken.',
-    'Lists every setting in config.json that differs from the base (gates, loop, design ...), every',
+    'Lists every setting in config.json that differs from the base (gates, loop, extensions ...), every',
     'commit that changes .claude/settings.json or .claude/settings.local.json, and every file the CI job,',
     'the gates, the Run commands or the evaluator rely on that the branch changed: .github/workflows,',
     'files at the repository root (manifests, runner config, CLAUDE.md), an .xcodeproj and REFERENCES.md.',
@@ -260,9 +258,8 @@ export const check = {
     'HEAD (a shallow clone: fetch-depth: 0), since the checks above need it; --without-base runs the rest',
     'without them, on purpose (a first commit, a branch with no base yet).',
     '',
-    'With an approved design system: fails when its locked files changed, the generated code',
-    'does not match tokens.json, or code uses a raw value DESIGN.md forbids (fw design lint).',
-    'Lists the design approvals in this branch too.',
+    'Runs the checks of the extensions the project uses (fw ext list): fails on what they find, and',
+    'lists the changes to their lock files in this branch too.',
     '',
     'With --rerun: runs the gates (always) and, for each feature whose report.json changed in this branch (every',
     'feature with a report when there is no base), the AC tests of the listed types that the report does',
@@ -298,11 +295,13 @@ export const check = {
       problems.push(...featureLockProblems(project, lock).map((p) => `${id}: ${p}`));
     }
 
-    let design = null;
-    if (project.designDir && !positionals.length) {
-      design = readDesignLock(project);
-      if (design) problems.push(...designLint(project).problems.map((p) => `design: ${p}`));
-      else print(`fw check: the design system in ${project.designDir} is not approved yet.`);
+    const extLocks = extensionLocks(project);
+    if (!positionals.length) {
+      for (const ext of withHook(project, 'check')) {
+        const found = ext.check(project);
+        problems.push(...found.problems.map((p) => `${ext.name}: ${p}`));
+        if (found.notes.length) print(...found.notes);
+      }
     }
 
     const types = values.rerun === undefined ? null : rerunTypes(values.rerun, '--rerun');
@@ -319,7 +318,8 @@ export const check = {
         const missing = missingObjects(project, lock.tests);
         if (missing.length) problems.push(`${id}: the approved test roots are not in this branch: ${missing.join(', ')} (commit the roots exactly as fw approve staged them; CI needs the full history)`);
       }
-      const approvals = approvalsInBranch(project, commits, locks, design);
+      // with feature ids, only theirs are listed; the extensions' folders still are not code
+      const approvals = approvalsInBranch(project, commits, locks, positionals.length ? extLocks.map((l) => ({ ...l, files: null })) : extLocks);
       if (approvals.length) print(`Approvals in this branch (confirm each was a human's; review them in the PR):`, ...bullets(approvals));
       if (!positionals.length) {
         const unapproved = unapprovedInBranch(project, base, commits, locks);
@@ -399,10 +399,10 @@ function resolveBase(project, values, problems) {
   return base;
 }
 
-/** A commit only the human's commands make: it changes a lock.json (feature or design), or a report's sign-offs. */
+/** A commit only the human's commands make: it changes a lock.json (a feature's or an extension's), or a report's sign-offs. */
 function isHumanCommit(project, commit) {
   const locks = new Set(project.featureIds().map((id) => project.feature(id).lock));
-  if (project.designDir) locks.add(designPaths(project.designDir).lock);
+  for (const l of extensionLocks(project)) locks.add(l.path);
   for (const file of commit.files) {
     if (locks.has(file) || (file.startsWith(`${project.featuresDir}/`) && file.endsWith('/lock.json'))) return true;
     if (file.startsWith(`${project.featuresDir}/`) && file.endsWith('/report.json')) {
@@ -573,15 +573,16 @@ function rerunRegressions(project, id, types) {
 }
 
 /**
- * Every lock.json change in the branch (features and the design system), marked when it comes after, or carries, a
- * change outside the feature folders, the design system and locked files. `designLock`: the design system's lock, when it is approved.
+ * Every lock.json change in the branch (the features' and the extensions' held ones), marked when it comes after, or
+ * carries, a change outside the feature folders, the extensions' folders and locked files.
+ * `extLocks`: the extensions' locks (extensionLocks); one with no files is not held, and only its folder counts.
  */
-export function approvalsInBranch(project, commits, locks, designLock = null) {
-  const locked = new Set([...locks.values(), ...(designLock ? [designLock] : [])].flatMap((l) => Object.keys(l.files || {})));
-  const designDir = project.designDir && `${project.designDir}/`;
-  const isCode = (p) => !p.startsWith(`${project.featuresDir}/`) && !(designDir && p.startsWith(designDir)) && !locked.has(p);
+export function approvalsInBranch(project, commits, locks, extLocks = []) {
+  const locked = new Set([...locks.values(), ...extLocks].flatMap((l) => Object.keys(l.files || {})));
+  const dirs = extLocks.filter((l) => l.dir).map((l) => `${l.dir}/`);
+  const isCode = (p) => !p.startsWith(`${project.featuresDir}/`) && !dirs.some((d) => p.startsWith(d)) && !locked.has(p);
   const lockFiles = [...locks.keys()].map((id) => [id, project.feature(id).lock]);
-  if (designLock) lockFiles.push(['design', designPaths(project.designDir).lock]);
+  for (const l of extLocks) if (l.files) lockFiles.push([l.label, l.path]);
   const out = [];
   let codeSeen = false;
   for (const c of commits) {
@@ -624,7 +625,7 @@ function unapprovedInBranch(project, base, commits, locks) {
   });
 }
 
-/** Each setting in config.json that differs from the base's (a removed gate, the loop switched off, the design system moved). */
+/** Each setting in config.json that differs from the base's (a removed gate, the loop switched off, an extension turned off). */
 function configChanges(project, base) {
   let before;
   try {

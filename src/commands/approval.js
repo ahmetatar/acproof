@@ -1,8 +1,8 @@
 import { rmSync } from 'node:fs';
 import { commitHuman, filesToLock, hashFile, readLock, readReport, requireSigningSetup, writeLock, writeReport } from '../lib/approval.js';
 import { EXIT, FwError, print, tail, warn } from '../lib/core.js';
-import { designState } from '../lib/design.js';
 import { automatedAcs } from '../lib/docs.js';
+import { extensionStates } from '../lib/extensions.js';
 import { userName } from '../lib/git.js';
 import { recordWrites } from '../lib/guard.js';
 import { loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
@@ -31,12 +31,13 @@ export const approve = {
     'fail because the behaviour is missing, not because of a typo. An exit code that says the',
     'test did not run (126, 127: a command not executable or not found; 128+: killed by a signal)',
     'is refused.',
-    'With a design system (fw design), it must be approved first.',
+    'Every extension the project uses must be ready first (fw status lists their states).',
     'Then runs the gates: each must pass with the new AC tests in place (a gate must not run AC tests).',
     'Then writes lock.json with the sha256 of spec.md and every AC test file, and the git',
     'object of each test root in config.json ("testRoots": tests, helpers, fixtures, runner',
     'config). fw verify always runs the AC tests with those roots as approved here.',
-    'Also records the gates: removing or changing one afterwards breaks the lock (adding one does not).',
+    'Also records the gates and the extensions: removing or changing one afterwards breaks the lock',
+    '(adding one does not).',
     'Commits spec.md, lock.json and the test roots, so the approved roots are in the history (fw',
     'verify reads them from there); signed, when .feature-workflow/allowed_signers exists.',
     'The agent cannot run this command (the hook blocks it).',
@@ -50,9 +51,9 @@ export const approve = {
     const { spec } = loadSpec(project, id);
     requireCleanSpec(project, id, spec);
     requireSigningSetup(project);
-    const design = designState(project);
-    if (design && design.state !== 'approved') {
-      throw new FwError(`the design system is ${design.state}: approve it first (fw design status), so the feature builds on settled tokens.`, EXIT.NEEDS_HUMAN);
+    const waiting = extensionStates(project).find((e) => !e.ready);
+    if (waiting) {
+      throw new FwError(`${waiting.label} is ${waiting.state}: ${waiting.next}. A feature is approved only on top of it.`, EXIT.NEEDS_HUMAN);
     }
 
     const allowGreen = parseAllowGreen(values['allow-green'], spec);
@@ -119,6 +120,7 @@ export const approve = {
       files: Object.fromEntries(files.map((f) => [f, hashFile(project, f)])),
       tests,
       gates: [...project.config.gates],
+      extensions: project.extensionNames,
       redExitCodes: red,
     });
     const commit = commitHuman(project, [project.feature(id).spec, project.feature(id).lock, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);

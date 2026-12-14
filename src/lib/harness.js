@@ -3,6 +3,7 @@ import { homedir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readText } from './core.js';
+import { extensionRoots, installedPluginsFile } from './extensions.js';
 
 /**
  * The files that decide whether the workflow's hooks run at all: Claude Code's settings (a project's and the user's;
@@ -43,7 +44,17 @@ export function settingsFiles(project) {
 }
 
 /**
- * Every file of the plugin (.git and node_modules left out).
+ * The folders whose files the agent may not change: fw's own, and every installed extension's (their code runs in the
+ * hook). Each with whether it is a git checkout (its developer's: a change there is reported, never put back).
+ * @returns {Array<{ root: string, checkout: boolean }>}
+ */
+function pluginRoots() {
+  return [{ root: PLUGIN_ROOT, checkout: PLUGIN_IS_CHECKOUT }, ...extensionRoots()];
+}
+
+/**
+ * Every file of the plugin and of the installed extensions (.git and node_modules left out), and Claude Code's file of
+ * installed plugins (it says where an extension's code is).
  * @returns {string[]} absolute, sorted
  */
 export function pluginFiles() {
@@ -56,17 +67,28 @@ export function pluginFiles() {
       else if (d.isFile()) out.push(abs);
     }
   };
-  walk(PLUGIN_ROOT);
-  return out.sort();
+  for (const { root } of pluginRoots()) walk(root);
+  out.push(real(installedPluginsFile()));
+  return [...new Set(out)].sort();
 }
 
 /**
  * @param {string} abs
- * @returns {boolean} true for the plugin's folder and anything in it
+ * @returns {boolean} true for the plugin's folder, an installed extension's, anything in them, and Claude Code's file
+ *   of installed plugins
  */
 export function isPluginFile(abs) {
   const p = real(abs);
-  return p === PLUGIN_ROOT || p.startsWith(`${PLUGIN_ROOT}/`);
+  return p === real(installedPluginsFile()) || pluginRoots().some(({ root }) => p === root || p.startsWith(`${root}/`));
+}
+
+/**
+ * @param {string} abs
+ * @returns {boolean} true for a file in a git checkout of fw or of an extension: reported when changed, never put back
+ */
+export function isCheckoutFile(abs) {
+  const p = real(abs);
+  return pluginRoots().some(({ root, checkout }) => checkout && (p === root || p.startsWith(`${root}/`)));
 }
 
 /**

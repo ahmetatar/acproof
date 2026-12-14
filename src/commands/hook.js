@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { WORKFLOWS_DIR, protectedPaths } from '../lib/approval.js';
-import { EXIT, readJson, warn } from '../lib/core.js';
-import { designProtectedPaths } from '../lib/design.js';
+import { EXIT, FwError, readJson, warn } from '../lib/core.js';
+import { humanCommands, withHook } from '../lib/extensions.js';
 import { git, gitPath } from '../lib/git.js';
 import {
   EVALUATOR, checkBash, isEvaluatorAddress, isStartedEvaluator, recordSpawn, recordStart, snapshotBash, spawnProblem,
@@ -26,14 +26,42 @@ const BLOCK = 2;
 const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** The tools that write a Markdown file: after them, the workflow's documents are checked. */
 const DOC_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
-const HUMAN_ONLY = /\b(?:fw|feature-workflow|fw\.js)\s+(approve|reopen|signoff|design\s+approve|design\s+reopen)\b/;
-/** The plugin's slash commands for them, e.g. in a `claude -p "/feature-workflow:approve <id>"` the agent starts. */
-const HUMAN_SLASH = /(?:^|[\s"'`(=])\/(?:feature-workflow:)?(approve|reopen|signoff|design-approve|design-reopen)\b/;
+/** The core's commands only a human runs; the extensions add theirs (humanCommands in extension.js). */
+const CORE_HUMAN = ['approve', 'reopen', 'signoff'];
 const RUNS_VERIFY = /\b(?:fw|feature-workflow|fw\.js)\s+verify\b/;
 const RUNS_JUDGE = /\b(?:fw|feature-workflow|fw\.js)\s+judge\b/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
-/** A prompt that is one of the plugin's human commands (commands/): the turn reports its result, it does not build. */
-const HUMAN_PROMPT = /^\s*\/(?:feature-workflow:)?(?:approve|reopen|signoff|design-approve|design-reopen)(?:\s|$)/;
+/** The hook events that are not a PreToolUse: every other input is a tool call to allow or block. */
+const OTHER_EVENTS = new Set(['PostToolUse', 'PostToolUseFailure', 'SessionStart', 'SubagentStart', 'UserPromptSubmit', 'Stop']);
+
+let human = null;
+
+/**
+ * The human's commands, the core's and every extension's, as the hook finds them:
+ *   only    `fw approve`, or an extension's such as `fw <name> approve`, in a Bash command
+ *   slash   the plugins' slash commands for them, e.g. in a `claude -p "/feature-workflow:approve <id>"` the agent starts
+ *   prompt  a prompt that is one of them: the turn reports its result, it does not build
+ * @returns {{ commands: ReturnType<typeof humanCommands>, only: RegExp, slash: RegExp, prompt: RegExp }}
+ */
+function humanPatterns() {
+  if (human) return human;
+  const commands = humanCommands(CORE_HUMAN);
+  const words = commands.map((c) => c.words.split(' ').map(escapeRe).join('\\s+')).join('|');
+  const slashes = commands.map((c) => escapeRe(c.slash)).join('|');
+  const prefix = `(?:(?:${[...new Set(commands.map((c) => escapeRe(c.plugin)))].join('|')}):)?`;
+  human = {
+    commands,
+    only: new RegExp(`\\b(?:fw|feature-workflow|fw\\.js)\\s+(${words})\\b`),
+    slash: new RegExp(`(?:^|[\\s"'\`(=])\\/${prefix}(${slashes})\\b`),
+    prompt: new RegExp(`^\\s*\\/${prefix}(?:${slashes})(?:\\s|$)`),
+  };
+  return human;
+}
+
+/** The text with every regular expression character escaped. */
+function escapeRe(s) {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
 
 /** fw hook: reads one hook event on stdin and answers it with an exit code (2 blocks) and stderr. */
 export const hook = {
@@ -42,9 +70,10 @@ export const hook = {
   usage: 'fw hook',
   description: [
     'Blocks (exit 2) an agent that edits a locked file, lock.json or a report, or that runs',
-    'fw approve, fw reopen, fw signoff, fw design approve or fw design reopen; fw judge outside the',
-    'evaluator agent; fw verify inside it. Once the design system is approved, also its locked files;',
-    'once it or a feature is approved, config.json.',
+    'fw approve, fw reopen, fw signoff or an extension\'s human command (fw ext list); fw judge outside',
+    'the evaluator agent; fw verify inside it. Also the files an extension locks; once a feature is',
+    'approved (or an extension locks it), config.json. Where the workflow cannot load (config.json',
+    'broken, an extension it names missing), it blocks every tool call until a human fixes that.',
     'A Bash command is not read for what it writes: PreToolUse records those files, and PostToolUse',
     '(and PostToolUseFailure) puts back any the command changed to content fw did not write, and',
     'reports a commit it made with such content. The same goes for Claude Code\'s settings (all but',
@@ -55,7 +84,7 @@ export const hook = {
     'A brake, not a wall: fw check in CI catches what gets past it.',
     '',
     'After an Edit, Write or MultiEdit of one of the workflow\'s documents (PLAN.md, spec.md, tasks.md,',
-    'progress.md, DESIGN.md), shows the agent what fw lint finds wrong in it, with line and column.',
+    'progress.md, an extension\'s), shows the agent what fw lint finds wrong in it, with line and column.',
     'As the Stop hook (the loop): on a feature branch (feature/<id>), blocks the agent from ending',
     'its turn while fw status <id> exits 1, and tells it what is left. It lets the agent stop when',
     'nothing changed since the last block, or after maxIterations blocks in one session.',
@@ -89,7 +118,16 @@ export const hook = {
       return BLOCK;
     }
 
-    const project = findProject(input.cwd || cwd);
+    let project;
+    try {
+      project = findProject(input.cwd || cwd);
+      if (project) enabled(project);
+    } catch (e) {
+      if (!(e instanceof FwError)) throw e;
+      if (OTHER_EVENTS.has(input.hook_event_name)) return EXIT.OK; // never trap a session, a prompt or a stop
+      warn(`BLOCKED by feature-workflow: the workflow cannot load here, so nothing it guards can be checked: ${e.message}`, 'Stop and ask the human to fix it.');
+      return BLOCK;
+    }
     if (!project) return EXIT.OK;
 
     if (input.hook_event_name === 'SessionStart') {
@@ -111,7 +149,13 @@ export const hook = {
       return BLOCK;
     }
 
-    const reason = blockReason(project, input, input.cwd || cwd);
+    let reason;
+    try {
+      reason = blockReason(project, input, input.cwd || cwd);
+    } catch (e) {
+      // an extension's settings or code that fails here must not let the call through (exit 1 would)
+      reason = `the workflow cannot check this call: ${e.message}. Stop and ask the human to fix it.`;
+    }
     if (reason) {
       warn(`BLOCKED by feature-workflow: ${reason}`);
       return BLOCK;
@@ -121,6 +165,11 @@ export const hook = {
     return EXIT.OK;
   },
 };
+
+/** Loads the project's extensions, so one that is missing or broken throws here (extensions.js). */
+function enabled(project) {
+  return project.extensions;
+}
 
 /**
  * What fw lint finds wrong in the document an Edit, Write or MultiEdit just wrote (PostToolUse). Never throws: a broken
@@ -176,10 +225,14 @@ export function blockReason(project, input, cwd) {
 
   if (tool === 'Bash') {
     const command = String(args.command || '');
-    const human = HUMAN_ONLY.exec(command) || HUMAN_SLASH.exec(command);
-    if (human) {
-      const name = human[1].replace(/\s+/, '-');
-      return `fw ${name.replace('-', ' ')} is for the human. Stop and ask them to type /feature-workflow:${name} in this session.`;
+    const { commands, only, slash } = humanPatterns();
+    const byWords = only.exec(command);
+    const bySlash = !byWords && slash.exec(command);
+    if (byWords || bySlash) {
+      const c = byWords
+        ? commands.find((x) => x.words === byWords[1].split(/\s+/).join(' '))
+        : commands.find((x) => x.slash === bySlash[1]);
+      return `fw ${c.words} is for the human. Stop and ask them to type /${c.plugin}:${c.slash} in this session.`;
     }
     if (input.agent_type === EVALUATOR && RUNS_VERIFY.test(command)) return 'the evaluator does not run fw verify.';
     if (RUNS_JUDGE.test(command) && !isStartedEvaluator(project, input)) {
@@ -220,11 +273,12 @@ function hardLinkTo(project, abs, locked) {
 
 /** Why a locked file may not be edited, and who can change it. */
 function lockedMessage(project, rel) {
-  if (project.designDir && (rel.startsWith(`${project.designDir}/`) || designProtectedPaths(project).includes(rel))) {
-    return `${rel} is part of the approved design system: tokens and generated code change only through a human (fw design reopen). Need a token that does not exist? Stop and ask for it.`;
+  for (const ext of withHook(project, 'lockedMessage')) {
+    const message = ext.lockedMessage(project, rel);
+    if (message) return message;
   }
   if (rel.startsWith(`${WORKFLOWS_DIR}/`)) return `${rel} runs fw check in CI: once a feature is approved, only the human changes the CI workflows. Stop and ask them.`;
-  if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked once a feature or the design system is approved (gates, the loop, the design system live there): ask the human to change it.`;
+  if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked once a feature is approved, or an extension locks it (gates, the loop and the extensions live there): ask the human to change it.`;
   return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
 }
 
@@ -302,7 +356,7 @@ function loopReason(project, input, id) {
  */
 export function recordPrompt(project, input) {
   try {
-    const human = HUMAN_PROMPT.test(String(input.prompt ?? ''));
+    const human = humanPatterns().prompt.test(String(input.prompt ?? ''));
     writeFileSync(gitPath('fw-prompt', project.root), `${JSON.stringify({ session: input.session_id ?? '', human })}\n`);
   } catch {
     // never block a prompt

@@ -6,7 +6,7 @@ import { hashFile, protectedPaths, sha256 } from './approval.js';
 import { readJson, readText } from './core.js';
 import { blobOrNull, blobText, blobs, git, gitInput, gitPath, refs, restore, revParse, treeBlobs } from './git.js';
 import {
-  PLUGIN_IS_CHECKOUT, PROJECT_SETTINGS, keepPermissionsOnly, onlyPermissions, pluginFiles, settingsFiles,
+  PROJECT_SETTINGS, isCheckoutFile, keepPermissionsOnly, onlyPermissions, pluginFiles, settingsFiles,
 } from './harness.js';
 import { findProject } from './project.js';
 
@@ -22,7 +22,7 @@ import { findProject } from './project.js';
 
 /*
  * Only fw writes the guarded files (lock.json, reports, approved specs and AC tests, config.json once approved, the
- * approved design system). The hook does not read a Bash command to guess what it writes; it compares the files
+ * files an extension locks). The hook does not read a Bash command to guess what it writes; it compares the files
  * before and after it:
  *   PreToolUse   snapshotBash: the git blob of every guarded file (written to the object store, so it can be restored)
  *   PostToolUse  checkBash: a guarded file that changed to content nothing vouches for is put back; a commit the
@@ -70,9 +70,9 @@ export function guardedPaths(project) {
  * @param {Project} project
  * @param {string[]} paths repo-relative
  * @param {'fw' | 'judge' | 'human'} [by] which command wrote it, and so who may:
- *   fw     fw verify, fw design build/init: anyone; the hook accepts the change
+ *   fw     fw verify, fw ext add, an extension's build steps: anyone; the hook accepts the change
  *   judge  fw judge: accepted only in a Bash call of an evaluator started the allowed way (see isStartedEvaluator)
- *   human  fw approve, signoff, reopen, design approve/reopen: never accepted in a Bash call of the agent
+ *   human  fw approve, signoff, reopen and the extensions' human commands: never accepted in a Bash call of the agent
  */
 export function recordWrites(project, paths, by = 'fw') {
   try {
@@ -220,9 +220,9 @@ function problems(project, snap) {
   if (!out.length) return null;
   return [
     'BLOCKED by feature-workflow: this command changed files only fw or the human change (an approved spec, its AC',
-    'tests, lock.json, reports, config.json once approved, the approved design system, Claude Code settings, the plugin):',
+    'tests, lock.json, reports, config.json once approved, files an extension locks, Claude Code settings, the plugin):',
     ...out.map((o) => `  - ${o}`),
-    'Change them only through fw; an approved spec or design changes only through a human (fw reopen, fw design reopen).',
+    'Change them only through fw; what a human approved changes only through a human (fw reopen, or the extension\'s reopen).',
   ].join('\n');
 }
 
@@ -257,7 +257,7 @@ function harnessProblems(project, snap, head) {
       out.push(`${p}: only "permissions" may change; the rest was put back`);
       continue;
     }
-    if (PLUGIN_IS_CHECKOUT) {
+    if (isCheckoutFile(p)) {
       out.push(`${p} (the plugin) was ${change(before, blob)}: undo it`);
       continue;
     }
@@ -292,7 +292,7 @@ function voucher(project, snap) {
 }
 
 /**
- * sha256 of each locked file, from the lock.json files (every feature's, the design system's) as they were before
+ * sha256 of each locked file, from the lock.json files (every feature's, an extension's) as they were before
  * the command: a lock.json the command wrote vouches for nothing.
  */
 function lockedHashes(project, snap) {

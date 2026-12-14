@@ -47,25 +47,6 @@ describe('plan', () => {
 });
 
 describe('spec', () => {
-  const SPEC = [
-    '# Find', // 1
-    '',
-    '## Goal',
-    '',
-    'Uses `color.text.primary` and `npm test`.', // 5
-    '',
-    '<!-- `color.hidden` -->',
-    '',
-    '```',
-    'color.fenced', // 10
-    '```',
-    '',
-    '## Scope',
-    '',
-    '- **In:** `spacing.md`', // 15
-    '- **Out:** spacing.lg and `see color.x`',
-  ].join('\n');
-
   it('takes the ACs as fw uses them, and an AC that did not read as far as it read', () => {
     const spec = parseSpec('# T\n\n## Acceptance criteria\n\n### `AC-01` Finds it\n\n- **Type:** `unit`\n- **Tests:** `t/a.js`\n- **Run:** `node t/a.js`\n\n**Given** a\n\n**When** b\n\n**Then** c\n\n### `AC-02` Typo\n\n- **Type:** `unti`\n\n**Given** a\n\n**When** b\n\n**Then** c\n');
     assert.equal(spec.title, 'T');
@@ -74,13 +55,6 @@ describe('spec', () => {
       { id: 'AC-02', title: 'Typo', type: '', tests: [], run: null },
     ]);
     assert.ok(spec.errors.some((e) => e.code === 'invalid-choice' && e.line === 19));
-  });
-
-  it('finds the dotted names in inline code, not in comments or code blocks', () => {
-    assert.deepEqual(parseSpec(SPEC).tokenRefs, [
-      { name: 'color.text.primary', line: 5, column: 6 },
-      { name: 'spacing.md', line: 15, column: 11 },
-    ]);
   });
 
   it('within an AC: Given, When and Then each once at least; Tests and a Run naming them unless manual', () => {

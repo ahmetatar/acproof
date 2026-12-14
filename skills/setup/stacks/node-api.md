@@ -65,7 +65,5 @@ An AC's Run is `node --test test/acceptance/<feature>/<file>.test.ts`. `npm test
 ## REFERENCES.md
 
 - Build: `npm ci`
-- Start: `npm start` (PostgreSQL: `docker compose up -d` first); ready when `curl -fsS localhost:$PORT/health` returns 200.
-- Drive: `curl` against `http://localhost:$PORT`; list the seed data and test accounts.
-- Stop: Ctrl-C or SIGTERM to the `npm start` process (PostgreSQL: `docker compose down`).
+- Exercise: `npm start` (PostgreSQL: `docker compose up -d` first), ready when `curl -fsS localhost:$PORT/health` returns 200; then `curl` against `http://localhost:$PORT`, with the seed data and test accounts listed; stop with Ctrl-C or SIGTERM to the `npm start` process (PostgreSQL: `docker compose down`).
 - Limits: third-party services with no local stand-in; ACs that need them are Type: manual.

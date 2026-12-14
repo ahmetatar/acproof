@@ -1,5 +1,4 @@
 import * as tmd from '../../vendor/typed-markdown/typed-markdown.mjs';
-import { TARGETS } from './design.js';
 import { STATES } from './state.js';
 
 /**
@@ -8,7 +7,7 @@ import { STATES } from './state.js';
  *   spec      <featuresDir>/<id>/spec.md     a feature's goal, scope, contracts and acceptance criteria
  *   tasks     <featuresDir>/<id>/tasks.md    the agent's checklist, each task covering ACs of the spec next to it
  *   progress  <featuresDir>/<id>/progress.md the agent's notes between sessions, one entry per session
- *   design    <design>/DESIGN.md             the design system's intent, outputs, contrast pairs and raw-value rules
+ * An extension brings the schemas of its own documents (`documents` in its extension.js).
  *
  * typed-markdown reads them: every part of a structured region either maps to a field or is an error with a line, a
  * column and a fix. A schema's checks hold the rules within one entry (acProblems: a non-manual AC has its tests);
@@ -22,7 +21,7 @@ export const AC_TYPES = ['e2e', 'integration', 'unit', 'manual'];
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
 /** The kinds of document, in the order `fw card` lists them. */
-export const KINDS = ['plan', 'spec', 'tasks', 'progress', 'design'];
+export const KINDS = ['plan', 'spec', 'tasks', 'progress'];
 
 /** A feature id in a heading or a reference. */
 const FEATURE_ID = { pattern: ID_PATTERN, example: 'orders' };
@@ -54,7 +53,7 @@ let built = null;
  */
 export function schemas() {
   if (built) return built;
-  const { doc, sections, section, heading, repeat, fields, inline, token, refs, oneOf, command, path, paths, text, prose, steps, checklist, table } = tmd;
+  const { doc, sections, section, heading, repeat, fields, inline, token, refs, oneOf, command, paths, text, prose, steps, checklist } = tmd;
   built = {
     plan: doc({
       title: text({ example: 'Plan' }),
@@ -142,24 +141,6 @@ export function schemas() {
         }),
       ),
     }),
-    design: doc({
-      title: text({ example: 'Design system' }),
-      sections: sections({
-        Intent: prose({ example: 'Calm and readable for shop staff; WCAG AA; light and dark mode.' }),
-        Outputs: fields(Object.fromEntries(Object.keys(TARGETS).map((t) => [t, path({ example: t === 'css' ? 'web/src/design' : 'App/Design' }).optional()]))),
-        Contrast: table({
-          Text: token({ example: 'color.text.primary' }),
-          Surface: token({ example: 'color.surface.base' }),
-          Min: token({ pattern: /^\d+(?:\.\d+)?$/, example: '4.5' }),
-        }),
-        Forbidden: table({
-          Files: token({ example: '**/*.css' }),
-          Pattern: token({ example: '#[0-9a-fA-F]{3,8}\\b' }),
-          Why: text({ example: 'a raw color: use var(--color-…)' }),
-        }),
-        Allowed: table({ Files: token({ example: 'vendor/**' }), Why: text({ example: 'third-party code' }) }),
-      }),
-    }),
   };
   return built;
 }
@@ -179,17 +160,17 @@ export function tmdConfig(project) {
     tasks: { match: `${dir}/*/tasks.md`, schema: s.tasks },
     progress: { match: `${dir}/*/progress.md`, schema: s.progress },
   };
-  if (project.designDir) kinds.design = { match: `${project.designDir}/DESIGN.md`, schema: s.design };
   return { kinds };
 }
 
 /**
  * The format card of a kind: its structure, rules and an example, for the agent to read before it writes one.
- * @param {string} kind one of KINDS
+ * @param {string} kind one of KINDS, or an extension's kind with its schema
+ * @param {any} [schema] the kind's schema, for an extension's kind
  * @returns {string} Markdown
  */
-export function formatCard(kind) {
-  return tmd.card(schemas()[kind], { name: kind });
+export function formatCard(kind, schema = schemas()[kind]) {
+  return tmd.card(schema, { name: kind });
 }
 
 export { tmd };

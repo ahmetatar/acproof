@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSy
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { EXIT, FwError } from './core.js';
-import { designProtectedPaths } from './design.js';
+import { withHook } from './extensions.js';
 import { git } from './git.js';
 import { recordWrites } from './guard.js';
 import { CONFIG_FILE } from './project.js';
@@ -25,7 +25,8 @@ import { CONFIG_FILE } from './project.js';
  * lock.json freezes a feature's done criteria when a human approves them:
  * `files`: the sha256 of spec.md and of every AC test file;
  * `tests`: the git object of each test root (testroots.js), the test code every verification runs;
- * `gates`: the gates in config.json at approval; each must still be there (a later one may be added).
+ * `gates`: the gates in config.json at approval; each must still be there (a later one may be added);
+ * `extensions`: the extensions on at approval; each must still be on (a later one may be added).
  */
 
 /**
@@ -97,8 +98,8 @@ export function lockHash(project, id) {
 }
 
 /**
- * Locked files (spec.md, AC tests) that are missing or no longer match their hash, and approved gates no longer in
- * config.json. Also for the design system's lock, which has only `files`.
+ * Locked files (spec.md, AC tests) that are missing or no longer match their hash. Also for an extension's lock, which
+ * has only `files`.
  * @param {Project} project
  * @param {{ files?: Record<string, string>, gates?: string[] }} lock
  * @returns {string[]} empty when the lock is intact
@@ -114,15 +115,23 @@ export function lockProblems(project, lock) {
 }
 
 /**
- * A feature's lock problems: lockProblems, the test roots and gates fw approve records (a lock without them is not
- * one fw approve wrote), and every recorded gate still in config.json.
+ * A feature's lock problems: lockProblems, the test roots, extensions and gates fw approve records (a lock without them
+ * is not one fw approve wrote), every recorded extension still on and every recorded gate still in config.json.
  * @param {Project} project
- * @param {{ files?: Record<string, string>, tests?: unknown, gates?: unknown }} lock
+ * @param {{ files?: Record<string, string>, tests?: unknown, gates?: unknown, extensions?: unknown }} lock
  * @returns {string[]}
  */
 export function featureLockProblems(project, lock) {
   const problems = lockProblems(project, lock);
   if (!lock.tests || typeof lock.tests !== 'object' || Array.isArray(lock.tests)) problems.push('lock.json records no test roots ("tests"): it is not one fw approve wrote');
+  if (!Array.isArray(lock.extensions)) {
+    problems.push('lock.json records no extensions ("extensions"): it is not one fw approve wrote');
+  } else {
+    const on = new Set(project.extensionNames);
+    for (const name of lock.extensions) {
+      if (!on.has(name)) problems.push(`the ${name} extension was on at approval and is off in ${CONFIG_FILE} now: turn it back on (fw ext add ${name}), or a human reopens the spec`);
+    }
+  }
   if (!Array.isArray(lock.gates)) {
     problems.push('lock.json records no gates ("gates"): it is not one fw approve wrote');
     return problems;
@@ -149,14 +158,19 @@ export function workflowFiles(project) {
 
 /**
  * Every repo-relative path an agent must not write: spec.md and AC tests of approved features, lock and report files,
- * and the design system's lock; once the design system or a feature is approved, its locked files and config.json too
- * (gates, the loop and "design" live there); once a feature is approved, the CI workflows (the job running fw check). Helpers and fixtures stay writable: fw verify runs the approved ones.
+ * and what the extensions protect; once a feature is approved, or an extension says so,
+ * config.json too (gates, the loop and the extensions live there); once a feature is approved, the CI workflows (the
+ * job running fw check). Helpers and fixtures stay writable: fw verify runs the approved ones.
  * @param {Project} project
  * @returns {Set<string>}
  */
 export function protectedPaths(project) {
-  const paths = new Set(designProtectedPaths(project));
-  if (paths.size > 1) paths.add(CONFIG_FILE);
+  const paths = new Set();
+  for (const ext of withHook(project, 'protects')) {
+    const { paths: own, config: locksConfig } = ext.protects(project);
+    for (const p of own) paths.add(p);
+    if (locksConfig) paths.add(CONFIG_FILE);
+  }
   for (const id of project.featureIds()) {
     const f = project.feature(id);
     paths.add(f.lock).add(f.report).add(f.reportMd);
@@ -177,7 +191,7 @@ export function protectedPaths(project) {
 // ── signing ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /*
- * The human's commands (fw approve, signoff, reopen, design approve, design reopen) commit what they change
+ * The human's commands (fw approve, signoff, reopen, and the extensions') commit what they change
  * themselves. With `.feature-workflow/allowed_signers` (git's SSH allowed-signers format) they sign the commit, and
  * fw check, reading that file from the base branch, fails a branch whose approval or sign-off commit is not signed by
  * one of its keys. The agent can run a command the hook misses, but it cannot sign: the key must ask the human

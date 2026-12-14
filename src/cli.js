@@ -1,31 +1,64 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
 import { approve, reopen, signoff } from './commands/approval.js';
-import { design } from './commands/design.js';
+import { ext, notes } from './commands/ext.js';
 import { hook } from './commands/hook.js';
 import { card, lint, next, plan, status } from './commands/info.js';
 import { init, newFeature, start } from './commands/setup.js';
 import { check, gates, judge, verify } from './commands/verify.js';
 import { EXIT, FwError, print, warn } from './lib/core.js';
+import { allExtensions, loadExtensions } from './lib/extensions.js';
 import { findProject } from './lib/project.js';
 import { takeRunLock } from './lib/testroots.js';
 
 /** Grouped as they appear in `fw help`. */
 const GROUPS = [
   ['Plan', [init, plan, next]],
-  ['Design system', [design]],
   ['Spec', [newFeature, card, lint]],
   ['Human only', [approve, reopen, signoff]],
   ['Build and verify', [start, gates, verify, status, check]],
   ['Evaluator only', [judge]],
+  ['Extensions', [ext, notes]],
   ['Integration', [hook]],
 ];
 
 /**
- * Every command by name: { name, summary, usage, description, options, run, runLock? }.
+ * Every core command by name: { name, summary, usage, description, options, run, runLock? }.
  * runLock(values): true when the command runs the project's tests or swaps the test roots, so it holds the run lock.
+ * The extensions a project uses add theirs (extensionCommands).
  */
 export const COMMANDS = new Map(GROUPS.flatMap(([, cmds]) => cmds.map((c) => [c.name, c])));
+
+/**
+ * The commands of the extensions the project at `cwd` uses, by name.
+ * @param {string} cwd
+ * @returns {Map<string, any>} empty outside a project; throws (FwError) when the project or an extension does not load
+ */
+function extensionCommands(cwd) {
+  const project = findProject(cwd);
+  const out = new Map();
+  for (const e of project?.extensions ?? []) {
+    for (const c of e.commands) {
+      if (COMMANDS.has(c.name) || out.has(c.name)) throw new Error(`internal: the ${e.name} extension's command "${c.name}" is taken`);
+      out.set(c.name, c);
+    }
+  }
+  return out;
+}
+
+/**
+ * A command by name: the core's, or one of the extensions the project uses. Throws an FwError for a command of an
+ * extension the project does not use, or when the project or an extension does not load.
+ * @returns {any} undefined for a command no extension has
+ */
+function findCommand(name, cwd) {
+  if (COMMANDS.has(name)) return COMMANDS.get(name);
+  const own = extensionCommands(cwd).get(name);
+  if (own) return own;
+  const owner = allExtensions().find((e) => e.commands.some((c) => c.name === name));
+  if (owner) throw new FwError(`fw ${name} comes with the ${owner.name} extension, which this project does not use: fw ext add ${owner.name} (fw ext list).`);
+  return undefined;
+}
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
@@ -36,10 +69,11 @@ const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.u
  * @returns {Promise<number>} the exit code
  */
 export async function main(argv, { cwd = process.cwd() } = {}) {
+  await loadExtensions();
   const [first, ...rest] = argv;
   if (!first || first === 'help' || first === '--help' || first === '-h') {
-    if (rest[0] && first === 'help') return commandHelp(rest[0]);
-    print(overview());
+    if (rest[0] && first === 'help') return commandHelp(rest[0], cwd);
+    print(overview(cwd));
     return EXIT.OK;
   }
   if (first === '--version' || first === '-v' || first === 'version') {
@@ -47,7 +81,14 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
     return EXIT.OK;
   }
 
-  const command = COMMANDS.get(first);
+  let command;
+  try {
+    command = findCommand(first, cwd);
+  } catch (e) {
+    if (!(e instanceof FwError)) throw e;
+    warn(`fw ${first}: ${e.message}`);
+    return e.code;
+  }
   if (!command) {
     warn(`fw: unknown command "${first}".`, 'Run "fw help" for the list.');
     return EXIT.USAGE;
@@ -65,7 +106,7 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
     warn(`fw ${command.name}: ${e.message}`, `Usage: ${command.usage}`);
     return EXIT.USAGE;
   }
-  if (parsed.values.help) return commandHelp(command.name);
+  if (parsed.values.help) return commandHelp(command.name, cwd);
 
   let release = null;
   try {
@@ -88,22 +129,29 @@ function toParseOptions(options) {
   return Object.fromEntries(Object.entries(options).map(([name, o]) => [name, { type: o.type, ...(o.short ? { short: o.short } : {}) }]));
 }
 
-/** `fw help`: every command by group, the flow and the exit codes. */
-function overview() {
-  const width = Math.max(...[...COMMANDS.keys()].map((n) => n.length));
+/** `fw help`: every command by group (with the commands of the extensions the project uses), the flow and the exit codes. */
+function overview(cwd) {
+  let own = new Map();
+  try {
+    own = extensionCommands(cwd);
+  } catch {
+    // a project that does not load: its commands say why when they run
+  }
+  const groups = own.size ? [...GROUPS, ['This project\'s extensions', [...own.values()]]] : GROUPS;
+  const width = Math.max(...groups.flatMap(([, cmds]) => cmds.map((c) => c.name.length)));
   const lines = [
     `fw ${VERSION} — plan, spec, build and verify features with an agent that never grades its own work`,
     '',
     'Usage: fw <command> [options]',
   ];
-  for (const [group, cmds] of GROUPS) {
+  for (const [group, cmds] of groups) {
     lines.push('', `${group}:`);
     for (const c of cmds) lines.push(`  ${c.name.padEnd(width)}  ${c.summary}`);
   }
   lines.push(
     '',
     'Flow:',
-    '  fw init → (UI) fw design init → tokens → fw design build → (human) fw design approve',
+    '  fw init → fw ext add <name> for what this project needs (fw ext list), and its setup',
     '  write PLAN.md → fw plan → fw next',
     '  fw new <id> (on feature/<id>) → spec + AC tests → fw lint <id> → (human) fw approve <id> → commit',
     '  fw start <id> → fw gates <id> → implement → commit → fw verify <id> → evaluator agent: fw judge <id> → fw status <id> (exit 0 = done)',
@@ -115,8 +163,15 @@ function overview() {
 }
 
 /** `fw help <command>`: its usage, description and options. */
-function commandHelp(name) {
-  const c = COMMANDS.get(name);
+function commandHelp(name, cwd) {
+  let c;
+  try {
+    c = findCommand(name, cwd);
+  } catch (e) {
+    if (!(e instanceof FwError)) throw e;
+    warn(`fw help ${name}: ${e.message}`);
+    return e.code;
+  }
   if (!c) {
     warn(`fw: unknown command "${name}".`);
     return EXIT.USAGE;

@@ -8,9 +8,6 @@ import { schemas, tmd } from './schemas.js';
 
 // ── spec ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** A dotted name, such as `color.feedback.danger`: a design token when its first part is a token group. */
-const DOTTED = /^[A-Za-z][\w-]*(?:\.[\w-]+)+$/;
-
 /**
  * spec.md, read with typed-markdown against the spec schema (`fw card spec`): the `#` title, the named sections and
  * one `###` entry per acceptance criterion with **Type:**, **Tests:**, **Run:** and Given / When / Then steps.
@@ -20,9 +17,8 @@ const DOTTED = /^[A-Za-z][\w-]*(?:\.[\w-]+)+$/;
  *   title: string,
  *   acs: Array<{ id: string, title: string, type: string, tests: string[], run: string | null }>,
  *   errors: Array<{ line: number, column: number, code: string, message: string }>,
- *   tokenRefs: Array<{ name: string, line: number, column: number }>,
  * }} errors: what the schema does not explain; acs: the ACs that read, with what of them read (all of it when
- *   errors is empty); tokenRefs: every inline code span that holds a dotted name, outside comments and code blocks
+ *   errors is empty)
  */
 export function parseSpec(text) {
   const s = schemas().spec;
@@ -34,19 +30,10 @@ export function parseSpec(text) {
     tests: ac.Tests ?? [],
     run: ac.Run ?? null,
   }));
-  const tokenRefs = [];
-  const walk = (node) => {
-    if (node.type === 'inlineCode' && DOTTED.test(node.value)) {
-      tokenRefs.push({ name: node.value, line: node.position.start.line, column: node.position.start.column });
-    }
-    for (const child of node.children ?? []) walk(child);
-  };
-  walk(tmd.parse(text));
   return {
     title: value.title?.plain ?? '',
     acs,
     errors: errors.map(brief),
-    tokenRefs,
   };
 }
 
@@ -65,26 +52,16 @@ export function automatedAcs(spec) {
 }
 
 /**
- * Problems of a spec: what typed-markdown reports, then the rules that need the project.
+ * Problems of a spec: what typed-markdown reports, then the rules that need the project (the extensions' are added by
+ * specErrors in project.js).
  * @param {ReturnType<typeof parseSpec>} spec
- * @param {{ hasReferences: boolean, tokens?: Set<string> | null }} options
- *   hasReferences: whether the project has REFERENCES.md (e2e needs it);
- *   tokens: the design system's token paths, when the project has one that loads
+ * @param {{ hasReferences: boolean }} options hasReferences: whether the project has REFERENCES.md (e2e needs it)
  * @returns {string[]} `line:column message`, or `AC-NN: message`; empty when the spec is clean
  */
-export function lintSpec(spec, { hasReferences, tokens = null }) {
+export function lintSpec(spec, { hasReferences }) {
   const errors = spec.errors.map((e) => `${e.line}:${e.column} ${e.message} (${e.code})`);
-  if (tokens) {
-    const groups = new Set([...tokens].map((t) => t.split('.')[0]));
-    const known = (ref) => tokens.has(ref) || [...tokens].some((t) => t.startsWith(`${ref}.`));
-    for (const ref of spec.tokenRefs) {
-      if (groups.has(ref.name.split('.')[0]) && !known(ref.name)) {
-        errors.push(`${ref.line}:${ref.column} names the token \`${ref.name}\`, which the design system does not have (a new token is a question for the human)`);
-      }
-    }
-  }
   if (!hasReferences) {
-    for (const ac of spec.acs) if (ac.type === 'e2e') errors.push(`${ac.id}: an e2e AC needs REFERENCES.md (how to build, start and drive the app)`);
+    for (const ac of spec.acs) if (ac.type === 'e2e') errors.push(`${ac.id}: an e2e AC needs REFERENCES.md (how to build and exercise the product)`);
   }
   return errors;
 }

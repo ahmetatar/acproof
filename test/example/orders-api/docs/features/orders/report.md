@@ -2,9 +2,9 @@
 
 <!-- Written by fw verify. Do not edit. -->
 
-- Commit: `ff05c3ef3127d6e0b36c28c7d9eea9182a2ab05b`
-- Created: 2026-12-12T11:11:12.225Z
-- Evaluator: ran 2026-12-12T11:11:12.364Z
+- Commit: `08c9f7c5f1187010cb1c8616469fb104667cdbd1`
+- Created: 2026-12-14T07:30:05.348Z
+- Evaluator: ran 2026-12-14T07:30:05.579Z
 
 ## Gates
 
@@ -32,22 +32,15 @@
 `node --test tests/acceptance/orders/find.test.js` → exit 0
 
 ```
-TAP version 13
-# Subtest: AC-01: staff get an order by its id
-ok 1 - AC-01: staff get an order by its id
-  ---
-  duration_ms: 32.748843
-  type: 'test'
-  ...
-1..1
-# tests 1
-# suites 0
-# pass 1
-# fail 0
-# cancelled 0
-# skipped 0
-# todo 0
-# duration_ms 112.46334
+✔ AC-01: staff get an order by its id (23.714709ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 117.939458
 ```
 
 ### AC-02: An unknown id is a 404
@@ -57,20 +50,13 @@ ok 1 - AC-01: staff get an order by its id
 `node --test tests/acceptance/orders/not-found.test.js` → exit 0
 
 ```
-TAP version 13
-# Subtest: AC-02: an unknown id is a 404
-ok 1 - AC-02: an unknown id is a 404
-  ---
-  duration_ms: 23.522257
-  type: 'test'
-  ...
-1..1
-# tests 1
-# suites 0
-# pass 1
-# fail 0
-# cancelled 0
-# skipped 0
-# todo 0
-# duration_ms 88.042173
+✔ AC-02: an unknown id is a 404 (15.959083ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 88.825167
 ```

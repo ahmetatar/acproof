@@ -27,8 +27,8 @@ Report each problem you find:
 6. **Fragile**: an AC that a later feature in the plan would make false (it checks that something is absent).
 7. **Test code outside the roots**: a file the AC tests import, configure or seed from (runner config, helper,
    fixture) that is not under a `testRoots` entry in `.feature-workflow/config.json`.
-8. **Design**: with a design system (`docs/design/DESIGN.md`), a visible result that depends on a color, font,
-   spacing or radius but names a raw value, or no token.
+8. **Extensions**: what the notes of the extensions this project uses ask for (its screens, its design
+   tokens). The spec skill gives them to you with the feature id, as `fw notes spec-reviewer` prints them.
 
 Answer with a list: `<AC-NN or section>: <problem> — <concrete fix>`. If you find nothing, say
 `No problems found` and name what you checked. Do not praise; do not rewrite the spec.

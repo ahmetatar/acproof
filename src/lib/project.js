@@ -1,11 +1,10 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { FwError, UsageError, runShell } from './core.js';
-import { designPaths, parseDesign } from './design.js';
 import { isUnwritten, lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
+import { enabledExtensions, withHook } from './extensions.js';
 import { repoRoot } from './git.js';
 import { ID_PATTERN, tmd, tmdConfig } from './schemas.js';
-import { loadTokens } from './tokens.js';
 
 /**
  * The project fw works on:
@@ -37,8 +36,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   loop: true,
   /** The run's cap: how many times the Stop hook sends the agent back in one session. */
   maxIterations: 10,
-  /** The design system's folder (fw design init sets it), or null for a project without one. */
-  design: null,
+  /** The extensions the project uses (fw ext add), each with its settings: { "<name>": { ... } }. */
+  extensions: {},
 });
 
 /** config.json over DEFAULT_CONFIG; throws when it is not valid JSON. */
@@ -88,7 +87,43 @@ export class Project {
     this.featuresDir = config.featuresDir.replace(/\/+$/, '');
     this.planPath = `${this.featuresDir}/PLAN.md`;
     this.referencesPath = `${this.featuresDir}/REFERENCES.md`;
-    this.designDir = typeof config.design === 'string' && config.design.trim() ? config.design.trim().replace(/\/+$/, '') : null;
+    /** Set by enabledExtensions (extensions.js), the first time something asks. */
+    this.loadedExtensions = null;
+  }
+
+  /**
+   * The names of the extensions config.json turns on. Throws when "extensions" is not a map of names to settings.
+   * @returns {string[]} sorted
+   */
+  get extensionNames() {
+    return Object.keys(this.#extensionsConfig()).sort();
+  }
+
+  /**
+   * An extension's settings in config.json.
+   * @param {string} name
+   * @returns {Record<string, any>} {} when it has none
+   */
+  extensionConfig(name) {
+    return this.#extensionsConfig()[name] ?? {};
+  }
+
+  /** "extensions" in config.json, checked. */
+  #extensionsConfig() {
+    const value = this.config.extensions;
+    const isMap = (v) => v && typeof v === 'object' && !Array.isArray(v);
+    if (!isMap(value) || !Object.values(value).every(isMap)) {
+      throw new FwError(`"extensions" in ${CONFIG_FILE} maps each extension's name to its settings, such as { "ui": { "version": "1.0.0" } }; it is ${JSON.stringify(value)}.`);
+    }
+    return value;
+  }
+
+  /**
+   * The extensions the project uses, checked (extensions.js); throws when one is missing or does not load.
+   * @returns {Array<any>}
+   */
+  get extensions() {
+    return enabledExtensions(this);
   }
 
   /**
@@ -235,16 +270,10 @@ export function loadSpec(project, id) {
  * @returns {string[]}
  */
 export function specErrors(project, id, spec) {
-  return lintSpec(spec, { hasReferences: project.exists(project.referencesPath), tokens: tokenPaths(project) });
-}
-
-/** The design system's token paths, or null without one (or when tokens.json does not load: fw design lint says why). */
-function tokenPaths(project) {
-  if (!project.designDir) return null;
-  const text = project.read(designPaths(project.designDir).tokens);
-  if (text == null) return null;
-  const { tokens, errors } = loadTokens(text);
-  return errors.length ? null : new Set(tokens.map((t) => t.path));
+  const errors = lintSpec(spec, { hasReferences: project.exists(project.referencesPath) });
+  const text = project.read(project.feature(id).spec) ?? '';
+  for (const e of withHook(project, 'specProblems')) errors.push(...e.specProblems(project, spec, text));
+  return errors;
 }
 
 /**
@@ -262,7 +291,7 @@ export function requireCleanSpec(project, id, spec) {
 
 /**
  * What fw finds wrong in one of the workflow's documents, as fw lint reports it: the plan, a spec, a task list, a
- * progress log or DESIGN.md (its text only; tokens and the code are fw design lint's).
+ * progress log, or a document of an extension the project uses (`documents` in its extension.js).
  * @param {Project} project
  * @param {string} rel repo-relative path
  * @returns {{ kind: string, problems: string[] } | null} null for a file that is none of them, or does not exist;
@@ -275,7 +304,11 @@ export function documentProblems(project, rel) {
     const plan = parsePlan(text);
     return { kind: 'plan', problems: isUnwritten(plan) ? [] : validatePlan(plan) };
   }
-  if (project.designDir && rel === designPaths(project.designDir).doc) return { kind: 'design', problems: parseDesign(text).errors };
+  for (const ext of project.extensions) {
+    for (const [kind, doc] of Object.entries(ext.documents)) {
+      if (doc.match(project, rel)) return { kind, problems: doc.problems(project, text) };
+    }
+  }
   const m = new RegExp(`^${escapeRe(project.featuresDir)}/([^/]+)/(spec|tasks|progress)\\.md$`).exec(rel);
   if (!m) return null;
   const [, id, kind] = m;

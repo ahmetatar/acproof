@@ -22,11 +22,11 @@ Created:
 
 Next:
   1. Put your build, lint and unit test commands in "gates" in .feature-workflow/config.json, and the folders holding the tests in "testRoots".
-  2. Fill docs/features/REFERENCES.md (how to build, start, drive and stop the app).
+  2. Fill docs/features/REFERENCES.md (how to build and exercise the product). Screens, a design system: fw ext list.
   3. Fill the TODO in .github/workflows/ci.fw.yml (what the gates and AC tests need), set --rerun and --regression to the AC types
      CI can run, and make it a required check. With CI of your own, move its steps there instead:
      fw check --rerun <types> --regression <types>, with the full git history (fetch-depth: 0);
-     install: npm install -g github:ahmetatar/feature-workflow.
+     install: npm install -g github:ahmetatar/feature-workflow, then what fw ext packages names.
 [exit 0]
 ```
 
@@ -36,7 +36,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1
-5074078 Set up the feature workflow
+9a1806e Set up the feature workflow
 ```
 
 ## 2. Plan
@@ -59,7 +59,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Plan: orders, create-order" && git log --oneline -1
-795b076 Plan: orders, create-order
+2b8de65 Plan: orders, create-order
 ```
 
 _agent:_
@@ -105,45 +105,45 @@ _human (in Claude Code: /feature-workflow:approve):_
 $ fw approve orders
 Running AC-01: node --test tests/acceptance/orders/find.test.js
     …
-      failureType: 'testCodeFailure'
-      exitCode: 1
-      signal: ~
-      error: 'test failed'
-      code: 'ERR_TEST_FAILURE'
-      ...
-    1..1
-    # tests 1
-    # suites 0
-    # pass 0
-    # fail 1
-    # cancelled 0
-    # skipped 0
-    # todo 0
-    # duration_ms 52.360648
+    ✖ tests/acceptance/orders/find.test.js (49.889625ms)
+    ℹ tests 1
+    ℹ suites 0
+    ℹ pass 0
+    ℹ fail 1
+    ℹ cancelled 0
+    ℹ skipped 0
+    ℹ todo 0
+    ℹ duration_ms 54.11575
+    
+    ✖ failing tests:
+    
+    test at tests/acceptance/orders/find.test.js:1:1
+    ✖ tests/acceptance/orders/find.test.js (49.889625ms)
+      'test failed'
 → exit 1
 
 Running AC-02: node --test tests/acceptance/orders/not-found.test.js
     …
-      failureType: 'testCodeFailure'
-      exitCode: 1
-      signal: ~
-      error: 'test failed'
-      code: 'ERR_TEST_FAILURE'
-      ...
-    1..1
-    # tests 1
-    # suites 0
-    # pass 0
-    # fail 1
-    # cancelled 0
-    # skipped 0
-    # todo 0
-    # duration_ms 46.65869
+    ✖ tests/acceptance/orders/not-found.test.js (47.569042ms)
+    ℹ tests 1
+    ℹ suites 0
+    ℹ pass 0
+    ℹ fail 1
+    ℹ cancelled 0
+    ℹ skipped 0
+    ℹ todo 0
+    ℹ duration_ms 52.425708
+    
+    ✖ failing tests:
+    
+    test at tests/acceptance/orders/not-found.test.js:1:1
+    ✖ tests/acceptance/orders/not-found.test.js (47.569042ms)
+      'test failed'
 → exit 1
 
   gate  ok    node --test "tests/*.test.js"
 Approved orders: 3 files locked in docs/features/orders/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in 8d210de1c38c.
+Committed the spec, lock.json and the test roots as approved in 3c33e6b9f5a2.
 [exit 0]
 ```
 
@@ -167,7 +167,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: implement" && git log --oneline -1
-ff05c3e orders: implement
+08c9f7c orders: implement
 ```
 
 _agent:_
@@ -188,7 +188,7 @@ _agent:_
 
 ```console
 $ fw verify orders
-Verifying orders at ff05c3ef3127
+Verifying orders at 08c9f7c5f118
   gate  ok    node --test "tests/*.test.js"
   test  ok    AC-01  node --test tests/acceptance/orders/find.test.js
   test  ok    AC-02  node --test tests/acceptance/orders/not-found.test.js
@@ -251,7 +251,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: verified" && git log --oneline -1
-45e9903 orders: verified
+f5135de orders: verified
 ```
 
 ## orders: CI and merge
@@ -263,10 +263,10 @@ _CI:_
 ```console
 $ fw check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - orders: docs/features/orders/lock.json changed in 8d210de1c38c "Approve orders" together with code
+  - orders: docs/features/orders/lock.json changed in 3c33e6b9f5a2 "Approve orders" together with code
 fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - orders: committed in 45e9903d2ad2, for code ff05c3ef3127: AC-01 pass, AC-02 pass
+  - orders: committed in f5135de56cfe, for code 08c9f7c5f118: AC-01 pass, AC-02 pass
 fw check: 1 locked feature intact.
 [exit 0]
 ```
@@ -275,7 +275,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/orders -m "Merge feature/orders" && git log --oneline -1
-9410455 Merge feature/orders
+35fea29 Merge feature/orders
 ```
 
 _agent:_
@@ -322,45 +322,45 @@ _human (in Claude Code: /feature-workflow:approve):_
 $ fw approve create-order
 Running AC-01: node --test tests/acceptance/create-order/create.test.js
     …
-      stack: |-
-        TestContext.<anonymous> (file://orders-api/tests/acceptance/create-order/create.test.js:9:12)
-        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
-        async Test.run (node:internal/test_runner/test:1054:7)
-        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
-      ...
-    1..1
-    # tests 1
-    # suites 0
-    # pass 0
-    # fail 1
-    # cancelled 0
-    # skipped 0
-    # todo 0
-    # duration_ms 93.564608
+      AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+      
+      404 !== 201
+      
+          at TestContext.<anonymous> (file://orders-api/tests/acceptance/create-order/create.test.js:9:12)
+          at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+          at async Test.run (node:internal/test_runner/test:1409:7)
+          at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+        generatedMessage: true,
+        code: 'ERR_ASSERTION',
+        actual: 404,
+        expected: 201,
+        operator: 'strictEqual',
+        diff: 'simple'
+      }
 → exit 1
 
 Running AC-02: node --test tests/acceptance/create-order/invalid.test.js
     …
-      stack: |-
-        TestContext.<anonymous> (file://orders-api/tests/acceptance/create-order/invalid.test.js:10:14)
-        process.processTicksAndRejections (node:internal/process/task_queues:103:5)
-        async Test.run (node:internal/test_runner/test:1054:7)
-        async startSubtestAfterBootstrap (node:internal/test_runner/harness:296:3)
-      ...
-    1..1
-    # tests 1
-    # suites 0
-    # pass 0
-    # fail 1
-    # cancelled 0
-    # skipped 0
-    # todo 0
-    # duration_ms 104.08373
+      AssertionError [ERR_ASSERTION]: {"total":-5}
+      
+      404 !== 400
+      
+          at TestContext.<anonymous> (file://orders-api/tests/acceptance/create-order/invalid.test.js:10:14)
+          at process.processTicksAndRejections (node:internal/process/task_queues:104:5)
+          at async Test.run (node:internal/test_runner/test:1409:7)
+          at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+        generatedMessage: false,
+        code: 'ERR_ASSERTION',
+        actual: 404,
+        expected: 400,
+        operator: 'strictEqual',
+        diff: 'simple'
+      }
 → exit 1
 
   gate  ok    node --test "tests/*.test.js"
 Approved create-order: 3 files locked in docs/features/create-order/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in d165b624c023.
+Committed the spec, lock.json and the test roots as approved in 7d6ba5e74b22.
 [exit 0]
 ```
 
@@ -384,7 +384,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: implement" && git log --oneline -1
-6cb5ec3 create-order: implement
+9ea3b4e create-order: implement
 ```
 
 _agent:_
@@ -407,7 +407,7 @@ _agent:_
 
 ```console
 $ fw verify create-order
-Verifying create-order at 6cb5ec349fd4
+Verifying create-order at 9ea3b4e6c7a9
   gate  ok    node --test "tests/*.test.js"
   test  ok    AC-01  node --test tests/acceptance/create-order/create.test.js
   test  ok    AC-02  node --test tests/acceptance/create-order/invalid.test.js
@@ -473,7 +473,7 @@ _human (in Claude Code: /feature-workflow:signoff):_
 
 ```console
 $ fw signoff create-order AC-03 --note "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
-Signed off create-order AC-03 in c0b814a1c261. create-order: done
+Signed off create-order AC-03 in 38857f633f9e. create-order: done
 [exit 0]
 ```
 
@@ -499,7 +499,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: verified" && git log --oneline -1
-dd6c6fb create-order: verified
+17f7ace create-order: verified
 ```
 
 ## create-order: CI and merge
@@ -511,10 +511,10 @@ _CI:_
 ```console
 $ fw check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - create-order: docs/features/create-order/lock.json changed in d165b624c023 "Approve create-order"
+  - create-order: docs/features/create-order/lock.json changed in 7d6ba5e74b22 "Approve create-order"
 fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - create-order: committed in c0b814a1c261, for code 6cb5ec349fd4: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
+  - create-order: committed in 38857f633f9e, for code 9ea3b4e6c7a9: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
 fw check: 2 locked features intact.
 [exit 0]
 ```
@@ -523,7 +523,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/create-order -m "Merge feature/create-order" && git log --oneline -1
-d6f572f Merge feature/create-order
+206a19f Merge feature/create-order
 ```
 
 _agent:_

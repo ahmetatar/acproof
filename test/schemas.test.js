@@ -122,8 +122,8 @@ describe('vendored typed-markdown', () => {
 });
 
 describe('schemas', () => {
-  it('has exactly the five kinds', () => {
-    assert.deepEqual(KINDS, ['plan', 'spec', 'tasks', 'progress', 'design']);
+  it('has exactly the four kinds of the core', () => {
+    assert.deepEqual(KINDS, ['plan', 'spec', 'tasks', 'progress']);
     assert.deepEqual(Object.keys(schemas()), KINDS);
   });
 
@@ -230,32 +230,6 @@ describe('schemas', () => {
     assert.deepEqual(tmd.check(`${head}${entry('2026-12-11')}`, schemas().progress).map((e) => e.code), ['pattern-mismatch']);
     assert.deepEqual(tmd.check(head, schemas().progress), [], 'no entries yet');
   });
-
-  it('design: a | in a Forbidden pattern is written \\| and read back as |', () => {
-    const value = {
-      title: 'Design system',
-      Intent: 'Calm.',
-      Outputs: { css: 'web/design' },
-      Contrast: [{ Text: 'color.text.primary', Surface: 'color.surface.base', Min: '4.5' }],
-      Forbidden: [{ Files: '**/*.css', Pattern: 'rgba?\\(|hsla?\\(', Why: 'a raw color' }],
-      Allowed: [],
-    };
-    const text = tmd.print(schemas().design, value);
-    assert.match(text, /^\| `\*\*\/\*\.css` \| `rgba\?\\\(\\\|hsla\?\\\(` \| a raw color \|$/m);
-    assert.equal(tmd.read(text, schemas().design).value.Forbidden[0].Pattern, 'rgba?\\(|hsla?\\(');
-  });
-
-  it('design: a contrast minimum is a number', () => {
-    const value = { title: 'Design system', Intent: 'Calm.', Outputs: { css: 'web' }, Contrast: [{ Text: 'a', Surface: 'b', Min: 'AA' }], Forbidden: [], Allowed: [] };
-    assert.throws(() => tmd.print(schemas().design, value), (e) => e instanceof tmd.DocumentError && e.errors.map((x) => x.code).join() === 'pattern-mismatch');
-  });
-
-  it('design: an unknown target is an error with the nearest target as its fix', () => {
-    const text = '# Design system\n\n## Intent\n\nCalm.\n\n## Outputs\n\n- **cs:** `web`\n\n## Contrast\n\n| Text | Surface | Min |\n| --- | --- | --- |\n\n## Forbidden\n\n| Files | Pattern | Why |\n| --- | --- | --- |\n\n## Allowed\n\n| Files | Why |\n| --- | --- |\n';
-    const errors = tmd.check(text, schemas().design);
-    assert.deepEqual(errors.map(brief), ['unknown-field Outputs 9:3-9:10']);
-    assert.equal(errors[0].fix.replacement, '**css:**');
-  });
 });
 
 describe('tmdConfig', () => {
@@ -269,7 +243,7 @@ describe('tmdConfig', () => {
     return { root, project: new Project(root, { ...DEFAULT_CONFIG, ...config }) };
   }
 
-  it('maps the plan, the feature files and (with a design system) DESIGN.md to their kinds', () => {
+  it('maps the plan and the feature files to their kinds', () => {
     const { root, project: p } = project({});
     assert.deepEqual(Object.fromEntries(Object.entries(tmdConfig(p).kinds).map(([k, v]) => [k, v.match])), {
       plan: 'docs/features/PLAN.md',
@@ -277,13 +251,12 @@ describe('tmdConfig', () => {
       tasks: 'docs/features/*/tasks.md',
       progress: 'docs/features/*/progress.md',
     });
-    const withDesign = new Project(root, { ...DEFAULT_CONFIG, featuresDir: 'specs/', design: 'design/' });
-    assert.deepEqual(Object.fromEntries(Object.entries(tmdConfig(withDesign).kinds).map(([k, v]) => [k, v.match])), {
+    const other = new Project(root, { ...DEFAULT_CONFIG, featuresDir: 'specs/' });
+    assert.deepEqual(Object.fromEntries(Object.entries(tmdConfig(other).kinds).map(([k, v]) => [k, v.match])), {
       plan: 'specs/PLAN.md',
       spec: 'specs/*/spec.md',
       tasks: 'specs/*/tasks.md',
       progress: 'specs/*/progress.md',
-      design: 'design/DESIGN.md',
     });
     rmSync(root, { recursive: true });
   });
@@ -325,9 +298,9 @@ describe('fw card', () => {
   it('needs exactly one known kind', () => {
     const repo = makeRepo({ setup: false });
     try {
-      assert.deepEqual(repo.fw(['card']), { code: 64, out: '', err: 'fw card: a kind is needed. Usage: fw card <plan|spec|tasks|progress|design>\n' });
-      assert.deepEqual(repo.fw(['card', 'spec', 'plan']), { code: 64, out: '', err: 'fw card: one kind at a time. Usage: fw card <plan|spec|tasks|progress|design>\n' });
-      assert.deepEqual(repo.fw(['card', 'specs']), { code: 64, out: '', err: 'fw card: unknown kind "specs". Usage: fw card <plan|spec|tasks|progress|design>\n' });
+      assert.deepEqual(repo.fw(['card']), { code: 64, out: '', err: 'fw card: a kind is needed. Usage: fw card <plan|spec|tasks|progress>\n' });
+      assert.deepEqual(repo.fw(['card', 'spec', 'plan']), { code: 64, out: '', err: 'fw card: one kind at a time. Usage: fw card <plan|spec|tasks|progress>\n' });
+      assert.deepEqual(repo.fw(['card', 'specs']), { code: 64, out: '', err: 'fw card: unknown kind "specs". Usage: fw card <plan|spec|tasks|progress>\n' });
     } finally {
       repo.cleanup();
     }

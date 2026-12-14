@@ -1,5 +1,5 @@
-import { designLint, designState } from './design.js';
 import { EXIT, FwError, print, tail } from './core.js';
+import { extensionGates, extensionLockProblems } from './extensions.js';
 import { changedSince } from './git.js';
 import { effectiveVerdict, featureLockProblems, lockHash, readLock, readReport } from './approval.js';
 import { flaggedAtHead } from './guard.js';
@@ -24,7 +24,7 @@ import { withApprovedTests } from './testroots.js';
  *   draft        spec.md, not approved                     → human approves (fw approve)
  *   approved     locked, not verified yet                  → agent implements, then fw verify
  *   lock-broken  a locked file changed or is missing       → agent restores it
- *                (strict: also a locked file of the design system)
+ *                (strict: also a file an extension locked)
  *   stale        the report is for other code or another approval, or does not record
  *                exactly the spec's ACs → fw verify again
  *   failing      the report has a failed check             → agent fixes, then fw verify
@@ -66,10 +66,7 @@ export function featureState(project, id, { strict = false } = {}) {
   if (!lock) return { state: 'draft', reasons: [] };
 
   const broken = [...featureLockProblems(project, lock), ...tampered(project, id, lock)];
-  if (strict) {
-    const design = designState(project);
-    if (design?.state === 'lock-broken') broken.push(...design.reasons);
-  }
+  if (strict) broken.push(...extensionLockProblems(project));
   if (broken.length) return { state: 'lock-broken', reasons: broken };
 
   const report = readReport(project, id);
@@ -195,7 +192,7 @@ function summarise(paths, max = 5) {
 // ── gates ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Runs the gates from config.json, and fw design lint when there is a design system; prints one line each.
+ * Runs the gates from config.json, then the extensions' gates; prints one line each.
  * @param {Project} project
  * @returns {Array<{ command: string, code: number, output: string }>} output only for a failure
  */
@@ -205,10 +202,10 @@ export function runGates(project) {
     print(`  gate  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${command}`);
     return { command, code: r.code, output: r.code === 0 ? '' : tail(r.output) };
   });
-  if (project.designDir) {
-    const { problems } = designLint(project);
-    print(`  gate  ${problems.length ? 'FAIL' : 'ok  '}  fw design lint`);
-    results.push({ command: 'fw design lint', code: problems.length ? 1 : 0, output: tail(problems.join('\n')) });
+  for (const gate of extensionGates(project)) {
+    const r = gate.run();
+    print(`  gate  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${gate.command}`);
+    results.push({ command: gate.command, code: r.code, output: r.code === 0 ? '' : tail(r.output) });
   }
   return results;
 }

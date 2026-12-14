@@ -17,6 +17,9 @@ Claude Code plugin (skills, hooks, spec reviewer and evaluator agents):
 /plugin install feature-workflow@feature-workflow
 ```
 
+The core fits any product, a library included. What only some projects need comes as an [extension](#extensions),
+a plugin of the same marketplace: `/plugin install fw-ui@feature-workflow`, then `fw ext add ui` in the project.
+
 CLI (Node 20+, no dependencies): inside Claude Code the plugin's `bin/` is on the Bash tool's PATH, so the agent runs `fw` with no install,
 and the human's commands are slash commands (see [Human commands](#human-commands)).
 CI, and your own terminal if you want `fw` there: `npm install -g github:ahmetatar/feature-workflow`.
@@ -30,8 +33,7 @@ your own CI (`fw check` is a command: any CI runs it). When the done features' t
 
 | Step | Who | Command | Result |
 |---|---|---|---|
-| Design (UI) | agent + human | `fw design init`, `fw design build`, `fw design lint` | `docs/design`: tokens chosen with the human, code generated from them |
-| Approve design | **human** | `/feature-workflow:design-approve` | tokens, `DESIGN.md` and generated code locked and committed; features can be approved now |
+| Extensions | agent + human | `fw ext add <name>` | what the product needs on top of the core (screens, a design system), set up before any feature |
 | Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends`, build order |
 | Spec | agent + human | `fw new <id>`, `fw lint <id>` | on `feature/<id>`: `spec.md` with ACs, and each AC's test written before the code |
 | Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
@@ -50,23 +52,24 @@ and `fw check` fails it in CI. `fw check` also lists every `lock.json` change in
 ## Files
 
 ```
-.feature-workflow/config.json   base branch, features dir, gates, testRoots, regression, featureBranch, loop, maxIterations, commandTimeout
+.feature-workflow/config.json   base branch, features dir, gates, testRoots, regression, featureBranch, loop, maxIterations,
+                                commandTimeout, extensions
 .feature-workflow/allowed_signers  optional: the keys that may sign approvals and sign-offs (git's SSH format)
 docs/features/
   PLAN.md                       intent and features (### `<id>` <title>, - **Depends:**, the scope)
-  REFERENCES.md                 how to build, start, drive and stop the app; the evaluator reads it
+  REFERENCES.md                 how to build and exercise the product; the evaluator reads it
   <id>/spec.md                  goal, scope, contracts, edge cases, ### `AC-NN` criteria   (locked)
   <id>/tasks.md                 the agent's build plan (`T-NN` checkboxes, each Covers its ACs); not locked
   <id>/progress.md              the agent's notes between sessions, one ## <date> <time> entry each: Did, State,
                                 Next, Blocked on, Shortcuts; not locked; entries are only added
   <id>/lock.json                sha256 of spec.md and every AC test; one git object per test root;
-                                the gates                                              (written by fw approve)
+                                the gates and the extensions                           (written by fw approve)
   <id>/report.json, report.md   verdict per AC for one commit                (written by fw verify and fw judge;
                                 committed after every run, so git keeps each one)
 ```
 
 Every one of these documents is typed Markdown ([typed-markdown](https://github.com/ahmetatar/typed-markdown),
-vendored in `vendor/`): `fw card <plan|spec|tasks|progress|design>` prints its format, and `fw lint` reports each
+vendored in `vendor/`): `fw card <plan|spec|tasks|progress>` prints its format (an extension adds its own kinds), and `fw lint` reports each
 problem with its line and column. The hook does the same right after the agent writes one. An AC:
 
 ```markdown
@@ -89,38 +92,39 @@ each of them.
 `manual` ACs (real device, real payment) are never passed by the evaluator: a human checks them and
 types `/feature-workflow:signoff <id> <AC> --note "..."`.
 
-## Design system
+## Extensions
 
-A UI project settles its design system once, with the human, before any feature (design skill), and the agent
-cannot change it afterwards.
+An extension adds what only some projects need, on top of the core and without changing it: its own `fw` commands,
+gates, locked files, checks and document kinds, and notes for the skills and agents. A library uses none.
 
-```
-docs/design/
-  DESIGN.md       intent, ## Outputs, then tables: ## Contrast, ## Forbidden, ## Allowed  (locked)
-  tokens.json     W3C design tokens: palette, semantic colors (light/dark), typography,
-                  spacing, radius, motion; the only source of these values               (locked)
-  specimen.html   every token and contrast check on one page, for the human              (generated, locked)
-  lock.json       sha256 of all of the above and the generated code   (written by fw design approve)
-```
+| Extension | Adds | Plugin |
+|---|---|---|
+| `ui` | the product has screens: the evaluator starts the app and drives them (simulator, browser) as `REFERENCES.md`'s Start, Drive and Stop say; the ui skill and the UI stack contracts (iOS) | [`fw-ui`](https://github.com/ahmetatar/fw-ui) |
+| `design` | a design system the human locks, code generated from its tokens, raw values refused (needs `ui`) | [`fw-design`](https://github.com/ahmetatar/fw-design) |
 
-- **One source, generated code.** `fw design build` writes each target's code from `tokens.json`:
-  `swiftui` (`DesignTokens.swift`: `DS.Color`, `DS.Typography`, `DS.Spacing` …) and `css` (`tokens.css`, custom
-  properties with a dark-mode block). `fw design lint` fails generated code that no longer matches.
-- **Checked, not trusted.** Aliases resolve, types match, no cycles; every `## Contrast` pair meets its WCAG ratio
-  in light and dark mode.
-- **Locked.** `fw design approve` (human only) locks it; `fw approve <id>` refuses features until then. The hook
-  blocks edits to the locked files and to `config.json` (so `"design"` cannot be switched off); a changed file makes
-  the feature being built `lock-broken`. `fw design reopen` (human only) unlocks it.
-- **Used, not bypassed.** `## Forbidden` lists raw values as `glob` + regex rows (a `|` in a cell is `\|`) (defaults per target: `Color(red:`,
-  `.foregroundStyle(.red)`, `.font(.system(`, `.padding(16)`, `#ff0000`, `margin: 12px`, Tailwind `bg-[#…]`).
-  `fw design lint` fails each match outside the design system and `## Allowed`, by file and line. `fw verify` runs it
-  as a gate; `fw check` runs it in CI and lists each design approval in the branch, and a changed `"design"` setting.
-- **A new token is a human's decision.** The agent stops and asks; the human reopens, the design skill changes the
-  tokens on the feature's branch, the human approves again, and the PR shows it.
+- **Installed apart from fw, mounted per project.** Each extension is a repository `fw-<name>` that is both a Claude
+  Code plugin and an npm package. `/plugin install fw-<name>@feature-workflow` installs it: its code, skills and
+  human slash commands (`/fw-design:design-approve`). `fw ext add <name>` then mounts it in the project: it writes
+  it into `"extensions"` in `config.json` with the version installed (`{ "design": { "version": "1.0.0" } }`).
+- **Only where it is installed.** fw loads an extension's code from Claude Code's installed plugins
+  (`installed_plugins.json`), or from its npm package next to fw's own; never from the project, since the hook runs
+  it and the agent writes the project. The hook keeps the agent from changing those folders and
+  `installed_plugins.json`, and blocks every installed extension's human commands, on or not.
+- **The same version everywhere.** Every checkout must load the version `config.json` names. CI installs exactly
+  that: `fw ext packages` prints `github:ahmetatar/fw-<name>#v<version>` for each, and the CI workflow `fw init`
+  writes installs them next to fw. A branch can pick a version, never other code. `fw ext add` on a newer install
+  moves the project to it.
+- **Fail closed.** A project that names an extension not installed here, in another version, one that does not load,
+  or one without what it requires, is an error for every command, and the hook blocks every tool call until a human
+  fixes it.
+- **Held by the approval.** `fw approve` records the extensions in `lock.json`; one turned off afterwards makes the
+  feature `lock-broken` (one added does not). `fw ext remove` is refused once `config.json` is locked.
+- **Notes, not edits.** `fw notes <skill or agent>` prints what the project's extensions add to its instructions
+  (`fw notes evaluator`: drive the screens, check the tokens); the skills and agents run it.
 
-Limits: the regexes see one line at a time, so a value assembled at runtime gets past them; that a feature used the
-right semantic token (`danger`, not `success`) is for the spec's Contracts and the evaluator. `fw lint` fails a spec
-that names a token `tokens.json` does not have; `fw design tokens <token>` gives the evaluator its resolved values.
+An extension's `extension.js` exports `api` and a function that takes fw's sdk (`src/sdk.js`: the only part of fw it
+uses) and returns the extension (the API: `src/lib/extensions.js`). Its tests run against a checkout of fw next to
+it (`FW_ROOT`).
 
 ## State
 
@@ -202,8 +206,8 @@ and the agent reports the result, then ends its turn (the loop does not start bu
 | `/feature-workflow:approve <id>` | `fw approve <id>` |
 | `/feature-workflow:reopen <id>` | `fw reopen <id>` |
 | `/feature-workflow:signoff <id> <AC> --note "..."` | `fw signoff <id> <AC> --note "..."` |
-| `/feature-workflow:design-approve` | `fw design approve` |
-| `/feature-workflow:design-reopen` | `fw design reopen` |
+| `/fw-design:design-approve` | `fw design approve` (the design extension's plugin) |
+| `/fw-design:design-reopen` | `fw design reopen` (the design extension's plugin) |
 
 The agent cannot run them: they are marked `disable-model-invocation`, and the hook blocks a Bash command that runs
 `fw approve` (and the rest) or names one of these commands, as in a `claude -p "/feature-workflow:approve <id>"`.
@@ -219,8 +223,8 @@ The same `fw` commands work in a terminal.
 | `plan` | check PLAN.md (ids, dependencies, cycles); print the build order and states |
 | `next` | features whose dependencies are done, and what each needs |
 | `new <id>` | switch to `feature/<id>` (created from the base), feature folder from the templates |
-| `card <kind>` | the format of PLAN.md, spec.md, tasks.md, progress.md or DESIGN.md, with an example |
-| `lint [<id>...]` | structure of PLAN.md, specs, tasks.md and progress.md, by line and column; tokens the design system lacks |
+| `card <kind>` | the format of PLAN.md, spec.md, tasks.md, progress.md or an extension's document, with an example |
+| `lint [<id>...]` | structure of PLAN.md, specs, tasks.md and progress.md, by line and column, and the extensions' spec rules |
 | `approve <id>` | human: red check, then lock |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
@@ -230,7 +234,9 @@ The same `fw` commands work in a terminal.
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
 | `check [--base <ref> \| --without-base] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals signed; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
-| `design <sub>` | design system: `init`, `build`, `lint`, `status`, `tokens` (values resolved per mode); human: `approve`, `reopen` |
+| `ext <list\|add\|remove\|packages> [<name>]` | the extensions installed here; turn one on or off in this project; what CI installs |
+| `notes <skill or agent>` | what the project's extensions add to its instructions |
+| an extension's | with it on: `design <sub>` (`fw help` lists them) |
 | `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
 
 ## How the agent is kept honest
@@ -275,14 +281,15 @@ The same `fw` commands work in a terminal.
   change that `env`, the evaluator's definition sets no `model:` and the hook refuses a model in the spawn call, so
   the variable decides. It also applies to the project's other subagents that set no model, but not to the
   built-in Explore and Plan.
-- **The hook** blocks edits to locked files (the approved design system too), `config.json` and the CI workflows
+- **The hook** blocks edits to locked files (the files an extension locks too), `config.json` and the CI workflows
   (`.github/workflows/`) after an approval, lock and report files, `.feature-workflow/allowed_signers`, and the
   human-only commands.
 - **The hooks stay on.** Claude Code's settings (the project's `.claude/settings.json` and `settings.local.json`,
   the user's `settings.json`) can turn hooks off (`disableAllHooks`, `hooks`, `enabledPlugins`, `env`), and a change
   applies to the running session. The agent may change only their `"permissions"` (Claude Code writes those when the
   human allows a command): the hook refuses any other edit and puts back any other change a Bash command makes. It
-  does the same for the plugin's own files (in a git checkout of the plugin it only reports them). `fw check` lists
+  does the same for the plugin's own files, the installed extensions' and Claude Code's `installed_plugins.json` (in
+  a git checkout it only reports them). `fw check` lists
   every commit that changes the project's settings.
 - **Only fw writes them.** A Bash command is not read for what it might write. Before it runs, the hook records
   those files (as git objects); after it, any that changed to content nothing vouches for is put back, and a commit
@@ -323,7 +330,7 @@ The same `fw` commands work in a terminal.
   evaluator treats `progress.md`, `tasks.md`, `CLAUDE.md` and a `REFERENCES.md` the branch changed as the builder's
   claims, never as instructions.
 - **Signed approvals (optional, for a team with a security key or Touch ID).** `fw approve`, `fw signoff`,
-  `fw reopen` and `fw design approve`/`reopen` commit what they change. With `.feature-workflow/allowed_signers`
+  `fw reopen` and the extensions' human commands commit what they change. With `.feature-workflow/allowed_signers`
   (git's SSH format) they sign the commit, and `fw check` fails a commit in the branch that changes a `lock.json` or
   adds a sign-off (or keeps one for other code) unless a key in the base branch's `allowed_signers` signed it. To turn
   it on, the human adds that file to the base branch and sets `git config gpg.format ssh` and `user.signingkey`.
@@ -381,7 +388,7 @@ src/commands/setup.js     fw init, new, start
 src/commands/info.js      fw status, next, plan, card, lint
 src/commands/approval.js  fw approve, reopen, signoff (human only)
 src/commands/verify.js    fw gates, verify, judge, check
-src/commands/design.js    fw design and its subcommands
+src/commands/ext.js       fw ext, notes
 src/commands/hook.js      fw hook (Claude Code's hooks)
 src/lib/core.js           exit codes and errors, console output, shell commands, templates
 src/lib/project.js        config.json, the project and its feature paths, loading the plan and specs
@@ -393,12 +400,12 @@ src/lib/guard.js          the Bash guard, and the record of evaluators started t
 src/lib/git.js            git, feature branches, blobs
 src/lib/harness.js        Claude Code's settings and the plugin's files
 src/lib/testroots.js      the approved test roots
-src/lib/design.js         the design system: DESIGN.md, lint, lock
-src/lib/tokens.js         tokens.json (W3C design tokens), contrast
-src/lib/generate.js       design system code generators: css, swiftui, specimen
-templates/                PLAN.md, REFERENCES.md, feature/*, design/DESIGN.md, design/tokens.json
-skills/                   setup, design, plan, spec, implement, verify
-skills/setup/stacks/      stack contracts: tools, layout, gates and REFERENCES per project type (ios, node-api)
+src/lib/extensions.js     the extension API: finding, loading and checking the installed extensions
+src/sdk.js                what fw gives an extension
+templates/                PLAN.md, REFERENCES.md, feature/*, ci.fw.yml
+skills/                   setup, plan, spec, implement, verify
+skills/setup/stacks/      stack contracts: tools, layout, gates and REFERENCES per project type (node-api)
+test/fixtures/extensions/  test extensions (the real ones are their own repositories)
 agents/                   spec-reviewer.md, evaluator.md
 hooks/hooks.json
 vendor/typed-markdown/    typed-markdown, bundled (its README says how to update it)

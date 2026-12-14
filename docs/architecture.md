@@ -7,8 +7,9 @@ The whole workflow in four steps:
 3. A separate evaluator agent decides.
 4. A human reviews the PR and merges it.
 
-Before step 1, once per project: setup (gates, `testRoots`, `REFERENCES.md`), the design system for a UI project,
-and the plan. Everything below is what runs in between: the `fw` CLI, the plugin's hooks, skills and agents.
+Before step 1, once per project: setup (gates, `testRoots`, `REFERENCES.md`, the extensions the product needs: `ui`
+for screens, `design` for a design system the human approves), and the plan. Everything below is what runs in
+between: the `fw` CLI, the plugin's hooks, skills and agents, and the extensions' additions to them.
 
 ## Components
 
@@ -16,13 +17,14 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 |---|---|---|
 | CLI | `fw` (`bin/fw`, `src/commands/*.js`) | everything code can check: order, hashes, test runs, exit codes |
 | Hook | `PreToolUse` → `fw hook` | blocks edits to locked files, `config.json` and `.github/workflows/` after an approval, Claude Code settings (beyond permissions) and the plugin, human-only commands, an evaluator started with anything but `Evaluate <id>`, `SendMessage` to it, `fw judge` outside it; before a Bash command, records the guarded files |
-| Hook | `PostToolUse` (Write, Edit, MultiEdit) → `fw hook` | after the agent writes PLAN.md, a spec, tasks.md, progress.md or DESIGN.md, shows it what `fw lint` finds, by line and column |
+| Hook | `PostToolUse` (Write, Edit, MultiEdit) → `fw hook` | after the agent writes PLAN.md, a spec, tasks.md, progress.md or an extension's document (DESIGN.md), shows it what `fw lint` finds, by line and column |
 | Hook | `PostToolUse`, `PostToolUseFailure` → `fw hook` | after a Bash command, puts back any guarded file it changed to content fw did not write (settings: all but permissions) |
 | Hook | `SubagentStart` → `fw hook` | records an evaluator started the allowed way; only it may run `fw judge` |
 | Hook | `SessionStart` → `fw hook` | records the session's starting HEAD and time (`.git/fw-session`) |
 | Hook | `UserPromptSubmit` → `fw hook` | records whether the prompt is a human slash command (`.git/fw-prompt`); the Stop hook lets that turn end |
 | Hook | `Stop` → `fw hook` | the loop: sends the agent back while `fw status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back |
-| Skill | `setup`, `design`, `plan` | once per project, before any feature |
+| Skill | `setup`, `plan` | once per project, before any feature |
+| Extension | `ui`, `design`: repositories `fw-<name>`, each a plugin and an npm package (`/plugin install fw-<name>@feature-workflow`, then `fw ext add <name>` with its version) | fw commands, gates, locked files, checks and document kinds a project adds to the core; notes for the skills and agents (`fw notes`); their skills and human slash commands (`fw-ui`: ui skill; `fw-design`: design skill, `/fw-design:design-approve`) |
 | Skill | `spec` | spec and AC tests, before code |
 | Skill | `implement` | builds the feature on `feature/<id>` |
 | Skill | `verify` | `fw verify`, then the evaluator |
@@ -35,12 +37,12 @@ and the plan. Everything below is what runs in between: the `fw` CLI, the plugin
 ```mermaid
 flowchart TD
     subgraph P0["0 · Once per project"]
-        S0["setup skill<br/>fw init · gates · testRoots · REFERENCES.md"]
-        D0["design skill<br/>fw design init / build / lint"]
+        S0["setup skill<br/>fw init · fw ext add · gates · testRoots · REFERENCES.md"]
+        D0["design extension: design skill<br/>fw design init / build / lint"]
         DA(["HUMAN: fw design approve"])
         PL["plan skill<br/>PLAN.md · fw plan · fw next"]
         S0 --> D0 --> DA --> PL
-        S0 -. no UI .-> PL
+        S0 -. no design system .-> PL
     end
 
     subgraph P1["1 · Spec and lock"]
@@ -50,7 +52,7 @@ flowchart TD
         R["spec-reviewer agent<br/>(read-only)"]
         A(["HUMAN: fw approve &lt;id&gt;"])
         RED{"every AC test<br/>fails (red)?"}
-        LK[("lock.json<br/>sha256 spec + tests<br/>git object per test root<br/>gates")]
+        LK[("lock.json<br/>sha256 spec + tests<br/>git object per test root<br/>gates · extensions")]
         C1["fw approve commits spec + lock.json + test roots<br/>(signed, with allowed_signers)"]
         N --> SP --> L --> R --> A --> RED
         RED -- no --> SP
@@ -67,7 +69,7 @@ flowchart TD
     end
 
     subgraph P3["3 · Evaluate"]
-        E["evaluator agent<br/>reads spec, tests, report<br/>drives the app per REFERENCES.md"]
+        E["evaluator agent<br/>reads spec, tests, report<br/>exercises the product per REFERENCES.md<br/>(+ fw notes evaluator)"]
         J["fw judge &lt;id&gt;<br/>verdicts JSON on stdin"]
         SO(["HUMAN: fw signoff &lt;id&gt; &lt;AC&gt;"])
         E --> J
@@ -134,7 +136,7 @@ sequenceDiagram
         A->>Hk: start evaluator (prompt "Evaluate ID" only)
         Hk-->>A: allowed; SubagentStart records it
         A->>EV: Evaluate ID
-        EV->>EV: read spec, tests, report, Shortcuts; drive the app
+        EV->>EV: read spec, tests, report, Shortcuts; exercise the product
         EV->>Hk: fw judge (recorded evaluator)
         Hk-->>EV: allowed
         EV->>F: fw judge ID (verdicts)

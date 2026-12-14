@@ -1669,12 +1669,8 @@ describe('hook: documents after an edit', () => {
     assert.match(plan.err, /^docs\/features\/PLAN\.md does not read the way fw reads it \(the format: fw card plan\)\. Fix it:\n  - dependency cycle: ui -> api -> core -> ui\n$/);
   });
 
-  it('checks DESIGN.md, a path relative to the session\'s folder, and no file that only starts like a document', () => {
+  it('checks a path relative to the session\'s folder, and no file that only starts like a document', () => {
     addFeature(repo, 'search');
-    repo.fw(['design', 'init', '--targets', 'swiftui:App/DS']);
-    const design = post('Write', 'docs/design/DESIGN.md');
-    assert.equal(design.code, 2);
-    assert.match(design.err, /^docs\/design\/DESIGN\.md does not read the way fw reads it \(the format: fw card design\)\. Fix it:\n  - docs\/design\/DESIGN\.md:\d+:\d+ the section "Intent" is empty \(empty-value\)\n$/);
     repo.write('docs/features/search/spec.md', repo.read('docs/features/search/spec.md').replace('- **Tests:**', '- **Test:**'));
     const rel = repo.fw(['hook'], { input: hookInput(repo, 'Edit', { file_path: 'search/spec.md' }, { hook_event_name: 'PostToolUse', cwd: `${repo.dir}/docs/features` }) });
     assert.equal(rel.code, 2);
@@ -1741,11 +1737,9 @@ describe('hook', () => {
     assert.equal(hook('Bash', { command: 'fw approve search' }).code, 2);
     assert.equal(hook('Bash', { command: 'cd x && fw signoff search AC-01 --note ok' }).code, 2);
     assert.equal(hook('Bash', { command: 'fw reopen search' }).code, 2);
-    assert.equal(hook('Bash', { command: 'fw design  approve' }).code, 2);
     const r = hook('Bash', { command: 'claude -p "/feature-workflow:approve search"' });
     assert.equal(r.code, 2);
     assert.match(r.err, /fw approve is for the human.*\/feature-workflow:approve/);
-    assert.match(hook('Bash', { command: "claude -p '/feature-workflow:design-approve'" }).err, /fw design approve is for the human.*\/feature-workflow:design-approve/);
     assert.equal(hook('Bash', { command: 'echo /signoff search AC-01 | claude -p' }).code, 2);
     assert.equal(hook('Bash', { command: 'p=/reopen; claude -p "$p search"' }).code, 2);
     assert.equal(hook('Bash', { command: 'cat src/commands/approve.js docs/features/search/report.md' }).code, 0);

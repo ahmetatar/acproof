@@ -2,9 +2,9 @@
 
 <!-- Written by fw verify. Do not edit. -->
 
-- Commit: `6cb5ec349fd48427dda14ff25e075a45d5001b55`
-- Created: 2026-12-12T11:11:15.757Z
-- Evaluator: ran 2026-12-12T11:11:15.900Z
+- Commit: `9ea3b4e6c7a9281d0390ed33b1d7d1c2b9757ec1`
+- Created: 2026-12-14T07:30:10.542Z
+- Evaluator: ran 2026-12-14T07:30:10.758Z
 
 ## Gates
 
@@ -40,22 +40,15 @@
 `node --test tests/acceptance/create-order/create.test.js` → exit 0
 
 ```
-TAP version 13
-# Subtest: AC-01: a valid order is created and can be read back
-ok 1 - AC-01: a valid order is created and can be read back
-  ---
-  duration_ms: 32.430065
-  type: 'test'
-  ...
-1..1
-# tests 1
-# suites 0
-# pass 1
-# fail 0
-# cancelled 0
-# skipped 0
-# todo 0
-# duration_ms 98.06105
+✔ AC-01: a valid order is created and can be read back (19.571791ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 116.015625
 ```
 
 ### AC-02: An invalid total is refused
@@ -65,26 +58,19 @@ ok 1 - AC-01: a valid order is created and can be read back
 `node --test tests/acceptance/create-order/invalid.test.js` → exit 0
 
 ```
-TAP version 13
-# Subtest: AC-02: an invalid total is refused
-ok 1 - AC-02: an invalid total is refused
-  ---
-  duration_ms: 34.659368
-  type: 'test'
-  ...
-1..1
-# tests 1
-# suites 0
-# pass 1
-# fail 0
-# cancelled 0
-# skipped 0
-# todo 0
-# duration_ms 155.435368
+✔ AC-02: an invalid total is refused (20.82725ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 1
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 123.669291
 ```
 
 ### AC-03: The on-call engineer can follow requests in the log
 
 **Verdict:** needs-human — The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.
 
-**Signed off** by Example Human on 2026-12-12T11:11:16.163Z: Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200.
+**Signed off** by Example Human on 2026-12-14T07:30:11.121Z: Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200.

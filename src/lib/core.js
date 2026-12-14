@@ -171,13 +171,14 @@ export function tail(text, n = 40) {
 const TEMPLATES = new URL('../../templates/', import.meta.url);
 
 /**
- * A template from the plugin's templates/ folder, with every {{name}} replaced.
+ * A template from the plugin's templates/ folder (or an extension's), with every {{name}} replaced.
  * @param {string} name path inside templates/, e.g. `feature/spec.md`
  * @param {Record<string, unknown>} [vars] a {{name}} without a value is left as it is
+ * @param {URL} [from] the templates folder, ending in `/`; default the core's
  * @returns {string}
  */
-export function renderTemplate(name, vars = {}) {
-  const text = readFileSync(new URL(name, TEMPLATES), 'utf8');
+export function renderTemplate(name, vars = {}, from = TEMPLATES) {
+  const text = readFileSync(new URL(name, from), 'utf8');
   return text.replace(/\{\{(\w+)\}\}/g, (m, key) => (key in vars ? String(vars[key]) : m));
 }
 

@@ -27,6 +27,10 @@ jobs:
       - name: Install the fw CLI
         run: npm install -g github:ahmetatar/feature-workflow
 
+      # the extensions config.json turns on, each at its version, next to fw (fw ext packages); none: nothing to install
+      - name: Install the fw extensions
+        run: specs=$(fw ext packages) && if [ -n "$specs" ]; then npm install -g $specs; fi
+
       # TODO: install what the gates and AC tests need (toolchain, dependencies),
       # the same as your normal CI: e.g. `npm ci`, `pip install -r requirements.txt`.
       - name: Install what the gates and AC tests need
