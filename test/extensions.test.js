@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { checkExtension } from '../src/lib/extensions.js';
-import { FIXTURES, approvedFeature, hookInput, installExtensions, makeRepo, stopInput } from './helpers.js';
+import { FIXTURES, approvedFeature, hookInput, installExtensions, makeRepo, stopInput, verifyAndPass } from './helpers.js';
 
 const CONFIG = '.feature-workflow/config.json';
 const FW_ROOT = new URL('..', import.meta.url).pathname;
@@ -189,6 +189,26 @@ describe('a project and its extensions', () => {
     assert.match(e.err, /is part of the feature-workflow plugin: the agent does not change it/);
     const installed = join(repo.claudeConfig, 'plugins/installed_plugins.json');
     assert.equal(hook('Write', { file_path: installed, content: '{}' }).code, 2);
+  });
+
+  it('the Stop hook asks an extension once the core lets the agent stop, with the feature and whether it is done', () => {
+    installExtensions(repo, { alpha: null });
+    repo.fw(['ext', 'add', 'alpha']);
+    repo.commit('alpha');
+    approvedFeature(repo);
+    repo.git('switch', '-q', '-c', 'feature/search');
+    const stop = () => repo.fw(['hook'], { input: stopInput(repo) });
+    writeFileSync(join(repo.dir, '.git/alpha-hold'), '');
+    assert.match(stop().err, /NOT FINISHED: search is approved/, 'the core first');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    assert.equal(verifyAndPass(repo).code, 0);
+    repo.commit('report');
+    const held = stop();
+    assert.equal(held.code, 2);
+    assert.equal(held.err.trim(), 'ALPHA HOLDS search (session s1, done true)');
+    rmSync(join(repo.dir, '.git/alpha-hold'));
+    assert.equal(stop().code, 0);
   });
 
   it('an npm install of fw finds the extensions installed next to it (CI), never next to a checkout', () => {

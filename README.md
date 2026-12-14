@@ -101,6 +101,7 @@ gates, locked files, checks and document kinds, and notes for the skills and age
 |---|---|---|
 | `ui` | the product has screens: the evaluator starts the app and drives them (simulator, browser) as `REFERENCES.md`'s Start, Drive and Stop say; the ui skill and the UI stack contracts (iOS) | [`fw-ui`](https://github.com/ahmetatar/fw-ui) |
 | `design` | a design system the human locks, code generated from its tokens, raw values refused (needs `ui`) | [`fw-design`](https://github.com/ahmetatar/fw-design) |
+| `pr` | after the push, the agent waits for CI on its PR (`fw pr wait`), fixes what fails and pushes again, at most `fixes` times, then hands the PR to the human; never merges, and CI runs no agent | [`fw-pr`](https://github.com/ahmetatar/fw-pr) |
 
 - **Installed apart from fw, mounted per project.** Each extension is a repository `fw-<name>` that is both a Claude
   Code plugin and an npm package. `/plugin install fw-<name>@feature-workflow` installs it: its code, skills and
@@ -157,7 +158,9 @@ but the session committed work and no commit touched `progress.md`, the Stop hoo
 commit (the SessionStart hook records where the session began). It also asks, once per commit, for earlier entries
 the session changed or deleted to be put back: `progress.md` is a summary that only grows, and git is the record.
 Once the feature is done, it asks once per commit for HEAD to be pushed (git only; a repository without a remote
-is left alone). There the run ends: the agent opens the PR, and what happens to it is the team's process.
+is left alone). There the run ends: the agent opens the PR, and what happens to it is the team's process, unless
+an extension the project uses asks for more before the agent stops (its `stop` hook: the `pr` extension keeps it on
+the PR until CI passes).
 `fw verify` refuses while the last report is uncommitted, so every run's gates, test runs and verdicts stay in the
 history, failing ones included, and `fw check` lists every evaluator run in the branch for the reviewer. A history
 rewritten after `fw verify` drops the report's commit from the branch, and `fw check` then fails it until a new

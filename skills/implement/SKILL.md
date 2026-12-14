@@ -15,7 +15,7 @@ One run builds one feature on its own branch, `feature/<id>` (config `featureBra
 4. Commit, then verify (verify skill): `fw verify <id>`, then the `feature-workflow:evaluator` agent. Read `report.md` and commit `report.json` and `report.md`, failing or not: the next `fw verify` replaces them and refuses until they are committed. Fix every `fail`, commit, verify again.
 5. Before you end a turn, add an entry at the end of `progress.md` (`## <date> <time>`, then Did, State, Next, Blocked on, Shortcuts; `fw card progress`) and commit it. Never change or delete earlier entries; a correction is a new entry. A lesson that holds for the whole project (a command, a pitfall, a convention) goes into the project's `CLAUDE.md` too, one line, only when a real failure taught it.
 6. Repeat until `fw status <id>` exits 0, or exits 2. On the feature branch the Stop hook sends you back with what is left while it exits 1, up to `maxIterations` times a session.
-7. Done: push the branch (the Stop hook keeps you going until HEAD is pushed), open its PR, and tell the human it is ready for review. What happens to the PR is the team's process, not this workflow's; `fw check` in CI fails it unless the feature is done for exactly the code in the branch.
+7. Done: push the branch (the Stop hook keeps you going until HEAD is pushed), open its PR, and tell the human it is ready for review. What happens to the PR is the team's process, not this workflow's, unless `fw notes implement` says more; `fw check` in CI fails it unless the feature is done for exactly the code in the branch.
 
 ## Rules
 

@@ -35,6 +35,10 @@ import { FwError } from './core.js';
  *   gates(project)               [{ command, run() → { code, output } }]: run with the gates on every verification
  *   check(project)               { problems, notes }: fw check without feature ids; problems fail it
  *   specProblems(project, spec, text)  more problems of a spec.md, as fw lint reports them
+ *   stop(project, { id, session, done })  the Stop hook on a feature branch, once the core lets the agent stop: why
+ *                                it may not yet (a message for the agent), or null. id: the branch's feature; done:
+ *                                fw status <id> exits 0. Called on every stop: no network, and it must not trap
+ *                                the agent (ask once per commit and session)
  *   documents      { <kind>: { schema, match(project, rel), problems(project, text) } }: its typed-Markdown documents
  *                  (fw card <kind>, fw lint and the hook after an edit)
  *   notes          { <agent or skill>: text }: what it adds to their instructions (fw notes <name>)
@@ -68,7 +72,7 @@ export const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const FW_ROOT = real(fileURLToPath(new URL('../../', import.meta.url)));
 
 /** The functions an extension may define. */
-const HOOKS = ['status', 'protects', 'lockedMessage', 'locks', 'gates', 'check', 'specProblems', 'onAdd'];
+const HOOKS = ['status', 'protects', 'lockedMessage', 'locks', 'gates', 'check', 'specProblems', 'stop', 'onAdd'];
 
 /** Every installed extension, each version found: Installed, with `ext` once it loads or `error`. */
 let installed = [];

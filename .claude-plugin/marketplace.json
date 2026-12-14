@@ -9,7 +9,7 @@
       "name": "feature-workflow",
       "description": "Plan, spec, build and independently verify features; the agent never grades its own work.",
       "source": "./",
-      "version": "6.0.0"
+      "version": "6.1.0"
     },
     {
       "name": "fw-ui",
@@ -26,6 +26,15 @@
       "source": {
         "source": "github",
         "repo": "ahmetatar/fw-design"
+      },
+      "version": "1.0.0"
+    },
+    {
+      "name": "fw-pr",
+      "description": "Extension: after the push, the agent waits for CI on its pull request, fixes what fails and pushes again, at most a set number of times, then hands it to the human. In the project: fw ext add pr.",
+      "source": {
+        "source": "github",
+        "repo": "ahmetatar/fw-pr"
       },
       "version": "1.0.0"
     }

@@ -22,9 +22,9 @@ between: the `fw` CLI, the plugin's hooks, skills and agents, and the extensions
 | Hook | `SubagentStart` → `fw hook` | records an evaluator started the allowed way; only it may run `fw judge` |
 | Hook | `SessionStart` → `fw hook` | records the session's starting HEAD and time (`.git/fw-session`) |
 | Hook | `UserPromptSubmit` → `fw hook` | records whether the prompt is a human slash command (`.git/fw-prompt`); the Stop hook lets that turn end |
-| Hook | `Stop` → `fw hook` | the loop: sends the agent back while `fw status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back |
+| Hook | `Stop` → `fw hook` | the loop: sends the agent back while `fw status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back; for the push; then what the extensions' `stop` hooks ask |
 | Skill | `setup`, `plan` | once per project, before any feature |
-| Extension | `ui`, `design`: repositories `fw-<name>`, each a plugin and an npm package (`/plugin install fw-<name>@feature-workflow`, then `fw ext add <name>` with its version) | fw commands, gates, locked files, checks and document kinds a project adds to the core; notes for the skills and agents (`fw notes`); their skills and human slash commands (`fw-ui`: ui skill; `fw-design`: design skill, `/fw-design:design-approve`) |
+| Extension | `ui`, `design`, `pr`: repositories `fw-<name>`, each a plugin and an npm package (`/plugin install fw-<name>@feature-workflow`, then `fw ext add <name>` with its version) | fw commands, gates, locked files, checks and document kinds a project adds to the core; notes for the skills and agents (`fw notes`); their skills and human slash commands (`fw-ui`: ui skill; `fw-design`: design skill, `/fw-design:design-approve`; `fw-pr`: pr-repair skill) |
 | Skill | `spec` | spec and AC tests, before code |
 | Skill | `implement` | builds the feature on `feature/<id>` |
 | Skill | `verify` | `fw verify`, then the evaluator |

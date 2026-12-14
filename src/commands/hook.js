@@ -91,6 +91,7 @@ export const hook = {
     'When it would let the agent stop, but the agent committed work this session and no commit',
     'touched the feature\'s progress.md, it asks once (per commit) for a progress entry. Once the',
     'feature is done, and the repository has a remote, it asks once (per commit) for HEAD to be pushed.',
+    'Then the extensions the project uses may ask for more before it stops (their stop hook).',
     'As the SessionStart hook: records where the session started (HEAD and time) for that check.',
     'As the UserPromptSubmit hook: records whether the prompt is one of the human\'s slash commands',
     '(/feature-workflow:approve ...); the Stop hook lets that turn end.',
@@ -297,7 +298,7 @@ export function branchFeature(project, branch) {
 
 /**
  * The loop (one feature per run, on its branch): what is left before the agent may end its turn
- * (the feature, then a progress entry). Never throws: a broken repository must not trap the agent.
+ * (the feature, a progress entry, the push, then what the extensions ask). Never throws: a broken repository must not trap the agent.
  * @param {Project} project
  * @param {{ session_id?: string }} input the Stop hook's JSON
  * @returns {string | null} null when it may stop
@@ -309,10 +310,23 @@ export function stopReason(project, input) {
     if (prompt?.session === (input.session_id ?? '') && prompt.human) return null;
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
     if (!id) return null;
-    return loopReason(project, input, id) ?? progressReason(project, input, id) ?? pushReason(project, input, id);
+    return loopReason(project, input, id) ?? progressReason(project, input, id) ?? pushReason(project, input, id)
+      ?? extensionStopReason(project, input, id);
   } catch {
     return null;
   }
+}
+
+/** What an extension this project uses still asks for before the agent stops (its stop hook), or null. */
+function extensionStopReason(project, input, id) {
+  const exts = withHook(project, 'stop');
+  if (!exts.length) return null;
+  const done = exitCodeFor(featureState(project, id, { strict: true }).state) === EXIT.OK;
+  for (const ext of exts) {
+    const reason = ext.stop(project, { id, session: input.session_id ?? '', done });
+    if (reason) return reason;
+  }
+  return null;
 }
 
 /** What is left of the feature, or null when the loop lets the agent stop. */
