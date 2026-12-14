@@ -1,6 +1,6 @@
 # feature-workflow check, written by `fw init`. Make "fw check" a required check on the base branch.
 # A project with its own CI can move these steps into it and delete this file. When the done features' AC tests
-# take too long for one job, split them: README, "Parallel CI parts".
+# take too long for one job, split them: feature-workflow's docs/reference.md, "Parallel CI parts".
 name: fw check
 
 on:
