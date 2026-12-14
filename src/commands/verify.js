@@ -3,12 +3,13 @@ import {
   SIGNERS, featureLockProblems, judgeAc, lockHash, parseVerdicts, readLock, readReport, renderReport, unsignedHumanCommits,
   writeReport,
 } from '../lib/approval.js';
+import { calibrationChanges } from '../lib/calibration.js';
 import { EXIT, FwError, UsageError, bullets, print, tail, warn } from '../lib/core.js';
 import { extensionGates, extensionLockProblems, extensionLocks, withHook } from '../lib/extensions.js';
 import { AC_TYPES } from '../lib/schemas.js';
 import { changedSince, commitsSince, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
-import { CONFIG_FILE, DEFAULT_CONFIG, featureIdArg, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
+import { CALIBRATION, CONFIG_FILE, DEFAULT_CONFIG, featureIdArg, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import {
   exitCodeFor, featureState, noteFiles, regressionProblem, regressionScope, regressionTypes, runGates, runRegressions, tampered,
 } from '../lib/state.js';
@@ -253,7 +254,10 @@ export const check = {
     'a report whose commit is not in the branch, or a file the branch changed after that commit. Lists',
     'every evaluator run committed in the branch, failing ones included, for the reviewer.',
     'With .feature-workflow/allowed_signers on the base: fails a commit in this branch that changes a',
-    'lock.json (an approval or a reopen) or a report\'s sign-offs, unless a key in that file signed it.',
+    'lock.json (an approval or a reopen), a report\'s sign-offs or calibration.json (fw overrule), unless a key',
+    'in that file signed it.',
+    'Fails a branch that changes or drops a record of calibration.json the base has (fw overrule only appends),',
+    'and lists each overrule the branch adds.',
     'Base: --base, else origin/<base>, else <base>. Fails when there is none, or it shares no history with',
     'HEAD (a shallow clone: fetch-depth: 0), since the checks above need it; --without-base runs the rest',
     'without them, on purpose (a first commit, a branch with no base yet).',
@@ -327,6 +331,9 @@ export const check = {
           print(`Features approved on ${base} that this branch un-approves or removes (their AC tests no longer run in CI; confirm a human reopened each):`, ...bullets(unapproved));
         }
       }
+      const calibration = calibrationChanges(project, base);
+      problems.push(...calibration.problems);
+      if (calibration.added.length) print('Evaluator verdicts overruled in this branch (confirm each was a human\'s; every later evaluator learns from them):', ...bullets(calibration.added));
       const unsigned = unsignedHumanCommits(project, base, commits, (c) => isHumanCommit(project, c));
       if (unsigned) problems.push(...unsigned);
       else print(`fw check: no ${SIGNERS} on ${base}, so approvals are not checked for signatures.`);
@@ -399,11 +406,15 @@ function resolveBase(project, values, problems) {
   return base;
 }
 
-/** A commit only the human's commands make: it changes a lock.json (a feature's or an extension's), or a report's sign-offs. */
+/**
+ * A commit only the human's commands make: it changes a lock.json (a feature's or an extension's), a report's
+ * sign-offs, or calibration.json (fw overrule).
+ */
 function isHumanCommit(project, commit) {
   const locks = new Set(project.featureIds().map((id) => project.feature(id).lock));
   for (const l of extensionLocks(project)) locks.add(l.path);
   for (const file of commit.files) {
+    if (file === CALIBRATION) return true;
     if (locks.has(file) || (file.startsWith(`${project.featuresDir}/`) && file.endsWith('/lock.json'))) return true;
     if (file.startsWith(`${project.featuresDir}/`) && file.endsWith('/report.json')) {
       // a sign-off added or changed, or kept for another verified commit; a new fw verify drops them, needing no human

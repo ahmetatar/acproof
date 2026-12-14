@@ -1,5 +1,5 @@
 {
   "name": "feature-workflow",
-  "version": "6.1.0",
+  "version": "6.2.0",
   "description": "Plan features, lock their acceptance criteria and tests before code, build each in a loop on its own branch, and let an independent evaluator agent decide when it is done."
 }

@@ -18,6 +18,9 @@ import { ID_PATTERN, tmd, tmdConfig } from './schemas.js';
 /** The workflow's settings file, relative to the repository root. Its presence means the workflow is set up. */
 export const CONFIG_FILE = '.feature-workflow/config.json';
 
+/** The verdicts a human found wrong, which every later evaluator reads (calibration.js). Only fw overrule writes it. */
+export const CALIBRATION = '.feature-workflow/calibration.json';
+
 /** Every setting config.json can have, with the value it has when config.json leaves it out. */
 export const DEFAULT_CONFIG = Object.freeze({
   base: 'main',

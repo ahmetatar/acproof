@@ -99,6 +99,7 @@ Typed in the Claude Code session. The agent cannot run them.
 | `/feature-workflow:approve <id>` | check the tests fail, then lock the spec and tests |
 | `/feature-workflow:reopen <id>` | unlock a spec to change it |
 | `/feature-workflow:signoff <id> <AC> --note "..."` | sign off a manual AC |
+| `/feature-workflow:overrule <id> <AC> --verdict <pass\|fail> --note "..."` | record an evaluator verdict you found wrong; every later evaluator learns from it |
 
 The same `fw` commands work in a terminal.
 
@@ -130,7 +131,7 @@ fw ext add ui
 | `new <id>` | create `feature/<id>` and the feature folder |
 | `card <kind>` | the format of PLAN.md, spec.md, tasks.md or progress.md, with an example |
 | `lint [<id>...]` | check the documents' structure, by line and column |
-| `approve`, `reopen`, `signoff` | human only (see above) |
+| `approve`, `reopen`, `signoff`, `overrule` | human only (see above) |
 | `start <id>` | switch to `feature/<id>` and print its state |
 | `gates [<id>]` | run the gates (and, with an id, the AC tests that passed last time) |
 | `verify <id>` | run the gates and AC tests on this commit; write the report |

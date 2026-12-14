@@ -1,5 +1,6 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { protectedPaths } from '../lib/approval.js';
+import { correctionsNote } from '../lib/calibration.js';
 import { EXIT, FwError, UsageError, bullets, print, table } from '../lib/core.js';
 import {
   MARKETPLACE, NAME, VERSION, allExtensions, installHint, installedExtensions, packageSpec, pluginName,
@@ -10,7 +11,8 @@ import { CONFIG_FILE, Project, findProject, loadProject } from '../lib/project.j
 /**
  * Commands about extensions (extensions.js):
  *   fw ext    list the installed extensions, turn one on or off in this project, name what CI installs
- *   fw notes  what the project's extensions add to an agent's or a skill's instructions
+ *   fw notes  what the project's extensions add to an agent's or a skill's instructions (and the human's overrules,
+ *             to the evaluator's)
  */
 
 // ── fw ext ───────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -174,8 +176,10 @@ export const notes = {
   usage: 'fw notes <skill or agent>',
   description: [
     'The skills and agents run it (fw notes evaluator, fw notes implement ...) and follow what it prints',
-    'as part of their own instructions. It comes from the installed extensions, never from the project\'s files.',
-    'Prints nothing to add when no extension the project uses has notes for it.',
+    'as part of their own instructions. It comes from the installed extensions, never from the project\'s files,',
+    'except for the evaluator: it also gets the verdicts a human overruled (fw overrule), from',
+    '.feature-workflow/calibration.json, which only fw overrule writes.',
+    'Prints nothing to add when no extension the project uses has notes for it (and, for the evaluator, no overrule).',
   ],
   options: {},
   run({ positionals, cwd }) {
@@ -183,6 +187,8 @@ export const notes = {
     if (!name || rest.length || !/^[a-z][a-z-]*$/.test(name)) throw new UsageError(`one skill or agent name is needed. Usage: ${this.usage}`);
     const project = loadProject(cwd);
     const parts = project.extensions.filter((e) => e.notes[name]).map((e) => `## The ${e.name} extension\n\n${e.notes[name].trim()}`);
+    const corrections = name === 'evaluator' ? correctionsNote(project) : null;
+    if (corrections) parts.push(corrections);
     print(parts.length ? parts.join('\n\n') : `No extension this project uses adds to ${name}.`);
     return EXIT.OK;
   },

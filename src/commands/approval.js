@@ -1,11 +1,12 @@
 import { rmSync } from 'node:fs';
 import { commitHuman, filesToLock, hashFile, readLock, readReport, requireSigningSetup, writeLock, writeReport } from '../lib/approval.js';
 import { EXIT, FwError, print, tail, warn } from '../lib/core.js';
+import { activeOverrules, appendRecord, readCalibration } from '../lib/calibration.js';
 import { automatedAcs } from '../lib/docs.js';
 import { extensionStates } from '../lib/extensions.js';
-import { userName } from '../lib/git.js';
+import { dirtyPaths, userName } from '../lib/git.js';
 import { recordWrites } from '../lib/guard.js';
-import { loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
+import { CALIBRATION, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import { exitCodeFor, featureState, runGates } from '../lib/state.js';
 import { requireRoots, snapshotRoots } from '../lib/testroots.js';
 
@@ -15,6 +16,7 @@ import { requireRoots, snapshotRoots } from '../lib/testroots.js';
  *   fw approve  lock a spec's done criteria
  *   fw reopen   unlock an approved spec
  *   fw signoff  sign off an AC the report marks needs-human
+ *   fw overrule record an evaluator verdict the human found wrong, for later evaluators (calibration.js)
  */
 
 // ── fw approve ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -228,5 +230,93 @@ export const signoff = {
     const after = featureState(project, id, { strict: true }).state;
     print(`Signed off ${id} ${acId}${commit ? ` in ${commit.slice(0, 12)}` : ''}. ${id}: ${after}`);
     return exitCodeFor(after);
+  },
+};
+
+// ── fw overrule ──────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * fw overrule <id> <AC-NN> --verdict pass|fail --note "...": records that a human found the evaluator's verdict wrong,
+ * in calibration.json, and commits it; every later evaluator reads it (fw notes evaluator). --retire takes the AC's
+ * overrules back. Changes no verdict and no state.
+ */
+export const overrule = {
+  name: 'overrule',
+  summary: 'Human only: record an evaluator verdict you found wrong, for every later evaluator to learn from',
+  usage: 'fw overrule <id> <AC-NN> --verdict <pass|fail> --note "<what you saw>"  |  fw overrule <id> <AC-NN> --retire --note "<why>"',
+  description: [
+    'For an AC the evaluator judged in the committed report, when you found its verdict wrong: it passed',
+    'behaviour that does not work, or failed behaviour that does. Appends the evaluator\'s verdict and reason,',
+    'yours and your note to .feature-workflow/calibration.json and commits it (signed, when',
+    '.feature-workflow/allowed_signers exists). Every later evaluator gets the overrules as examples',
+    '(fw notes evaluator), so write the note as what the evaluator should have checked.',
+    'It changes no verdict: the report and the feature\'s state stay as they are. To have the code fixed, ask',
+    'for changes in the PR; if the AC test passes while the behaviour is wrong, the test does not prove the',
+    'AC: fw reopen <id>.',
+    '--retire: the AC\'s overrules are no longer shown (a lesson moved into the plugin\'s evaluator, or one',
+    'that no longer holds). The records stay in the file; fw check fails a branch that changes or drops one.',
+    'The agent cannot run this command (the hook blocks it).',
+  ],
+  options: {
+    verdict: { type: 'string', description: 'the verdict the evaluator should have given: pass or fail' },
+    note: { type: 'string', description: 'what you checked and saw, or with --retire why (required)' },
+    retire: { type: 'boolean', description: 'stop showing this AC\'s overrules to the evaluator' },
+  },
+  run({ positionals, values, cwd }) {
+    const project = loadProject(cwd);
+    const id = requireFeatureId(positionals, this.usage);
+    const acId = positionals[1];
+    if (!acId) throw new FwError(`an AC id is needed. Usage: ${this.usage}`, EXIT.USAGE);
+    const note = values.note?.trim();
+    if (!note) throw new FwError(`--note is required: ${values.retire ? 'say why' : 'say what you checked and saw'}.`, EXIT.USAGE);
+    if (values.retire && values.verdict) throw new FwError('--retire takes no --verdict.', EXIT.USAGE);
+    if (!values.retire && !['pass', 'fail'].includes(values.verdict)) throw new FwError('--verdict pass or --verdict fail is needed.', EXIT.USAGE);
+    const at = new Date().toISOString();
+    const by = userName(project.root);
+
+    if (values.retire) {
+      if (!activeOverrules(readCalibration(project)).some((r) => r.feature === id && r.ac === acId)) {
+        throw new FwError(`${id} ${acId} has no overrule the evaluator is shown; nothing to retire.`);
+      }
+      requireSigningSetup(project);
+      appendRecord(project, { kind: 'retire', feature: id, ac: acId, note, by, at });
+      const commit = commitHuman(project, [CALIBRATION], `Retire the overrules of ${id} ${acId}`);
+      print(`Retired the overrules of ${id} ${acId}${commit ? ` in ${commit.slice(0, 12)}` : ''}: the evaluator no longer gets them.`);
+      return EXIT.OK;
+    }
+
+    const f = project.feature(id);
+    if (dirtyPaths(project.root).some((p) => p === f.report)) throw new FwError(`${f.report} is not committed: overrule a verdict of a committed report.`);
+    const report = readReport(project, id);
+    if (!report) throw new FwError(`${id} has no report; nothing to overrule.`);
+    if (!report.evaluator?.ran) throw new FwError(`the evaluator has not judged ${id}'s report (fw verify, then the evaluator); nothing to overrule.`);
+    const ac = report.acs.find((a) => a.id === acId);
+    if (!ac) throw new FwError(`${acId} is not in ${id}'s report.`);
+    if (ac.type === 'manual') throw new FwError(`${acId} is manual: its verdict is a human's (fw signoff), not the evaluator's.`);
+    if (ac.code !== 0) throw new FwError(`${acId}'s test failed (exit ${ac.code}): that verdict is the test's, not the evaluator's.`);
+    if (ac.verdict === values.verdict) throw new FwError(`the evaluator already said ${ac.verdict} for ${acId}; nothing to overrule.`);
+
+    requireSigningSetup(project);
+    appendRecord(project, {
+      kind: 'overrule',
+      feature: id,
+      ac: acId,
+      title: ac.title,
+      type: ac.type,
+      commit: report.commit,
+      evaluator: { verdict: ac.verdict, reason: ac.reason, at: report.evaluator.at ?? null },
+      human: { verdict: values.verdict, note },
+      by,
+      at,
+    });
+    const commit = commitHuman(project, [CALIBRATION], `Overrule ${id} ${acId}: ${ac.verdict} → ${values.verdict}`);
+    print(
+      `Recorded${commit ? ` in ${commit.slice(0, 12)}` : ''}: the evaluator said ${ac.verdict} for ${id} ${acId}, you found ${values.verdict}.`,
+      'Every later evaluator gets it as an example (fw notes evaluator). The report and the state are unchanged:',
+      values.verdict === 'fail'
+        ? `ask for the fix in the PR; if ${acId}'s test passes while the behaviour is wrong, the test does not prove it: fw reopen ${id}.`
+        : `an AC the evaluator failed stays failed until fw verify and the evaluator run again.`,
+    );
+    return EXIT.OK;
   },
 };

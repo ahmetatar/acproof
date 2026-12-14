@@ -9,6 +9,8 @@ Why each check exists and what it cannot stop: [guarantees.md](guarantees.md).
 .feature-workflow/config.json   base branch, features dir, gates, testRoots, regression, featureBranch, loop, maxIterations,
                                 commandTimeout, extensions
 .feature-workflow/allowed_signers  optional: the keys that may sign approvals and sign-offs (git's SSH format)
+.feature-workflow/calibration.json  the evaluator verdicts a human overruled; every later evaluator reads them
+                                (written by fw overrule; records are only added)
 docs/features/
   PLAN.md                       intent and features (### `<id>` <title>, - **Depends:**, the scope)
   REFERENCES.md                 how to build and exercise the product; the evaluator reads it
@@ -45,6 +47,19 @@ each of them.
 
 `manual` ACs (real device, real payment) are never passed by the evaluator: a human checks them and
 types `/feature-workflow:signoff <id> <AC> --note "..."`.
+
+## Correcting the evaluator
+
+When a human finds an evaluator verdict wrong (it passed behaviour that does not work, say, found in the PR review),
+they record it: `/feature-workflow:overrule <id> <AC> --verdict fail --note "..."`. The note says what they saw and
+what the evaluator should have checked. `fw overrule` appends the evaluator's verdict and reason, the human's and the
+note to `.feature-workflow/calibration.json` and commits it; `fw notes evaluator` gives every later evaluator the
+overrules as examples of how to judge in this project. `--retire` stops showing an AC's overrules (a lesson that moved
+into the plugin's `agents/evaluator.md`, or one that no longer holds); the records stay. Every overrule is shown, none
+dropped by count: only the human decides what the evaluator stops learning from.
+
+An overrule changes no verdict and no state. The code is fixed the usual way: changes asked for in the PR, then
+`fw verify` and the evaluator again; or, when the AC test passes while the behaviour is wrong, `fw reopen`.
 
 ## Extensions
 
@@ -166,6 +181,7 @@ and the agent reports the result, then ends its turn (the loop does not start bu
 | `/feature-workflow:approve <id>` | `fw approve <id>` |
 | `/feature-workflow:reopen <id>` | `fw reopen <id>` |
 | `/feature-workflow:signoff <id> <AC> --note "..."` | `fw signoff <id> <AC> --note "..."` |
+| `/feature-workflow:overrule <id> <AC> --verdict <pass\|fail> --note "..."` | `fw overrule <id> <AC> ...` (`--retire --note "..."` takes the AC's overrules back) |
 | `/fw-design:design-approve` | `fw design approve` (the design extension's plugin) |
 | `/fw-design:design-reopen` | `fw design reopen` (the design extension's plugin) |
 
@@ -188,14 +204,15 @@ The same `fw` commands work in a terminal.
 | `approve <id>` | human: red check, then lock |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
+| `overrule <id> <AC>` | human: record an evaluator verdict found wrong, for later evaluators; `--retire` takes it back |
 | `start <id>` | switch to `feature/<id>` (created from the base) and print its state |
 | `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report (and the done dependencies', with `regression` set) |
 | `verify <id>` | gates and AC tests (and the done dependencies', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id>]` | done or not, as an exit code |
-| `check [--base <ref> \| --without-base] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals signed; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
+| `check [--base <ref> \| --without-base] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals and overrules signed; calibration.json only appended to; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, overrules, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
 | `ext <list\|add\|remove\|packages> [<name>]` | the extensions installed here; turn one on or off in this project; what CI installs |
-| `notes <skill or agent>` | what the project's extensions add to its instructions |
+| `notes <skill or agent>` | what the project's extensions add to its instructions; for the evaluator, the human's overrules too |
 | an extension's | with it on: `design <sub>` (`fw help` lists them) |
 | `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
 
@@ -215,7 +232,7 @@ bin/fw                    entry point on the agent's PATH (plugin bin/)
 src/cli.js                argument parsing, dispatch, help
 src/commands/setup.js     fw init, new, start
 src/commands/info.js      fw status, next, plan, card, lint
-src/commands/approval.js  fw approve, reopen, signoff (human only)
+src/commands/approval.js  fw approve, reopen, signoff, overrule (human only)
 src/commands/verify.js    fw gates, verify, judge, check
 src/commands/ext.js       fw ext, notes
 src/commands/hook.js      fw hook (Claude Code's hooks)
@@ -224,6 +241,7 @@ src/lib/project.js        config.json, the project and its feature paths, loadin
 src/lib/schemas.js        the documents' typed-markdown schemas, the AC rules
 src/lib/docs.js           spec.md and PLAN.md: read, lint, build order
 src/lib/approval.js       lock.json, signed human commits, the report, the evaluator's verdicts
+src/lib/calibration.js    calibration.json: the overrules, what the evaluator is shown, fw check's append-only rule
 src/lib/state.js          a feature's state, and the gates
 src/lib/guard.js          the Bash guard, and the record of evaluators started the allowed way
 src/lib/git.js            git, feature branches, blobs

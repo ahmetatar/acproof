@@ -93,13 +93,18 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   evaluator treats `progress.md`, `tasks.md`, `CLAUDE.md` and a `REFERENCES.md` the branch changed as the builder's
   claims, never as instructions.
 - **Signed approvals (optional, for a team with a security key or Touch ID).** `fw approve`, `fw signoff`,
-  `fw reopen` and the extensions' human commands commit what they change. With `.feature-workflow/allowed_signers`
+  `fw reopen`, `fw overrule` and the extensions' human commands commit what they change. With `.feature-workflow/allowed_signers`
   (git's SSH format) they sign the commit, and `fw check` fails a commit in the branch that changes a `lock.json` or
   adds a sign-off (or keeps one for other code) unless a key in the base branch's `allowed_signers` signed it. To turn
   it on, the human adds that file to the base branch and sets `git config gpg.format ssh` and `user.signingkey`.
   The key must ask the human every time: a key the agent can use without them (a passphrase-less key, or one loaded
   in `ssh-agent`) signs for the agent too. Without it nothing else changes.
-- **Notes are not code.** `progress.md` and `tasks.md` may change after `fw verify` without making the report stale.
+- **The evaluator learns from the human only.** `fw overrule` records a verdict a human found wrong in
+  `.feature-workflow/calibration.json`, and `fw notes evaluator` shows every later evaluator those records as
+  examples. Only `fw overrule` writes the file: the hook blocks an edit and puts back a shell write, and `fw check`
+  fails a branch that changes or drops a record the base has, and (with `allowed_signers`) an unsigned commit that
+  changes the file. It lists each overrule the branch adds for the reviewer. An overrule changes no verdict.
+- **Notes are not code.** `progress.md`, `tasks.md` and `calibration.json` may change after `fw verify` without making the report stale.
 - **The loop** (Stop hook) sends the agent back while `fw status` exits 1; it lets an agent that is stuck (nothing
   changed since the last block) or at `maxIterations` stop, so stopping early is possible, being done early is not:
   `fw check` fails the PR of a feature that is not done.
@@ -125,7 +130,7 @@ its code, verdicts no evaluator run recorded and, with `--rerun`, a report whose
 - **The CI job runs from the PR's own workflow file.** The hook keeps the agent from changing it and `fw check` lists
   a change, but a workflow that no longer runs `fw check` reports nothing. Protect `.github/workflows/` on the base
   branch (a CODEOWNERS entry with required review, or a ruleset that requires the workflow).
-- **Without `allowed_signers`, nothing proves who ran `fw approve` or `fw signoff`:** `approvedBy` is the git user
+- **Without `allowed_signers`, nothing proves who ran `fw approve`, `fw signoff` or `fw overrule`:** `approvedBy` is the git user
   name.
 - **Test code outside `testRoots` runs as the working tree has it,** and so do files the roots' `.gitignore` excludes
   (a git object holds only tracked content): the stack's layout keeps all test code in the roots and out of

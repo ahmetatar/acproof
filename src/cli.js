@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { parseArgs } from 'node:util';
-import { approve, reopen, signoff } from './commands/approval.js';
+import { approve, overrule, reopen, signoff } from './commands/approval.js';
 import { ext, notes } from './commands/ext.js';
 import { hook } from './commands/hook.js';
 import { card, lint, next, plan, status } from './commands/info.js';
@@ -15,7 +15,7 @@ import { takeRunLock } from './lib/testroots.js';
 const GROUPS = [
   ['Plan', [init, plan, next]],
   ['Spec', [newFeature, card, lint]],
-  ['Human only', [approve, reopen, signoff]],
+  ['Human only', [approve, reopen, signoff, overrule]],
   ['Build and verify', [start, gates, verify, status, check]],
   ['Evaluator only', [judge]],
   ['Extensions', [ext, notes]],

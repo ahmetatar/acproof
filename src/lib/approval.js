@@ -7,7 +7,7 @@ import { EXIT, FwError } from './core.js';
 import { withHook } from './extensions.js';
 import { git } from './git.js';
 import { recordWrites } from './guard.js';
-import { CONFIG_FILE } from './project.js';
+import { CALIBRATION, CONFIG_FILE } from './project.js';
 
 /**
  * A feature's done criteria, from the human's approval to the verdicts:
@@ -158,7 +158,7 @@ export function workflowFiles(project) {
 
 /**
  * Every repo-relative path an agent must not write: spec.md and AC tests of approved features, lock and report files,
- * and what the extensions protect; once a feature is approved, or an extension says so,
+ * allowed_signers, calibration.json and what the extensions protect; once a feature is approved, or an extension says so,
  * config.json too (gates, the loop and the extensions live there); once a feature is approved, the CI workflows (the
  * job running fw check). Helpers and fixtures stay writable: fw verify runs the approved ones.
  * @param {Project} project
@@ -185,13 +185,14 @@ export function protectedPaths(project) {
     }
   }
   paths.add(SIGNERS); // who may approve is the human's to say
+  paths.add(CALIBRATION); // what the evaluator learns from is the human's to say
   return paths;
 }
 
 // ── signing ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /*
- * The human's commands (fw approve, signoff, reopen, and the extensions') commit what they change
+ * The human's commands (fw approve, signoff, reopen, overrule, and the extensions') commit what they change
  * themselves. With `.feature-workflow/allowed_signers` (git's SSH allowed-signers format) they sign the commit, and
  * fw check, reading that file from the base branch, fails a branch whose approval or sign-off commit is not signed by
  * one of its keys. The agent can run a command the hook misses, but it cannot sign: the key must ask the human

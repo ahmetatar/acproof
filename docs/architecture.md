@@ -29,7 +29,7 @@ between: the `fw` CLI, the plugin's hooks, skills and agents, and the extensions
 | Skill | `implement` | builds the feature on `feature/<id>` |
 | Skill | `verify` | `fw verify`, then the evaluator |
 | Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs before approval |
-| Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `fw judge` |
+| Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `fw judge`; gets the verdicts a human overruled (`fw overrule`) as examples |
 | CI | `fw check [--rerun <types>] [--regression <types> [--shard k/n]]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), each feature the branch builds done for its code, the gates, reported tests and every done feature's tests pass here; every approval, evaluator run, changed setting and changed file CI, the gates or the evaluator rely on listed; `--shard k/n` splits the regression over parallel jobs where a stack needs it |
 
 ## Overview
@@ -196,7 +196,7 @@ stateDiagram-v2
 | Approved test roots | `fw verify`, `fw gates <id>` | a weakened helper or fixture changing a verdict |
 | Done features' AC tests | `fw check --regression` in CI (in `--shard` parts where slow); `fw verify`, `fw gates <id>` with `regression` set: the fast types of the feature's dependencies in `PLAN.md` | a branch that breaks an earlier feature getting merged |
 | Clean tree, report per commit | `fw verify`, `fw judge`, `fw status` | a verdict for code other than the committed code |
-| PreToolUse hook | every Edit/Write/Bash | edits to locked files and reports, `fw approve/reopen/signoff`, `fw judge` by the builder, `fw verify` by the evaluator |
+| PreToolUse hook | every Edit/Write/Bash | edits to locked files, reports and `calibration.json`, `fw approve/reopen/signoff/overrule`, `fw judge` by the builder, `fw verify` by the evaluator |
 | PostToolUse hook | every Bash | a shell write to a locked file, lock.json, a report, `config.json` or a CI workflow after an approval, Claude Code settings or the plugin, however the command names it; content it put back is flagged, so a commit carrying it cannot be checked out of HEAD and keeps the feature `lock-broken` |
 | Evaluator spawn check | PreToolUse (Agent, SendMessage), SubagentStart | a project agent posing as the evaluator, an evaluator told what to conclude in its prompt (the files the builder writes are claims it checks) |
 | Signed approvals | `fw check`, with `allowed_signers` | an approval or sign-off the human did not sign |

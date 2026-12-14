@@ -3,7 +3,7 @@ import { extensionGates, extensionLockProblems } from './extensions.js';
 import { changedSince } from './git.js';
 import { effectiveVerdict, featureLockProblems, lockHash, readLock, readReport } from './approval.js';
 import { flaggedAtHead } from './guard.js';
-import { CONFIG_FILE, loadPlan, loadSpec } from './project.js';
+import { CALIBRATION, CONFIG_FILE, loadPlan, loadSpec } from './project.js';
 import { AC_TYPES } from './schemas.js';
 import { withApprovedTests } from './testroots.js';
 
@@ -163,14 +163,15 @@ export function tampered(project, id, lock) {
 }
 
 /**
- * The feature's files that are not code: a change to them after fw verify leaves the report valid.
+ * The feature's files that are not code: a change to them after fw verify leaves the report valid. calibration.json
+ * too: an overrule changes what later evaluators read, not the code or this report.
  * @param {Project} project
  * @param {string} id
  * @returns {string[]} repo-relative
  */
 export function noteFiles(project, id) {
   const f = project.feature(id);
-  return [f.report, f.reportMd, f.progress, f.tasks];
+  return [f.report, f.reportMd, f.progress, f.tasks, CALIBRATION];
 }
 
 /**

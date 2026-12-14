@@ -9,7 +9,7 @@ import {
   EVALUATOR, checkBash, isEvaluatorAddress, isStartedEvaluator, recordSpawn, recordStart, snapshotBash, spawnProblem,
 } from '../lib/guard.js';
 import { harnessEditProblem } from '../lib/harness.js';
-import { CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
+import { CALIBRATION, CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 import { runningFw, swapPending } from '../lib/testroots.js';
 
@@ -27,7 +27,7 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 /** The tools that write a Markdown file: after them, the workflow's documents are checked. */
 const DOC_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 /** The core's commands only a human runs; the extensions add theirs (humanCommands in extension.js). */
-const CORE_HUMAN = ['approve', 'reopen', 'signoff'];
+const CORE_HUMAN = ['approve', 'reopen', 'signoff', 'overrule'];
 const RUNS_VERIFY = /\b(?:fw|feature-workflow|fw\.js)\s+verify\b/;
 const RUNS_JUDGE = /\b(?:fw|feature-workflow|fw\.js)\s+judge\b/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
@@ -70,7 +70,7 @@ export const hook = {
   usage: 'fw hook',
   description: [
     'Blocks (exit 2) an agent that edits a locked file, lock.json or a report, or that runs',
-    'fw approve, fw reopen, fw signoff or an extension\'s human command (fw ext list); fw judge outside',
+    'fw approve, fw reopen, fw signoff, fw overrule or an extension\'s human command (fw ext list); fw judge outside',
     'the evaluator agent; fw verify inside it. Also the files an extension locks; once a feature is',
     'approved (or an extension locks it), config.json. Where the workflow cannot load (config.json',
     'broken, an extension it names missing), it blocks every tool call until a human fixes that.',
@@ -280,6 +280,7 @@ function lockedMessage(project, rel) {
   }
   if (rel.startsWith(`${WORKFLOWS_DIR}/`)) return `${rel} runs fw check in CI: once a feature is approved, only the human changes the CI workflows. Stop and ask them.`;
   if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked once a feature is approved, or an extension locks it (gates, the loop and the extensions live there): ask the human to change it.`;
+  if (rel === CALIBRATION) return `${rel} holds the verdicts a human overruled, which the evaluator learns from: only the human adds to it (/feature-workflow:overrule).`;
   return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
 }
 

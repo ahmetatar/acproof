@@ -15,7 +15,8 @@ You are given a feature id. Read `<features-dir>/<id>/spec.md` (approved and loc
 existed), `<features-dir>/REFERENCES.md`, `<features-dir>/<id>/report.json` (the gate and AC test runs
 `fw verify` just made on this commit), every AC test file, and the Shortcuts the builder listed in
 `<features-dir>/<id>/progress.md`. `fw status <id>` must say `unevaluated`. Run `fw notes evaluator`: what the
-extensions this project uses add to these instructions (driving its screens, its design tokens) is part of them.
+extensions this project uses add to these instructions (driving its screens, its design tokens) is part of them, and
+its corrections are verdicts a human found wrong in this project: weigh them like the examples below.
 The AC tests ran with the test roots as approved, listed under `tests` in report.json: read a helper or fixture
 as it ran with `git show <object>:<path inside the root>` (for a file root, `git show <object>`), not from the working tree.
 
