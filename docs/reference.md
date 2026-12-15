@@ -105,8 +105,8 @@ unattended runs.
 - **Keeps going.** While `fw status <id>` exits 1, the Stop hook sends the agent back with what is left (and any
   uncommitted tracked changes) instead of letting it end its turn.
 - **Lets it stop** when the feature is done or waits on a human (exit 2), when nothing changed since the last block
-  (a stuck agent writes what it needs under "Blocked on" in `progress.md`), or after `maxIterations` blocks in one
-  session (default 10).
+  (a stuck agent writes what it needs under "Blocked on" in `progress.md`), or after `maxIterations` blocks on one
+  feature in one session (default 10).
 - **Sessions.** Each session starts from `progress.md` and `git log`, and ends with an entry there and a commit;
   lessons for the whole project go into its `CLAUDE.md`. When the loop would let the agent stop but the session
   committed work and no commit touched `progress.md`, the Stop hook asks for the entry, once per commit (the
@@ -121,6 +121,29 @@ unattended runs.
   branch for the reviewer. A history rewritten after `fw verify` drops the report's commit from the branch, and
   `fw check` then fails it until a new `fw verify` and evaluator run.
 - **Off** with `"loop": false` in `config.json`, or `FW_LOOP=0 claude` for one interactive session.
+
+## Phases
+
+A feature's phase is 0 when it depends on nothing, else one more than the highest phase it depends on (`fw plan`
+prints it). The features of one phase never depend on each other, so one session can build them one after the other,
+each on its own branch, with the human there once before and once after:
+
+1. "write the specs for phase 0": the spec skill for each feature, each spec and its tests committed on its branch.
+2. `/feature-workflow:approve --phase 0`: the human reads them and approves every draft of the phase. It switches to
+   each branch for it and back, so the working tree must be clean; one not approved does not stop the others.
+3. "build phase 0": the agent runs `fw start --phase 0`, which opens a phase run and switches to the first feature
+   of the phase it can move on. The Stop hook keeps it on that feature as for one feature (done, pushed, its PR),
+   then sends it on to the next one it can move on (`fw status --phase 0` reads each feature on its own branch).
+   While an extension waits on something that wakes the agent, such as `fw pr wait` on the PR's CI, the run does not
+   move on: the agent ends its turn, and once the wait ends (green, fixed, or handed to the human) the run goes on.
+4. The human reviews and merges the PRs; then phase 1.
+
+The run ends, and the agent may stop, when no other feature of the phase is left that the agent can move on (each is
+done or waits on a human), when nothing changed since the last move (no branch got a commit, the working tree is the
+same), or after `maxIterations` moves. A feature the loop lets go unfinished (its own `maxIterations`, or no change)
+is left for the human, and the run moves on. Nothing is lost: the work is committed and `progress.md` says where each
+stopped; "build phase 0" again picks up from there. The run belongs to the session that stops first after
+`fw start --phase`; `maxIterations` is counted per feature, so a session that builds a phase gets it for each.
 
 ## Parallel CI parts
 
@@ -178,7 +201,7 @@ and the agent reports the result, then ends its turn (the loop does not start bu
 
 | Slash command | Runs |
 |---|---|
-| `/feature-workflow:approve <id>` | `fw approve <id>` |
+| `/feature-workflow:approve <id>` | `fw approve <id>` (`--phase <n>`: `fw approve --phase <n>`) |
 | `/feature-workflow:reopen <id>` | `fw reopen <id>` |
 | `/feature-workflow:signoff <id> <AC> --note "..."` | `fw signoff <id> <AC> --note "..."` |
 | `/feature-workflow:overrule <id> <AC> --verdict <pass\|fail> --note "..."` | `fw overrule <id> <AC> ...` (`--retire --note "..."` takes the AC's overrules back) |
@@ -196,20 +219,20 @@ The same `fw` commands work in a terminal.
 | Command | Does |
 |---|---|
 | `init` | create config, PLAN.md, REFERENCES.md and the CI job `.github/workflows/ci.fw.yml` |
-| `plan` | check PLAN.md (ids, dependencies, cycles); print the build order and states |
+| `plan` | check PLAN.md (ids, dependencies, cycles); print the build order, each feature's phase and state |
 | `next` | features whose dependencies are done, and what each needs |
 | `new <id>` | switch to `feature/<id>` (created from the base), feature folder from the templates |
 | `card <kind>` | the format of PLAN.md, spec.md, tasks.md, progress.md or an extension's document, with an example |
 | `lint [<id>...]` | structure of PLAN.md, specs, tasks.md and progress.md, by line and column, and the extensions' spec rules |
-| `approve <id>` | human: red check, then lock |
+| `approve <id>` | human: red check, then lock; `--phase <n>`: every draft of the phase, each on its branch |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
 | `overrule <id> <AC>` | human: record an evaluator verdict found wrong, for later evaluators; `--retire` takes it back |
-| `start <id>` | switch to `feature/<id>` (created from the base) and print its state |
+| `start <id> \| --phase <n>` | switch to `feature/<id>` (created from the base) and print its state; `--phase`: open a phase run on its first feature the agent can move on |
 | `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report (and the done dependencies', with `regression` set) |
 | `verify <id>` | gates and AC tests (and the done dependencies', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
-| `status [<id>]` | done or not, as an exit code |
+| `status [<id> \| --phase <n>]` | done or not, as an exit code; `--phase`: every feature of the phase, each read on its branch |
 | `check [--base <ref> \| --without-base] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals and overrules signed; calibration.json only appended to; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, overrules, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
 | `ext <list\|add\|remove\|packages> [<name>]` | the extensions installed here; turn one on or off in this project; what CI installs |
 | `notes <skill or agent>` | what the project's extensions add to its instructions; for the evaluator, the human's overrules too |

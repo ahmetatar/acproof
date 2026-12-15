@@ -1,9 +1,10 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { EXIT, FwError, bullets, print, renderTemplate } from '../lib/core.js';
+import { EXIT, FwError, UsageError, bullets, print, renderTemplate } from '../lib/core.js';
 import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature } from '../lib/git.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
-import { NEXT_ACTION, featureState } from '../lib/state.js';
+import { openPhaseRun, phaseArg, phaseStates } from '../lib/phase.js';
+import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
 /**
  * Commands that set things up:
@@ -165,22 +166,52 @@ function dependencyNote(project, plan, id) {
   ];
 }
 
+/** fw start --phase <n>: opens the phase run and switches to its first feature the agent can move on. */
+function startPhase(project, n) {
+  const rows = phaseStates(project, n);
+  const next = rows.find((r) => exitCodeFor(r.state) === EXIT.NOT_DONE);
+  if (!next) {
+    print(`Phase ${n}: nothing the agent can move on.`, ...rows.map((r) => `  ${r.id}: ${r.state}`));
+    return rows.every((r) => r.state === 'done') ? EXIT.OK : EXIT.NEEDS_HUMAN;
+  }
+  openPhaseRun(project, n);
+  const { branch, action } = switchToFeature(project, next.id);
+  print(
+    `Phase ${n} run started: ${rows.map((r) => `${r.id} (${r.state})`).join(', ')}.`,
+    `${BRANCH_ACTION[action]} ${branch}.`,
+    `${next.id}: ${next.state.toUpperCase()}`,
+    ...bullets(next.reasons),
+    `Next: ${NEXT_ACTION[next.state].replaceAll('<id>', next.id)}. Once it is done the Stop hook sends you on to the next.`,
+  );
+  return EXIT.OK;
+}
+
 // ── fw start ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** fw start <id>: switches to the feature's branch (creating it from the base) and prints its state. */
 export const start = {
   name: 'start',
-  summary: "Switch to a feature's branch (creating it from the base) and say what it needs",
-  usage: 'fw start <id>',
+  summary: "Switch to a feature's branch (creating it from the base) and say what it needs; --phase: build a phase",
+  usage: 'fw start <id> | fw start --phase <n>',
   description: [
     'One feature is built on one branch, feature/<id> (featureBranch in config.json): the spec, the',
     'build and the PR share it, and the Stop hook keeps the agent working only there.',
     'Switches to it, or creates it from the base branch. fw new does the same for a new feature.',
     'Uncommitted changes come along, as with git switch; git refuses when they would be overwritten.',
+    'With --phase <n>: starts a phase run. Switches to the first feature of the phase the agent can',
+    'move on (fw status --phase <n>); once a feature lets the agent stop, the Stop hook sends it on to',
+    'the next, until none is left, nothing changed since the last move, or maxIterations moves.',
+    'Exits 2 when no feature of the phase can be moved on by the agent (each is done or waits on a human).',
   ],
-  options: {},
-  run({ positionals, cwd }) {
+  options: {
+    phase: { type: 'string', description: 'start a phase run on the first feature of the phase the agent can move on' },
+  },
+  run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
+    if (values.phase !== undefined) {
+      if (positionals.length) throw new UsageError(`an id or --phase, not both. Usage: ${this.usage}`);
+      return startPhase(project, phaseArg(values.phase));
+    }
     const id = requireFeatureId(positionals, this.usage);
     const planned = loadPlan(project)?.features.some((f) => f.id === id);
     if (!planned && !project.featureIds().includes(id)) throw new FwError(`${id} is neither in ${project.planPath} nor a feature with a spec.`);

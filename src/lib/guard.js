@@ -42,7 +42,7 @@ import { findProject } from './project.js';
  * "permissions" is put back, and the plugin's own files, put back (or, in a git checkout of the plugin, reported).
  */
 
-const LEDGER = 'fw-written.json';
+export const LEDGER = 'fw-written.json';
 const KEEP = 20;
 const KEEP_FLAGGED = 50;
 const DAY = 24 * 60 * 60 * 1000;

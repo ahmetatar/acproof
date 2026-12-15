@@ -12,4 +12,4 @@ description: 'Turn what the user wants to build into PLAN.md: the intent, the fe
    The skeleton, gates and `REFERENCES.md` come from setup (setup skill), not from a feature: in a project without code, run setup first. Put the end-to-end flows across features in a last feature that depends on them.
 3. Add no feature the intent does not ask for. Anything you think is missing is a question for the human, not a feature.
 4. Run `fw plan` until it is clean. Show the human the order and ask the open questions; their answers go into the plan.
-5. What next: `fw next`. Features listed together do not depend on each other and can be built in parallel.
+5. What next: `fw next`. Features listed together do not depend on each other and can be built in parallel. `fw plan` also prints each feature's phase (its dependency level): the human can take a whole phase at once: its specs (spec skill), `/feature-workflow:approve --phase <n>`, then "build phase <n>" (implement skill).

@@ -155,6 +155,7 @@ function overview(cwd) {
     '  write PLAN.md → fw plan → fw next',
     '  fw new <id> (on feature/<id>) → spec + AC tests → fw lint <id> → (human) fw approve <id> → commit',
     '  fw start <id> → fw gates <id> → implement → commit → fw verify <id> → evaluator agent: fw judge <id> → fw status <id> (exit 0 = done)',
+    '  a phase (fw plan): specs → (human) fw approve --phase <n> → fw start --phase <n> → each feature as above; the Stop hook moves on',
     '',
     'Exit codes: 0 ok/done, 1 not done or failed, 2 needs a human, 64 usage error.',
     'Run "fw help <command>" or "fw <command> --help" for details.',

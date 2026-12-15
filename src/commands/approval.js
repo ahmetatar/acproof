@@ -1,11 +1,12 @@
 import { rmSync } from 'node:fs';
 import { commitHuman, filesToLock, hashFile, readLock, readReport, requireSigningSetup, writeLock, writeReport } from '../lib/approval.js';
-import { EXIT, FwError, print, tail, warn } from '../lib/core.js';
+import { EXIT, FwError, UsageError, print, tail, warn } from '../lib/core.js';
 import { activeOverrules, appendRecord, readCalibration } from '../lib/calibration.js';
 import { automatedAcs } from '../lib/docs.js';
 import { extensionStates } from '../lib/extensions.js';
-import { dirtyPaths, userName } from '../lib/git.js';
+import { currentBranch, dirtyPaths, git, userName } from '../lib/git.js';
 import { recordWrites } from '../lib/guard.js';
+import { featureRef, phaseArg, phaseFeatures } from '../lib/phase.js';
 import { CALIBRATION, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import { exitCodeFor, featureState, runGates } from '../lib/state.js';
 import { requireRoots, snapshotRoots } from '../lib/testroots.js';
@@ -26,7 +27,7 @@ export const approve = {
   name: 'approve',
   runLock: () => true,
   summary: 'Human only: approve a spec and lock its done criteria',
-  usage: 'fw approve <id> [--allow-green <AC-01,AC-02|all>]',
+  usage: 'fw approve <id> [--allow-green <AC-01,AC-02|all>] | fw approve --phase <n>',
   description: [
     'Lints the spec, then runs every automated AC test. Each must FAIL: a test that passes',
     'before the feature exists does not prove the feature. Read the failure output: it should',
@@ -42,97 +43,160 @@ export const approve = {
     '(adding one does not).',
     'Commits spec.md, lock.json and the test roots, so the approved roots are in the history (fw',
     'verify reads them from there); signed, when .feature-workflow/allowed_signers exists.',
+    'With --phase <n>: approves, one after the other, each feature of that phase of the plan (fw plan)',
+    'that is a draft on its branch, switching to the branch for it and back afterwards. Needs a clean',
+    'working tree. One that is not approved does not stop the others; it exits 1 when any is not.',
     'The agent cannot run this command (the hook blocks it).',
   ],
   options: {
     'allow-green': { type: 'string', description: 'ACs whose test may already pass (an existing behaviour that is re-specified)' },
+    phase: { type: 'string', description: 'approve every draft of this phase, each on its branch' },
   },
   run({ positionals, values, cwd }) {
-    const project = loadProject(cwd);
-    const id = requireFeatureId(positionals, this.usage);
-    const { spec } = loadSpec(project, id);
-    requireCleanSpec(project, id, spec);
-    requireSigningSetup(project);
-    const waiting = extensionStates(project).find((e) => !e.ready);
-    if (waiting) {
-      throw new FwError(`${waiting.label} is ${waiting.state}: ${waiting.next}. A feature is approved only on top of it.`, EXIT.NEEDS_HUMAN);
+    if (values.phase !== undefined) {
+      if (positionals.length || values['allow-green'] !== undefined) throw new UsageError(`--phase takes no id and no --allow-green. Usage: ${this.usage}`);
+      return approvePhase(cwd, phaseArg(values.phase));
     }
-
-    const allowGreen = parseAllowGreen(values['allow-green'], spec);
-    const files = filesToLock(project, id, spec);
-    const missing = files.filter((f) => !project.exists(f));
-    if (missing.length) throw new FwError(`files to lock do not exist yet: ${missing.join(', ')}`);
-    const roots = requireRoots(project, spec);
-    const tests = snapshotRoots(project, roots);
-
-    const red = {};
-    const unexpectedGreen = [];
-    const broken = [];
-    for (const ac of automatedAcs(spec)) {
-      print(`Running ${ac.id}: ${ac.run}`);
-      const r = project.run(ac.run);
-      red[ac.id] = r.code;
-      print(indent(tail(r.output, 15)), `→ exit ${r.code}`, '');
-      if (r.code === 0 && !allowGreen.has(ac.id)) unexpectedGreen.push(ac.id);
-      const why = r.timedOut ? 'it ran longer than commandTimeout in config.json and was stopped' : brokenTest(r.code);
-      if (why) broken.push(`${ac.id}: exit ${r.code}, ${why}`);
-    }
-    if (broken.length) {
-      warn(
-        `Not approved: ${broken.length === 1 ? 'an AC test does' : 'AC tests do'} not run:`,
-        ...broken.map((b) => `  - ${b}`),
-        'This is the test or its setup failing, not the missing behaviour: a lock on it would send the agent',
-        'implementing against a test that can never pass. Fix the test or install what it needs, then approve again.',
-      );
-      return EXIT.NOT_DONE;
-    }
-    if (unexpectedGreen.length) {
-      warn(
-        `Not approved: ${unexpectedGreen.join(', ')} already pass${unexpectedGreen.length === 1 ? 'es' : ''}.`,
-        'A test that passes before the feature exists does not prove the feature.',
-        'Fix the test, or pass --allow-green if the behaviour already exists on purpose.',
-      );
-      return EXIT.NOT_DONE;
-    }
-
-    // the gates run on every verification of every feature: one that runs this spec's red AC tests fails them all
-    const failedGates = runGates(project).filter((g) => g.code !== 0);
-    if (failedGates.length) {
-      warn(
-        `Not approved: with ${id}'s AC tests in place, ${failedGates.length === 1 ? 'a gate fails' : 'gates fail'}:`,
-        ...failedGates.map((g) => `  - ${g.command} (exit ${g.code})`),
-        'A gate must not run AC tests: fw runs them (fw verify this feature\'s, "regression" in config.json the done',
-        'features\'). A gate that runs a red AC test fails every feature until this one is built. Narrow the gate to the',
-        'build, lint and unit tests, or, if the base is broken, fix that first.',
-      );
-      return EXIT.NOT_DONE;
-    }
-
-    const after = snapshotRoots(project, roots);
-    const touched = roots.filter((r) => JSON.stringify(after[r]) !== JSON.stringify(tests[r]));
-    if (touched.length) {
-      throw new FwError(`running the AC tests changed files under ${touched.join(', ')}: put test output in an ignored folder (.gitignore), so the approved roots are what gets committed.`);
-    }
-
-    const previous = readLock(project, id);
-    writeLock(project, id, {
-      feature: id,
-      approvedBy: userName(project.root),
-      approvedAt: new Date().toISOString(),
-      files: Object.fromEntries(files.map((f) => [f, hashFile(project, f)])),
-      tests,
-      gates: [...project.config.gates],
-      extensions: project.extensionNames,
-      redExitCodes: red,
-    });
-    const commit = commitHuman(project, [project.feature(id).spec, project.feature(id).lock, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
-    print(
-      `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length} files locked in ${project.feature(id).lock}; test roots recorded: ${Object.keys(tests).join(', ')}.`,
-      `Committed the spec, lock.json and the test roots as approved${commit ? ` in ${commit.slice(0, 12)}` : ''}.`,
-    );
-    return EXIT.OK;
+    return approveFeature(loadProject(cwd), requireFeatureId(positionals, this.usage), values['allow-green']);
   },
 };
+
+/**
+ * fw approve --phase <n>: each draft of the phase approved on its branch; the others listed with their state.
+ * @param {string} cwd
+ * @param {number} n
+ * @returns {number} 0 when every draft was approved
+ */
+function approvePhase(cwd, n) {
+  const project = loadProject(cwd);
+  const ids = phaseFeatures(project, n);
+  const dirty = git(['status', '--porcelain'], project.root);
+  if (dirty) throw new FwError(`fw approve --phase switches branches: commit or stash these first:\n${dirty.split('\n').map((l) => `  ${l}`).join('\n')}`);
+  const start = currentBranch(project.root);
+  const results = [];
+  try {
+    for (const id of ids) {
+      const ref = featureRef(project, id);
+      if (ref !== `${project.config.featureBranch}${id}`) {
+        results.push({ id, outcome: 'skipped: no spec (no branch yet)' });
+        continue;
+      }
+      git(['switch', '-q', ref], project.root);
+      const here = loadProject(project.root);
+      const { state } = featureState(here, id);
+      if (state !== 'draft') {
+        results.push({ id, outcome: `skipped: ${state}` });
+        continue;
+      }
+      print(`── ${id} (${ref})`);
+      let code;
+      try {
+        code = approveFeature(here, id, undefined);
+      } catch (e) {
+        if (!(e instanceof FwError)) throw e;
+        warn(`fw: ${e.message}`);
+        code = e.code;
+      }
+      results.push({ id, outcome: code === EXIT.OK ? 'approved' : 'NOT approved', failed: code !== EXIT.OK });
+      print('');
+    }
+  } finally {
+    if (start && currentBranch(project.root) !== start) git(['switch', '-q', start], project.root);
+  }
+  print(`Phase ${n}:`, ...results.map((r) => `  ${r.id}: ${r.outcome}`));
+  return results.some((r) => r.failed) ? EXIT.NOT_DONE : EXIT.OK;
+}
+
+/**
+ * fw approve <id>.
+ * @param {import('../lib/project.js').Project} project
+ * @param {string} id
+ * @param {string | undefined} allowGreenArg --allow-green
+ * @returns {number}
+ */
+function approveFeature(project, id, allowGreenArg) {
+  const { spec } = loadSpec(project, id);
+  requireCleanSpec(project, id, spec);
+  requireSigningSetup(project);
+  const waiting = extensionStates(project).find((e) => !e.ready);
+  if (waiting) {
+    throw new FwError(`${waiting.label} is ${waiting.state}: ${waiting.next}. A feature is approved only on top of it.`, EXIT.NEEDS_HUMAN);
+  }
+
+  const allowGreen = parseAllowGreen(allowGreenArg, spec);
+  const files = filesToLock(project, id, spec);
+  const missing = files.filter((f) => !project.exists(f));
+  if (missing.length) throw new FwError(`files to lock do not exist yet: ${missing.join(', ')}`);
+  const roots = requireRoots(project, spec);
+  const tests = snapshotRoots(project, roots);
+
+  const red = {};
+  const unexpectedGreen = [];
+  const broken = [];
+  for (const ac of automatedAcs(spec)) {
+    print(`Running ${ac.id}: ${ac.run}`);
+    const r = project.run(ac.run);
+    red[ac.id] = r.code;
+    print(indent(tail(r.output, 15)), `→ exit ${r.code}`, '');
+    if (r.code === 0 && !allowGreen.has(ac.id)) unexpectedGreen.push(ac.id);
+    const why = r.timedOut ? 'it ran longer than commandTimeout in config.json and was stopped' : brokenTest(r.code);
+    if (why) broken.push(`${ac.id}: exit ${r.code}, ${why}`);
+  }
+  if (broken.length) {
+    warn(
+      `Not approved: ${broken.length === 1 ? 'an AC test does' : 'AC tests do'} not run:`,
+      ...broken.map((b) => `  - ${b}`),
+      'This is the test or its setup failing, not the missing behaviour: a lock on it would send the agent',
+      'implementing against a test that can never pass. Fix the test or install what it needs, then approve again.',
+    );
+    return EXIT.NOT_DONE;
+  }
+  if (unexpectedGreen.length) {
+    warn(
+      `Not approved: ${unexpectedGreen.join(', ')} already pass${unexpectedGreen.length === 1 ? 'es' : ''}.`,
+      'A test that passes before the feature exists does not prove the feature.',
+      'Fix the test, or pass --allow-green if the behaviour already exists on purpose.',
+    );
+    return EXIT.NOT_DONE;
+  }
+
+  // the gates run on every verification of every feature: one that runs this spec's red AC tests fails them all
+  const failedGates = runGates(project).filter((g) => g.code !== 0);
+  if (failedGates.length) {
+    warn(
+      `Not approved: with ${id}'s AC tests in place, ${failedGates.length === 1 ? 'a gate fails' : 'gates fail'}:`,
+      ...failedGates.map((g) => `  - ${g.command} (exit ${g.code})`),
+      'A gate must not run AC tests: fw runs them (fw verify this feature\'s, "regression" in config.json the done',
+      'features\'). A gate that runs a red AC test fails every feature until this one is built. Narrow the gate to the',
+      'build, lint and unit tests, or, if the base is broken, fix that first.',
+    );
+    return EXIT.NOT_DONE;
+  }
+
+  const after = snapshotRoots(project, roots);
+  const touched = roots.filter((r) => JSON.stringify(after[r]) !== JSON.stringify(tests[r]));
+  if (touched.length) {
+    throw new FwError(`running the AC tests changed files under ${touched.join(', ')}: put test output in an ignored folder (.gitignore), so the approved roots are what gets committed.`);
+  }
+
+  const previous = readLock(project, id);
+  writeLock(project, id, {
+    feature: id,
+    approvedBy: userName(project.root),
+    approvedAt: new Date().toISOString(),
+    files: Object.fromEntries(files.map((f) => [f, hashFile(project, f)])),
+    tests,
+    gates: [...project.config.gates],
+    extensions: project.extensionNames,
+    redExitCodes: red,
+  });
+  const commit = commitHuman(project, [project.feature(id).spec, project.feature(id).lock, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
+  print(
+    `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length} files locked in ${project.feature(id).lock}; test roots recorded: ${Object.keys(tests).join(', ')}.`,
+    `Committed the spec, lock.json and the test roots as approved${commit ? ` in ${commit.slice(0, 12)}` : ''}.`,
+  );
+  return EXIT.OK;
+}
 
 /**
  * Why an exit code says the test did not run at all, rather than fail an assertion: the shell's codes for a command it

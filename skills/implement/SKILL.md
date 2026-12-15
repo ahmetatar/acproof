@@ -1,6 +1,6 @@
 ---
 name: implement
-description: 'Build an approved feature until fw status says it is done: implement task by task, make the locked AC tests pass, then run fw verify. Use when the user asks to build, implement or continue a feature, or sets a goal to finish one. Triggers: "implement", "build feature", "continue the feature", "next task", "make it pass".'
+description: 'Build an approved feature until fw status says it is done: implement task by task, make the locked AC tests pass, then run fw verify. Use when the user asks to build, implement or continue a feature, or sets a goal to finish one. Also builds a whole phase of the plan. Triggers: "implement", "build feature", "build phase", "continue the feature", "next task", "make it pass".'
 ---
 
 # Implement
@@ -14,8 +14,10 @@ One run builds one feature on its own branch, `feature/<id>` (config `featureBra
 3. Work through `tasks.md` (`fw card tasks`: each task Covers the ACs it serves), one slice at a time; revise the tasks as you learn. Make the locked AC tests pass by building the behaviour, plus unit tests of your own where they help. Commit each slice.
 4. Commit, then verify (verify skill): `fw verify <id>`, then the `feature-workflow:evaluator` agent. Read `report.md` and commit `report.json` and `report.md`, failing or not: the next `fw verify` replaces them and refuses until they are committed. Fix every `fail`, commit, verify again.
 5. Before you end a turn, add an entry at the end of `progress.md` (`## <date> <time>`, then Did, State, Next, Blocked on, Shortcuts; `fw card progress`) and commit it. Never change or delete earlier entries; a correction is a new entry. A lesson that holds for the whole project (a command, a pitfall, a convention) goes into the project's `CLAUDE.md` too, one line, only when a real failure taught it.
-6. Repeat until `fw status <id>` exits 0, or exits 2. On the feature branch the Stop hook sends you back with what is left while it exits 1, up to `maxIterations` times a session.
+6. Repeat until `fw status <id>` exits 0, or exits 2. On the feature branch the Stop hook sends you back with what is left while it exits 1, up to `maxIterations` times per feature in a session.
 7. Done: push the branch (the Stop hook keeps you going until HEAD is pushed), open its PR, and tell the human it is ready for review. What happens to the PR is the team's process, not this workflow's, unless `fw notes implement` says more; `fw check` in CI fails it unless the feature is done for exactly the code in the branch.
+
+A phase ("build phase 0"): `fw start --phase <n>` instead of step 1's `fw start <id>`; it switches to the first feature of the phase you can move on. Steps 1–7 for it; then the Stop hook names the next one (`fw start <next>`), until none is left. At the end, tell the human what each feature of the phase needs (`fw status --phase <n>`).
 
 ## Rules
 

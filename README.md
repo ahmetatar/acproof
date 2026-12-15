@@ -37,6 +37,17 @@ Inside Claude Code the agent runs `fw` with no install. To use `fw` in CI or you
 
 Then review the PR. One feature is one branch, `feature/<id>`, and one PR (spec, tests, `lock.json`, code, report).
 
+Or a whole phase at once (the features of one dependency level, `fw plan` shows them), with you there once before and
+once after:
+
+```
+"write the specs for phase 0"
+/feature-workflow:approve --phase 0
+"build phase 0"                        → the loop takes each feature in turn, one PR each
+```
+
+Details in [docs/reference.md](docs/reference.md#phases).
+
 ## Flow
 
 | Step | Who | Command | Result |

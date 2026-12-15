@@ -10,6 +10,7 @@ import {
 } from '../lib/guard.js';
 import { harnessEditProblem } from '../lib/harness.js';
 import { CALIBRATION, CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
+import { closePhaseRun, phaseRun, phaseStates, savePhaseRun } from '../lib/phase.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 import { runningFw, swapPending } from '../lib/testroots.js';
 
@@ -87,7 +88,10 @@ export const hook = {
     'progress.md, an extension\'s), shows the agent what fw lint finds wrong in it, with line and column.',
     'As the Stop hook (the loop): on a feature branch (feature/<id>), blocks the agent from ending',
     'its turn while fw status <id> exits 1, and tells it what is left. It lets the agent stop when',
-    'nothing changed since the last block, or after maxIterations blocks in one session.',
+    'nothing changed since the last block, or after maxIterations blocks for one feature in one session.',
+    'In a phase run (fw start --phase), it then sends the agent on to the next feature of the phase it',
+    'can move on, until none is left, nothing changed since the last move, or after maxIterations moves.',
+    'While an extension waits on something that wakes the agent (fw pr wait on CI), it does not move on.',
     'When it would let the agent stop, but the agent committed work this session and no commit',
     'touched the feature\'s progress.md, it asks once (per commit) for a progress entry. Once the',
     'feature is done, and the repository has a remote, it asks once (per commit) for HEAD to be pushed.',
@@ -310,12 +314,45 @@ export function stopReason(project, input) {
     const prompt = readJson(gitPath('fw-prompt', project.root));
     if (prompt?.session === (input.session_id ?? '') && prompt.human) return null;
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
-    if (!id) return null;
+    if (!id) return phaseReason(project, input, null);
     return loopReason(project, input, id) ?? progressReason(project, input, id) ?? pushReason(project, input, id)
-      ?? extensionStopReason(project, input, id);
+      ?? extensionStopReason(project, input, id) ?? phaseReason(project, input, id);
   } catch {
     return null;
   }
+}
+
+/**
+ * A phase run (fw start --phase): once the branch's feature lets the agent stop, the next feature of the phase it can
+ * move on. While an extension waits on something (its waiting hook, such as CI on a pull request), it lets the agent
+ * stop and keeps the run as it is: the wait wakes the agent, and the run goes on from there. Ends the run, and lets the agent stop, when no other feature of the phase is left to move on, when nothing
+ * changed since the last move (no branch got a commit, the working tree is the same), or after maxIterations moves.
+ * @param {Project} project
+ * @param {{ session_id?: string }} input
+ * @param {string | null} id the checked-out branch's feature
+ * @returns {string | null}
+ */
+function phaseReason(project, input, id) {
+  const run = phaseRun(project, input.session_id ?? '');
+  if (!run) return null;
+  if (withHook(project, 'waiting').some((e) => e.waiting(project))) return null; // it wakes the agent when it ends: the run goes on then
+  const rows = phaseStates(project, run.phase);
+  const left = rows.filter((r) => r.id !== id && exitCodeFor(r.state) === EXIT.NOT_DONE);
+  const heads = git(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'], project.root);
+  const fingerprint = createHash('sha256').update([heads, git(['status', '--porcelain'], project.root)].join('\0')).digest('hex');
+  const moves = run.moves ?? 0;
+  if (!left.length || run.fingerprint === fingerprint || moves >= project.config.maxIterations) {
+    closePhaseRun(project);
+    return null;
+  }
+  savePhaseRun(project, { ...run, fingerprint, moves: moves + 1 });
+  const next = left[0];
+  return [
+    `PHASE ${run.phase} NOT FINISHED: ${left.map((r) => `${r.id} (${r.state})`).join(', ')} can still be moved on.`,
+    `Next: commit what is left here, then fw start ${next.id} and build it (implement skill).`,
+    'If only a human can move them on, write it under "Blocked on" in their progress.md, commit, and stop again.',
+    `(move ${moves + 1} of ${project.config.maxIterations})`,
+  ].join('\n');
 }
 
 /** What an extension this project uses still asks for before the agent stops (its stop hook), or null. */
@@ -357,10 +394,12 @@ function loopReason(project, input, id) {
     .update([git(['rev-parse', 'HEAD'], project.root), uncommitted, message].join('\0'))
     .digest('hex');
   const last = readJson(file) ?? {};
-  const count = last.session === session ? last.count ?? 0 : 0;
-  if (last.session === session && last.fingerprint === fingerprint) return null; // nothing changed: let it stop
+  const mine = last.session === session;
+  const counts = mine ? last.counts ?? {} : {}; // the cap is per feature: a session may build a phase
+  const count = counts[id] ?? 0;
+  if (mine && last.id === id && last.fingerprint === fingerprint) return null; // nothing changed: let it stop
   if (count >= project.config.maxIterations) return null; // the run's cap
-  writeFileSync(file, `${JSON.stringify({ session, fingerprint, count: count + 1 })}\n`);
+  writeFileSync(file, `${JSON.stringify({ session, id, fingerprint, counts: { ...counts, [id]: count + 1 } })}\n`);
   return `${message}\n(iteration ${count + 1} of ${project.config.maxIterations})`;
 }
 

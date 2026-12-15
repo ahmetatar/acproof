@@ -19,4 +19,6 @@ The ACs in `spec.md` are the only definition of done. After `fw approve` they an
 6. Tell the human the spec is ready for them: they read the ACs and type `/feature-workflow:approve <id>` (it checks every test fails before the feature exists). End your turn there.
 7. `fw approve` commits the spec, `lock.json` and the test roots itself, on the branch: `fw verify` runs the AC tests with the roots from that commit. Building it is the implement skill, on the same branch.
 
+A phase ("the specs for phase 0"): steps 1–5 for each feature `fw plan` lists in it, then commit its spec and tests on its branch before the next `fw new` (which switches branch). Step 6 once, for all: the human types `/feature-workflow:approve --phase <n>`.
+
 Changing an approved spec: only the human unlocks it, with `/feature-workflow:reopen <id>`; then steps 2–6 again.

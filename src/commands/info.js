@@ -1,6 +1,7 @@
 import { EXIT, UsageError, bullets, print, printJson, table, warn } from '../lib/core.js';
-import { buildOrder, isUnwritten, parsePlan, validatePlan } from '../lib/docs.js';
+import { buildOrder, isUnwritten, parsePlan, phases, validatePlan } from '../lib/docs.js';
 import { extensionStates } from '../lib/extensions.js';
+import { phaseArg, phaseStates } from '../lib/phase.js';
 import { documentProblems, featureIdArg, findProject, loadPlan, loadProject } from '../lib/project.js';
 import { KINDS, formatCard } from '../lib/schemas.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
@@ -20,26 +21,58 @@ import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 export const status = {
   name: 'status',
   summary: 'Is the feature done? Exit 0 only when it is: use it as a /goal condition',
-  usage: 'fw status [<id>] [--json]',
+  usage: 'fw status [<id> | --phase <n>] [--json]',
   description: [
     'With an id: done only when every AC passed in a report for exactly the code in the',
     'working tree (only report files may differ), made against the current approval.',
-    'Without an id: every feature in the plan (or every spec) and whether all are done,',
-    'and the state of each extension that has one (fw ext list).',
+    'With --phase: every feature of that phase of the plan (fw plan), each read on its own',
+    'branch as fw status <id> reads it there (the checked-out branch with its uncommitted',
+    'changes, any other at its last commit; the base once the branch is gone).',
+    'Without either: every feature in the plan (or every spec) on this branch and whether all',
+    'are done, and the state of each extension that has one (fw ext list).',
     '',
-    'Exit codes:',
+    'Exit codes (for several features: 0 when all are done, 1 when the agent can move one on, else 2):',
     '  0  done',
     '  1  not done: the agent can move it on (implement, fix, verify again)',
     '  2  needs a human: write or approve the spec, or sign off a manual check',
   ],
   options: {
+    phase: { type: 'string', description: 'the features of this phase, each on its branch' },
     json: { type: 'boolean', description: 'print machine-readable output' },
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
+    if (values.phase !== undefined) {
+      if (positionals.length) throw new UsageError(`an id or --phase, not both. Usage: ${this.usage}`);
+      return phaseStatus(project, phaseArg(values.phase), values.json);
+    }
     return positionals[0] ? one(project, featureIdArg(positionals[0]), values.json) : all(project, values.json);
   },
 };
+
+/** The exit code of several features: 0 when all are done, 1 when the agent can move one on, else 2. */
+function overallCode(rows) {
+  if (rows.every((r) => r.state === 'done')) return EXIT.OK;
+  return rows.some((r) => exitCodeFor(r.state) === EXIT.NOT_DONE) ? EXIT.NOT_DONE : EXIT.NEEDS_HUMAN;
+}
+
+/** fw status --phase <n>: each feature of the phase, on its branch. */
+function phaseStatus(project, n, json) {
+  const rows = phaseStates(project, n);
+  const code = overallCode(rows);
+  if (json) {
+    printJson({ phase: n, done: code === EXIT.OK, features: rows });
+    return code;
+  }
+  print(...table([['FEATURE', 'STATE', 'READ ON'], ...rows.map((r) => [r.id, r.state, r.ref ?? '—'])]));
+  const open = rows.filter((r) => r.state !== 'done');
+  if (open.length) {
+    print('');
+    for (const r of open) print(`${r.id}: ${NEXT_ACTION[r.state].replaceAll('<id>', r.id)}`, ...bullets(r.reasons));
+  }
+  print('', code === EXIT.OK ? `Phase ${n} done.` : `Phase ${n}: ${rows.length - open.length}/${rows.length} done.`);
+  return code;
+}
 
 /** fw status <id>: one feature's state, reasons and next step. */
 function one(project, id, json) {
@@ -60,9 +93,7 @@ function all(project, json) {
   const ids = plan ? buildOrder(plan).map((f) => f.id) : project.featureIds();
   const rows = ids.map((id) => ({ id, ...featureState(project, id) }));
   const extensions = extensionStates(project);
-  const code = rows.every((r) => r.state === 'done')
-    ? EXIT.OK
-    : rows.some((r) => exitCodeFor(r.state) === EXIT.NOT_DONE) ? EXIT.NOT_DONE : EXIT.NEEDS_HUMAN;
+  const code = overallCode(rows);
   if (json) {
     const states = Object.fromEntries(extensions.map((e) => [e.name, e.state]));
     printJson({ done: code === EXIT.OK, ...(extensions.length ? { extensions: states } : {}), features: rows });
@@ -133,10 +164,13 @@ export const next = {
 /** fw plan: checks PLAN.md and lists its features in build order with their state. */
 export const plan = {
   name: 'plan',
-  summary: 'Check PLAN.md and show the build order with each feature\'s state',
+  summary: 'Check PLAN.md and show the build order with each feature\'s phase and state',
   usage: 'fw plan [--json]',
   description: [
     'Checks ids, dependencies and cycles, then lists the features dependencies first.',
+    'A feature\'s phase is 0 when it depends on nothing, else one more than the highest phase it',
+    'depends on: the features of one phase can be built side by side (fw status --phase <n>).',
+    'The state is the one on this branch (fw status --phase reads each feature on its own).',
     'Exits 1 when the plan has problems.',
   ],
   options: {
@@ -155,7 +189,8 @@ export const plan = {
       warn(`${project.planPath} has problems:`, ...bullets(errors.map((e) => located(project.planPath, e))));
       return EXIT.NOT_DONE;
     }
-    const rows = buildOrder(plan).map((f) => ({ ...f, state: featureState(project, f.id).state }));
+    const phase = phases(plan);
+    const rows = buildOrder(plan).map((f) => ({ ...f, phase: phase.get(f.id), state: featureState(project, f.id).state }));
     if (values.json) {
       printJson(rows);
       return EXIT.OK;
@@ -165,8 +200,8 @@ export const plan = {
       return EXIT.OK;
     }
     print(...table([
-      ['#', 'FEATURE', 'STATE', 'DEPENDS ON'],
-      ...rows.map((f, i) => [i + 1, f.id, f.state, f.dependsOn.join(', ') || '—']),
+      ['#', 'PHASE', 'FEATURE', 'STATE', 'DEPENDS ON'],
+      ...rows.map((f, i) => [i + 1, f.phase, f.id, f.state, f.dependsOn.join(', ') || '—']),
     ]));
     return EXIT.OK;
   },

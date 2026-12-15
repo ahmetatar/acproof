@@ -1,6 +1,6 @@
 ---
 description: "Human only: approve a feature's spec (red check, then lock and commit)"
-argument-hint: '<id>'
+argument-hint: '<id> | --phase <n>'
 disable-model-invocation: true
 allowed-tools: Bash(fw approve:*)
 ---

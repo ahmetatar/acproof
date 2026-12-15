@@ -39,6 +39,8 @@ import { FwError } from './core.js';
  *                                it may not yet (a message for the agent), or null. id: the branch's feature; done:
  *                                fw status <id> exits 0. Called on every stop: no network, and it must not trap
  *                                the agent (ask once per commit and session)
+ *   waiting(project)             what it waits on that wakes the agent when it ends (fw pr wait on CI), or null: a
+ *                                phase run does not move on to the next feature meanwhile
  *   documents      { <kind>: { schema, match(project, rel), problems(project, text) } }: its typed-Markdown documents
  *                  (fw card <kind>, fw lint and the hook after an edit)
  *   notes          { <agent or skill>: text }: what it adds to their instructions (fw notes <name>)

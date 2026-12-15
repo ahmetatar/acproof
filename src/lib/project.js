@@ -37,7 +37,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   featureBranch: 'feature/',
   /** Stop hook: on a feature branch the agent may not end its turn while the feature is unfinished. FW_LOOP=0 turns it off for one session. */
   loop: true,
-  /** The run's cap: how many times the Stop hook sends the agent back in one session. */
+  /** The run's cap: how many times the Stop hook sends the agent back on one feature in one session. */
   maxIterations: 10,
   /** The extensions the project uses (fw ext add), each with its settings: { "<name>": { ... } }. */
   extensions: {},

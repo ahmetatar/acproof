@@ -4,7 +4,7 @@ import { chmodSync, existsSync, linkSync, readFileSync, rmSync, statSync, symlin
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
-import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, claimHead, hookInput, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
+import { MANUAL_AC, PASS, addFeature, approvedFeature, bashThroughHook, claimHead, hookInput, installExtensions, judge, makeRepo, sessionStartInput, specText, stopInput, verifyAndPass } from './helpers.js';
 
 let repo;
 beforeEach(() => {
@@ -198,6 +198,260 @@ describe('plan', () => {
     }
     assert.equal(existsSync(`${repo.dir}/docs/features/search/report.json`), false, 'nothing ran');
     assert.equal(repo.fw(['status', 'search']).code, 1, 'the id itself still works');
+  });
+});
+
+describe('phases', () => {
+  /** a and b depend on nothing (phase 0), c on a (phase 1). */
+  const PHASED = '# Plan\n\n## Intent\n\nAn app.\n\n## Features\n\n### `c` C\n\n- **Depends:** `a`\n\nC.\n\n### `a` A\n\nA.\n\n### `b` B\n\nB.\n';
+  const branch = () => repo.git('branch', '--show-current');
+  /** fw new <id> from main, its spec and AC test written and committed on feature/<id>. */
+  const draft = (id) => {
+    repo.git('switch', '-q', 'main');
+    assert.equal(repo.fw(['new', id]).code, 0);
+    addFeature(repo, id);
+    repo.commit(`${id} spec`);
+  };
+  const phase0 = () => repo.fw(['status', '--phase', '0', '--json']);
+  const states = (r) => JSON.parse(r.out).features.map((f) => [f.id, f.state, f.ref]);
+
+  beforeEach(() => {
+    repo.write('docs/features/PLAN.md', PHASED);
+    repo.commit('plan');
+  });
+
+  it('fw plan gives each feature its phase: one more than the highest it depends on', () => {
+    const rows = JSON.parse(repo.fw(['plan', '--json']).out);
+    assert.deepEqual(rows.map((f) => [f.id, f.phase]), [['a', 0], ['c', 1], ['b', 0]]);
+    assert.match(repo.fw(['plan']).out, /^#\s+PHASE\s+FEATURE/);
+  });
+
+  it('fw status --phase reads each feature on its own branch, and falls back to the base once it is gone', () => {
+    let r = phase0();
+    assert.equal(r.code, 2, 'no specs: a human writes them with the agent');
+    assert.deepEqual(states(r), [['a', 'no-spec', 'main'], ['b', 'no-spec', 'main']]);
+    draft('a');
+    draft('b');
+    r = phase0();
+    assert.equal(r.code, 2, r.err);
+    assert.deepEqual(states(r), [['a', 'draft', 'feature/a'], ['b', 'draft', 'feature/b']]);
+    assert.equal(branch(), 'feature/b', 'reading other branches does not switch');
+    assert.equal(repo.git('worktree', 'list').split('\n').length, 1, 'the worktrees are removed');
+    assert.equal(repo.fw(['status', '--phase', '1']).code, 2);
+    r = repo.fw(['status', '--phase', '2']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /has no phase 2: its phases are 0 to 1/);
+    assert.equal(repo.fw(['status', 'a', '--phase', '0']).code, 64);
+    assert.equal(repo.fw(['status', '--phase', 'x']).code, 64);
+  });
+
+  it('fw approve --phase approves every draft of the phase on its branch, then the loop moves the phase to done', () => {
+    draft('a');
+    draft('b');
+    repo.write('scratch.txt', 'x\n');
+    let r = repo.fw(['approve', '--phase', '0']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /commit or stash these first:\n {2}\?\? scratch\.txt/);
+    repo.rm('scratch.txt');
+    assert.equal(repo.fw(['approve', '--phase', '0', '--allow-green', 'all']).code, 64);
+
+    repo.git('switch', '-q', 'main');
+    r = repo.fw(['approve', '--phase', '0']);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.match(r.out, /Phase 0:\n {2}a: approved\n {2}b: approved\n$/);
+    assert.equal(branch(), 'main', 'back where it started');
+    for (const id of ['a', 'b']) assert.equal(repo.git('log', '-1', '--format=%s', `feature/${id}`), `Approve ${id}`);
+    r = phase0();
+    assert.equal(r.code, 1, 'approved: the agent can move them on');
+    assert.deepEqual(states(r).map(([id, state]) => [id, state]), [['a', 'approved'], ['b', 'approved']]);
+    assert.match(repo.fw(['approve', '--phase', '0']).out, /a: skipped: approved\n {2}b: skipped: approved/);
+
+    for (const id of ['a', 'b']) {
+      repo.git('switch', '-q', `feature/${id}`);
+      repo.write('feature.txt', 'on\n');
+      repo.commit('build');
+      assert.equal(verifyAndPass(repo, id).code, 0);
+      repo.commit('report');
+      assert.equal(phase0().code, id === 'a' ? 1 : 0, `after ${id}`);
+    }
+    repo.write('feature.txt', 'on, changed\n');
+    r = phase0();
+    assert.equal(r.code, 1, 'the checked-out branch is read with its uncommitted changes, as fw status <id>');
+    assert.deepEqual(states(r).map(([id, state]) => [id, state]), [['a', 'done'], ['b', 'stale']]);
+
+    repo.git('checkout', '-q', '--', '.');
+    repo.git('switch', '-q', 'main');
+    repo.git('merge', '-q', '--ff-only', 'feature/a');
+    repo.git('branch', '-q', '-D', 'feature/a');
+    r = phase0();
+    assert.deepEqual(states(r), [['a', 'done', 'main'], ['b', 'done', 'feature/b']], 'a merged and its branch deleted: read on the base');
+    assert.equal(r.code, 0);
+  });
+
+  it('fw approve --phase reports a feature that is not approved and goes on with the others', () => {
+    draft('a');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('a test that already passes');
+    draft('b');
+    const r = repo.fw(['approve', '--phase', '0']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /Not approved: AC-01 already passes/);
+    assert.match(r.out, /Phase 0:\n {2}a: NOT approved\n {2}b: approved\n$/);
+    assert.equal(branch(), 'feature/b');
+  });
+
+  describe('phase run', () => {
+    const stop = (session = 's1') => repo.fw(['hook'], { input: stopInput(repo, session) });
+    /** a and b approved on their branches, back on main. */
+    const approved = () => {
+      draft('a');
+      draft('b');
+      repo.git('switch', '-q', 'main');
+      assert.equal(repo.fw(['approve', '--phase', '0']).code, 0);
+    };
+    const build = (id) => {
+      repo.write('feature.txt', 'on\n');
+      repo.commit('build');
+      assert.equal(verifyAndPass(repo, id).code, 0);
+      repo.commit('report');
+    };
+
+    it('fw start --phase switches to the first feature the agent can move on, or exits 2 when there is none', () => {
+      draft('a');
+      repo.git('switch', '-q', 'main');
+      let r = repo.fw(['start', '--phase', '0']);
+      assert.equal(r.code, 2, 'a draft and a feature without a spec wait on a human');
+      assert.match(r.out, /nothing the agent can move on\.\n {2}a: draft\n {2}b: no-spec/);
+      assert.equal(branch(), 'main');
+      assert.equal(stop().code, 0, 'no run was opened');
+      draft('b');
+      repo.git('switch', '-q', 'main');
+      assert.equal(repo.fw(['approve', '--phase', '0']).code, 0);
+      r = repo.fw(['start', '--phase', '0']);
+      assert.equal(r.code, 0, r.err);
+      assert.match(r.out, /^Phase 0 run started: a \(approved\), b \(approved\)\.$/m);
+      assert.equal(branch(), 'feature/a');
+      assert.equal(repo.fw(['start', 'a', '--phase', '0']).code, 64);
+    });
+
+    it('sends the agent on to the next feature once one is done, and lets it stop when none is left', () => {
+      approved();
+      repo.fw(['start', '--phase', '0']);
+      build('a');
+      const r = stop();
+      assert.equal(r.code, 2, 'a is done, b is left');
+      assert.match(r.err, /PHASE 0 NOT FINISHED: b \(approved\) can still be moved on\.\nNext: commit what is left here, then fw start b/);
+      repo.fw(['start', 'b']);
+      assert.equal(stop().code, 2, 'b is not done: the feature loop');
+      build('b');
+      assert.equal(stop().code, 0, 'nothing left: the run ends');
+      assert.equal(stop().code, 0);
+    });
+
+    it('does not move on while an extension waits on something that wakes the agent, and goes on once it ends', () => {
+      installExtensions(repo, { alpha: null });
+      assert.equal(repo.fw(['ext', 'add', 'alpha']).code, 0);
+      repo.commit('alpha');
+      approved();
+      repo.fw(['start', '--phase', '0']);
+      build('a');
+      writeFileSync(join(repo.dir, '.git/alpha-wait'), '');
+      assert.equal(stop().code, 0, 'a waits on CI: the agent ends its turn, the run stays');
+      assert.equal(stop().code, 0, 'still waiting');
+      assert.equal(branch(), 'feature/a');
+      rmSync(join(repo.dir, '.git/alpha-wait'));
+      const r = stop();
+      assert.equal(r.code, 2, 'the wait ended: on to b');
+      assert.match(r.err, /PHASE 0 NOT FINISHED: b \(approved\)[^]*\(move 1 of /);
+    });
+
+    it('moves on from a feature the feature loop gave up on, and ends when nothing changed since the last move', () => {
+      approved();
+      repo.fw(['start', '--phase', '0']);
+      assert.equal(stop().code, 2, 'a: the feature loop');
+      const r = stop();
+      assert.equal(r.code, 2, 'nothing changed on a: the feature loop lets go, the phase run moves on');
+      assert.match(r.err, /PHASE 0 NOT FINISHED: b \(approved\)/);
+      repo.fw(['start', 'b']);
+      repo.write('docs/features/b/progress.md', `${repo.read('docs/features/b/progress.md')}\nBlocked on: a question.\n`);
+      repo.commit('b: blocked');
+      assert.equal(stop().code, 2, 'b: the feature loop');
+      const again = stop();
+      assert.equal(again.code, 2, 'nothing changed on b since: on to a, which is still unfinished');
+      assert.match(again.err, /a \(approved\) can still be moved on/);
+      repo.fw(['start', 'a']);
+      assert.equal(stop().code, 2, 'a: the feature loop again');
+      assert.equal(stop().code, 0, 'no branch got a commit since the last move: the run ends instead of going round');
+      assert.equal(stop().code, 0);
+    });
+
+    it('ends when the agent stops without doing anything after a move', () => {
+      approved();
+      repo.fw(['start', '--phase', '0']);
+      build('a');
+      assert.equal(stop().code, 2, 'on to b');
+      assert.equal(stop().code, 0, 'it did not go: nothing changed since the move');
+      repo.git('switch', '-q', 'main');
+      repo.write('src/later.js', 'x\n');
+      repo.commit('later work on main');
+      assert.equal(stop().code, 0, 'the run is over: later work does not open it again');
+    });
+
+    it('belongs to the session that stops first; a session without a run stops as before', () => {
+      approved();
+      repo.fw(['start', '--phase', '0']);
+      build('a');
+      assert.equal(stop('s1').code, 2);
+      assert.equal(stop('s2').code, 0, 'another session: a is done, nothing more');
+      repo.git('switch', '-q', 'main');
+      repo.write('notes.txt', 'x\n');
+      const off = stop('s1');
+      assert.equal(off.code, 2, 'off a feature branch the run still sends the agent on');
+      assert.match(off.err, /fw start b/);
+    });
+
+    it('ends after maxIterations moves', () => {
+      approved();
+      const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+      for (const id of ['a', 'b']) {
+        repo.git('switch', '-q', `feature/${id}`);
+        repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, maxIterations: 1 }));
+        repo.commit('cap');
+      }
+      repo.git('switch', '-q', 'main');
+      repo.fw(['start', '--phase', '0']);
+      assert.equal(stop().code, 2, 'a: the feature loop (1 of 1)');
+      assert.match(stop().err, /move 1 of 1/);
+      repo.fw(['start', 'b']);
+      repo.write('src/b.js', 'x\n');
+      repo.commit('work on b');
+      assert.equal(stop().code, 2, 'b: the feature loop (1 of 1)');
+      repo.write('src/b.js', 'y\n');
+      repo.commit('more work on b');
+      const last = stop();
+      assert.equal(last.code, 0, `b let go by its cap; something changed, but the moves are used up: ${last.err}`);
+    });
+
+    it('counts maxIterations per feature, also when the agent goes back and forth', () => {
+      approved();
+      const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+      for (const id of ['a', 'b']) {
+        repo.git('switch', '-q', `feature/${id}`);
+        repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, maxIterations: 2 }));
+        repo.commit('cap');
+      }
+      for (const [i, id, want] of [[1, 'a', 2], [2, 'b', 2], [3, 'a', 2], [4, 'b', 2], [5, 'a', 0], [6, 'b', 0]]) {
+        repo.git('switch', '-q', `feature/${id}`);
+        repo.write('src/x.js', `${i}\n`);
+        repo.commit(`work ${i}`);
+        assert.equal(stop().code, want, `stop ${i} on ${id}`);
+      }
+    });
+  });
+
+  it('the agent cannot run fw approve --phase', () => {
+    const r = repo.fw(['hook'], { input: hookInput(repo, 'Bash', { command: 'fw approve --phase 0' }) });
+    assert.equal(r.code, 2);
   });
 });
 
@@ -2139,6 +2393,22 @@ describe('stop hook (the loop)', () => {
       repo.commit(`work ${i}`);
       assert.equal(stop().code, want, `stop ${i}`);
     }
+  });
+
+  it('counts maxIterations per feature: a session that builds a phase gets the cap for each', () => {
+    approvedFeature(repo, 'search');
+    approvedFeature(repo, 'other');
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, maxIterations: 1 }));
+    repo.commit('cap');
+    onBranch('search');
+    assert.equal(stop().code, 2);
+    repo.write('src/app.js', '1\n');
+    repo.commit('work');
+    assert.equal(stop().code, 0, 'the cap for search');
+    repo.git('switch', '-q', 'main');
+    onBranch('other');
+    assert.equal(stop().code, 2, 'other starts from 0');
   });
 
   it('asks for uncommitted tracked changes to be committed', () => {

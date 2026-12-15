@@ -136,6 +136,20 @@ export function buildOrder(plan) {
   return order;
 }
 
+/**
+ * Each feature's phase: 0 when it depends on nothing, else one more than the highest phase it depends on. Features in
+ * one phase never depend on each other, so they can be built side by side. Assumes a valid plan.
+ * @param {ReturnType<typeof parsePlan>} plan
+ * @returns {Map<string, number>} by id
+ */
+export function phases(plan) {
+  const phase = new Map();
+  for (const f of buildOrder(plan)) {
+    phase.set(f.id, f.dependsOn.reduce((max, d) => Math.max(max, (phase.get(d) ?? -1) + 1), 0));
+  }
+  return phase;
+}
+
 /** The first dependency cycle, as ids ending where they start (`a -> b -> a`), or null. */
 function findCycle(features) {
   const byId = new Map(features.map((f) => [f.id, f]));
