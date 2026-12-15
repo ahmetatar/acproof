@@ -130,7 +130,7 @@ export function closePhaseRun(project) {
  * @param {(project: Project) => T} fn
  * @returns {T}
  */
-function atRef(project, ref, fn) {
+export function atRef(project, ref, fn) {
   const parent = gitPath('fw-phase', project.root);
   mkdirSync(parent, { recursive: true });
   const dir = join(parent, `${process.pid}-${Date.now()}`);

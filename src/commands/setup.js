@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { EXIT, FwError, UsageError, bullets, print, renderTemplate } from '../lib/core.js';
 import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature } from '../lib/git.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
-import { openPhaseRun, phaseArg, phaseStates } from '../lib/phase.js';
+import { atRef, openPhaseRun, phaseArg, phaseStates } from '../lib/phase.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
 /**
@@ -107,20 +107,25 @@ function write(abs, content) {
   writeFileSync(abs, content);
 }
 
+/** --ignore-deps of fw new and fw start (baseCheck). */
+const IGNORE_DEPS = { type: 'boolean', description: 'create the branch even though a feature it depends on is not done on the base (the human\'s call)' };
+
 // ── fw new ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** fw new <id>: switches to the feature's branch and creates spec.md, tasks.md and progress.md from the templates. */
 export const newFeature = {
   name: 'new',
   summary: 'Switch to the feature branch and create spec.md, tasks.md and progress.md',
-  usage: 'fw new <id> [--title <title>]',
+  usage: 'fw new <id> [--title <title>] [--ignore-deps]',
   description: [
     'With a PLAN.md, the id must be a feature in it; the title comes from the plan.',
     'First switches to the feature\'s branch, feature/<id>, creating it from the base (as fw start):',
     'the spec, the build and the PR share that branch.',
+    'It is not created while a feature it depends on is not done on the base (exit 2): see fw start.',
   ],
   options: {
     title: { type: 'string', description: 'feature title (default: from the plan, else the id)' },
+    'ignore-deps': IGNORE_DEPS,
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
@@ -133,6 +138,8 @@ export const newFeature = {
     const f = project.feature(id);
     if (project.exists(f.spec)) throw new FwError(`${f.spec} already exists.`);
 
+    const base = baseCheck(project, plan, id, values['ignore-deps']);
+    if (base.blocked) return EXIT.NEEDS_HUMAN;
     const { branch, action } = switchToFeature(project, id);
     print(`${BRANCH_ACTION[action]} ${branch}.`);
     if (project.exists(f.spec)) throw new FwError(`${f.spec} already exists on ${branch}.`);
@@ -146,7 +153,7 @@ export const newFeature = {
     }
 
     print(`Created ${f.spec}, ${f.tasks} and ${f.progress}.`, `Fill the spec (its format: fw card spec) and write the AC tests, then: fw lint ${id}`);
-    print(...dependencyNote(project, plan, id));
+    print(...dependencyNote(project, plan, id), ...base.notes);
     return EXIT.OK;
   },
 };
@@ -166,6 +173,38 @@ function dependencyNote(project, plan, id) {
   ];
 }
 
+/**
+ * Before a feature's branch is created from the base, which is all the new branch will have: the features the plan
+ * says it depends on must be done there, that is merged. They are read on the base as committed (from the working
+ * tree when the base is checked out). The local base is what git last fetched, so when origin/<base> is ahead of it,
+ * the lines ask for a pull. Prints why when the branch is not to be created.
+ * @returns {{ blocked: boolean, notes: string[] }} notes: to print once the branch is created
+ */
+function baseCheck(project, plan, id, ignoreDeps) {
+  const base = project.config.base;
+  const branch = `${project.config.featureBranch}${id}`;
+  if (refExists(`refs/heads/${branch}`, project.root) || !refExists(base, project.root)) return { blocked: false, notes: [] };
+
+  let behind = 0;
+  if (refExists(`refs/remotes/origin/${base}`, project.root)) {
+    behind = Number(git(['rev-list', '--count', `${base}..refs/remotes/origin/${base}`], project.root));
+  }
+  const behindText = `${behind} commit${behind === 1 ? '' : 's'} behind origin/${base} as last fetched`;
+  const pull = behind ? `${base} is ${behindText}: update it (git pull on ${base}).` : null;
+
+  const deps = plan?.features.find((f) => f.id === id)?.dependsOn ?? [];
+  const read = (p) => deps.map((d) => [d, featureState(p, d).state]).filter(([, state]) => state !== 'done');
+  const open = !deps.length ? [] : currentBranch(project.root) === base ? read(project) : atRef(project, base, read);
+  if (!open.length || ignoreDeps) return { blocked: false, notes: behind ? [`Note: ${branch} starts from the local ${base}, ${behindText}: what was merged there since is not in it.`] : [] };
+
+  print(
+    `${id} depends on ${open.map(([d, state]) => `${d} (${state} on ${base})`).join(', ')}: ${branch} would start from ${base} without ${open.length === 1 ? 'it' : 'them'}, so it is not created.`,
+    pull ?? `Merge ${open.length === 1 ? 'its PR' : 'their PRs'} into ${base} and update the local ${base} (git pull on ${base}), or build ${open.length === 1 ? 'it' : 'them'} first (fw next lists what is ready).`,
+    `Then run this again. To create it anyway (the human's call): --ignore-deps.`,
+  );
+  return { blocked: true, notes: [] };
+}
+
 /** fw start --phase <n>: opens the phase run and switches to its first feature the agent can move on. */
 function startPhase(project, n) {
   const rows = phaseStates(project, n);
@@ -174,6 +213,8 @@ function startPhase(project, n) {
     print(`Phase ${n}: nothing the agent can move on.`, ...rows.map((r) => `  ${r.id}: ${r.state}`));
     return rows.every((r) => r.state === 'done') ? EXIT.OK : EXIT.NEEDS_HUMAN;
   }
+  const base = baseCheck(project, loadPlan(project), next.id, false);
+  if (base.blocked) return EXIT.NEEDS_HUMAN;
   openPhaseRun(project, n);
   const { branch, action } = switchToFeature(project, next.id);
   print(
@@ -182,6 +223,7 @@ function startPhase(project, n) {
     `${next.id}: ${next.state.toUpperCase()}`,
     ...bullets(next.reasons),
     `Next: ${NEXT_ACTION[next.state].replaceAll('<id>', next.id)}. Once it is done the Stop hook sends you on to the next.`,
+    ...base.notes,
   );
   return EXIT.OK;
 }
@@ -192,12 +234,14 @@ function startPhase(project, n) {
 export const start = {
   name: 'start',
   summary: "Switch to a feature's branch (creating it from the base) and say what it needs; --phase: build a phase",
-  usage: 'fw start <id> | fw start --phase <n>',
+  usage: 'fw start <id> [--ignore-deps] | fw start --phase <n>',
   description: [
     'One feature is built on one branch, feature/<id> (featureBranch in config.json): the spec, the',
     'build and the PR share it, and the Stop hook keeps the agent working only there.',
     'Switches to it, or creates it from the base branch. fw new does the same for a new feature.',
     'Uncommitted changes come along, as with git switch; git refuses when they would be overwritten.',
+    'A missing branch is not created while a feature it depends on (PLAN.md) is not done on the base:',
+    'the new branch would not have it. Exits 2 then: merge its PR and pull the base, or --ignore-deps.',
     'With --phase <n>: starts a phase run. Switches to the first feature of the phase the agent can',
     'move on (fw status --phase <n>); once a feature lets the agent stop, the Stop hook sends it on to',
     'the next, until none is left, nothing changed since the last move, or maxIterations moves.',
@@ -205,19 +249,23 @@ export const start = {
   ],
   options: {
     phase: { type: 'string', description: 'start a phase run on the first feature of the phase the agent can move on' },
+    'ignore-deps': IGNORE_DEPS,
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
     if (values.phase !== undefined) {
       if (positionals.length) throw new UsageError(`an id or --phase, not both. Usage: ${this.usage}`);
+      if (values['ignore-deps']) throw new UsageError(`--ignore-deps goes with an id, not --phase: a phase starts once the phases before it are merged. Usage: ${this.usage}`);
       return startPhase(project, phaseArg(values.phase));
     }
     const id = requireFeatureId(positionals, this.usage);
     const planned = loadPlan(project)?.features.some((f) => f.id === id);
     if (!planned && !project.featureIds().includes(id)) throw new FwError(`${id} is neither in ${project.planPath} nor a feature with a spec.`);
 
+    const base = baseCheck(project, loadPlan(project), id, values['ignore-deps']);
+    if (base.blocked) return EXIT.NEEDS_HUMAN;
     const { branch, action } = switchToFeature(project, id);
-    print(`${BRANCH_ACTION[action]} ${branch}.`);
+    print(`${BRANCH_ACTION[action]} ${branch}.`, ...base.notes);
     const { state, reasons } = featureState(project, id, { strict: true });
     print(`${id}: ${state.toUpperCase()}`, ...bullets(reasons));
     if (state !== 'done') print(`Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`);

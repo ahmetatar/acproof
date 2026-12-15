@@ -136,7 +136,9 @@ each on its own branch, with the human there once before and once after:
    then sends it on to the next one it can move on (`fw status --phase 0` reads each feature on its own branch).
    While an extension waits on something that wakes the agent, such as `fw pr wait` on the PR's CI, the run does not
    move on: the agent ends its turn, and once the wait ends (green, fixed, or handed to the human) the run goes on.
-4. The human reviews and merges the PRs; then phase 1.
+4. The human reviews and merges the PRs and pulls the base; then phase 1. A feature's branch has only what the base
+   has, so `fw new` and `fw start` do not create one while a feature it depends on is not done on the local base
+   (exit 2, saying when the base is behind `origin`); `--ignore-deps` is the human's call.
 
 The run ends, and the agent may stop, when no other feature of the phase is left that the agent can move on (each is
 done or waits on a human), when nothing changed since the last move (no branch got a commit, the working tree is the
@@ -221,14 +223,14 @@ The same `fw` commands work in a terminal.
 | `init` | create config, PLAN.md, REFERENCES.md and the CI job `.github/workflows/ci.fw.yml` |
 | `plan` | check PLAN.md (ids, dependencies, cycles); print the build order, each feature's phase and state |
 | `next` | features whose dependencies are done, and what each needs |
-| `new <id>` | switch to `feature/<id>` (created from the base), feature folder from the templates |
+| `new <id>` | switch to `feature/<id>` (created from the base, as `start`), feature folder from the templates |
 | `card <kind>` | the format of PLAN.md, spec.md, tasks.md, progress.md or an extension's document, with an example |
 | `lint [<id>...]` | structure of PLAN.md, specs, tasks.md and progress.md, by line and column, and the extensions' spec rules |
 | `approve <id>` | human: red check, then lock; `--phase <n>`: every draft of the phase, each on its branch |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
 | `overrule <id> <AC>` | human: record an evaluator verdict found wrong, for later evaluators; `--retire` takes it back |
-| `start <id> \| --phase <n>` | switch to `feature/<id>` (created from the base) and print its state; `--phase`: open a phase run on its first feature the agent can move on |
+| `start <id> \| --phase <n>` | switch to `feature/<id>` (created from the base, not while a dependency is not done there: exit 2, `--ignore-deps` the human's) and print its state; `--phase`: open a phase run on its first feature the agent can move on |
 | `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report (and the done dependencies', with `regression` set) |
 | `verify <id>` | gates and AC tests (and the done dependencies', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |

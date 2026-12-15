@@ -332,6 +332,7 @@ describe('phases', () => {
       assert.match(r.out, /^Phase 0 run started: a \(approved\), b \(approved\)\.$/m);
       assert.equal(branch(), 'feature/a');
       assert.equal(repo.fw(['start', 'a', '--phase', '0']).code, 64);
+      assert.equal(repo.fw(['start', '--phase', '0', '--ignore-deps']).code, 64);
     });
 
     it('sends the agent on to the next feature once one is done, and lets it stop when none is left', () => {
@@ -482,22 +483,84 @@ describe('feature branch', () => {
     assert.match(repo.fw(['start', 'core']).out, /^On feature\/core\.$/m);
 
     r = repo.fw(['start', 'api']);
+    assert.equal(r.code, 2, 'core is not done on main');
+    assert.equal(branch(), 'feature/core');
+    r = repo.fw(['start', 'api', '--ignore-deps']);
     assert.equal(r.code, 0, r.err);
     assert.match(r.out, /^Created from the base and switched to feature\/api\.$/m);
     assert.equal(branch(), 'feature/api');
     assert.throws(() => repo.read('docs/features/core/spec.md'), 'feature/api starts from main, not from feature/core');
   });
 
-  it('new and start note the dependencies that are not done', () => {
+  it('new and start do not create a branch while a dependency is not done on the base', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     repo.commit('plan');
     assert.doesNotMatch(repo.fw(['new', 'core']).out, /Note:/, 'core depends on nothing');
     repo.commit('core spec');
     repo.git('switch', '-q', 'main');
-    const r = repo.fw(['new', 'api']);
+    const hasApi = () => repo.git('branch', '--list', 'feature/api') !== '';
+
+    for (const args of [['new', 'api'], ['start', 'api']]) {
+      const r = repo.fw(args);
+      assert.equal(r.code, 2, args.join(' '));
+      assert.match(r.out, /^api depends on core \(no-spec on main\): feature\/api would start from main without it, so it is not created\.$/m);
+      assert.match(r.out, /^Merge its PR into main and update the local main \(git pull on main\)/m);
+      assert.match(r.out, /--ignore-deps\.$/m);
+      assert.equal(branch(), 'main');
+      assert.equal(hasApi(), false);
+    }
+    // read on main as committed, also from another branch: core's spec on feature/core does not count
+    repo.git('switch', '-q', 'feature/core');
+    assert.equal(repo.fw(['start', 'api']).code, 2);
+    assert.equal(branch(), 'feature/core');
+    assert.equal(repo.git('worktree', 'list').split('\n').length, 1, 'the worktree is removed');
+
+    const r = repo.fw(['new', 'api', '--ignore-deps']);
     assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /Note: api depends on core \(no-spec\), not done yet \(docs\/features\/PLAN\.md\)\.\nBuild those first \(fw next lists what is ready\)/);
-    assert.match(repo.fw(['start', 'api']).out, /Note: api depends on core \(no-spec\)/);
+    assert.equal(branch(), 'feature/api');
+    assert.match(r.out, /Note: api depends on core \(no-spec\), not done yet/, 'the note stays');
+    assert.match(repo.fw(['start', 'api']).out, /^On feature\/api\.$/m, 'an existing branch is not checked');
+  });
+
+  it('a dependency done on its own branch does not count until it is merged into the base', () => {
+    repo.write('docs/features/PLAN.md', PLAN);
+    repo.commit('plan');
+    repo.fw(['start', 'core']);
+    approvedFeature(repo, 'core');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build core');
+    assert.equal(verifyAndPass(repo, 'core').code, 0);
+    repo.commit('report core');
+    assert.equal(repo.fw(['status', 'core']).code, 0, 'core is done on feature/core');
+
+    let r = repo.fw(['new', 'api']);
+    assert.equal(r.code, 2, 'its PR is not merged: main does not have it');
+    assert.match(r.out, /^api depends on core \(no-spec on main\)/m);
+    assert.equal(branch(), 'feature/core');
+
+    repo.git('switch', '-q', 'main');
+    repo.git('merge', '-q', '--no-ff', '-m', 'merge core', 'feature/core');
+    repo.git('switch', '-q', 'feature/core');
+    r = repo.fw(['new', 'api']);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.equal(branch(), 'feature/api');
+    assert.doesNotMatch(r.out, /Note:/);
+  });
+
+  it('says to pull when the local base is behind origin as last fetched', () => {
+    repo.write('docs/features/PLAN.md', PLAN);
+    repo.commit('plan');
+    repo.write('later.txt', 'merged on the remote\n');
+    repo.commit('merged elsewhere');
+    repo.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    repo.git('reset', '-q', '--hard', 'HEAD~1');
+
+    let r = repo.fw(['new', 'api']);
+    assert.equal(r.code, 2);
+    assert.match(r.out, /^main is 1 commit behind origin\/main as last fetched: update it \(git pull on main\)\.$/m);
+    r = repo.fw(['new', 'core']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^Note: feature\/core starts from the local main, 1 commit behind origin\/main as last fetched: what was merged there since is not in it\.$/m);
   });
 
   it('start refuses an unknown feature and a base without commits', () => {
