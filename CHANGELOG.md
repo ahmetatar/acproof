@@ -6,6 +6,11 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Changed
+
+- The README says how the `acproof-pr` extension keeps the loop on the pull request: it waits for CI, fixes
+  what fails at most `fixes` times, then hands the pull request to the human; a phase run waits with it.
+
 ## [1.0.1] - 2026-12-17
 
 ### Changed

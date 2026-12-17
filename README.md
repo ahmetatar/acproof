@@ -46,12 +46,15 @@ The steps that are yours are slash commands the agent cannot run.
 
 ## The loop and phases
 
-**The loop.** After you approve a spec, "build feature-03" is all it takes. Each time the agent tries to end its
-turn, the Stop hook runs `acproof status feature-03`: while the feature is not done, it sends the agent back with
-what is left. It lets the agent stop when the feature is done, when only a human can move it on, when nothing
-changed since the last time it sent the agent back, or after `maxIterations` times (default 10). Once the feature is
-done, the hook asks for a push and the run ends at the pull request. Each session leaves an entry in `progress.md`,
-so the next one starts where this one stopped. Turn it off with `"loop": false` in `config.json`.
+**The loop.** After you approve a spec, "build feature-03" is all it takes. Each time the agent tries to end its turn,
+the Stop hook runs `acproof status feature-03`: while the feature is not done, it sends the agent back with what is
+left. It lets the agent stop when the feature is done, when only a human can move it on, when nothing changed since the
+last time it sent the agent back, or after `maxIterations` times (default 10). Once the feature is done, the hook asks
+for a push and the run ends at the pull request. With the [`acproof-pr`](https://github.com/ahmetatar/acproof-pr)
+extension it goes on from there: the agent waits for the pull request's CI with `acproof pr wait`, fixes what fails and
+pushes again, at most `fixes` times (default 3), then hands the pull request to you. It never merges. Each session
+leaves an entry in `progress.md`, so the next one starts where this one stopped. Turn it off with `"loop": false` in
+`config.json`.
 
 **Phases.** A feature's phase is 0 when it depends on nothing, else one more than the highest phase it depends on
 (`acproof plan` prints it). The features of one phase do not depend on each other, so one session can build them
@@ -65,8 +68,10 @@ all, each on its own branch and pull request:
 
 The phase run ends when every feature of the phase is done or waits on a human, when nothing changed since the last
 move, or after `maxIterations` moves. A feature the loop leaves unfinished goes to you and the run moves on; "build
-phase 0" again picks up from there. After you merge the pull requests and pull the base, phase 1 can start: acproof
-does not start a feature while one it depends on is not done on the local base.
+phase 0" again picks up from there. With `acproof-pr`, the run does not move on while the agent waits on a pull
+request's CI; it goes on once that CI passes or the pull request is handed to you. After you merge the pull requests and
+pull the base, phase 1 can start: acproof does not start a feature while one it depends on is not done on the local
+base.
 
 Details: [The loop](docs/reference.md#the-loop) and [Phases](docs/reference.md#phases).
 
