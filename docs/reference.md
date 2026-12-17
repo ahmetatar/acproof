@@ -61,6 +61,21 @@ dropped by count: only the human decides what the evaluator stops learning from.
 An overrule changes no verdict and no state. The code is fixed the usual way: changes asked for in the PR, then
 `fw verify` and the evaluator again; or, when the AC test passes while the behaviour is wrong, `fw reopen`.
 
+## Fixes
+
+A fix needs no spec. What decides its path is one question: does it change what an approved AC says or tests?
+
+| The fix | Example | Path |
+|---|---|---|
+| changes no AC | a button 2px off, a typo, a crash no AC covers | a branch outside `feature/` (`fix/...`) and a PR, as in any project |
+| keeps an AC test green while the behaviour is wrong | the evaluator passed it, the PR review or production found it broken | `fw overrule`, then `fw reopen <id>`: fix the test and the code on `feature/<id>`, approve again |
+| changes what an AC asks for | its **Then** no longer holds | not a fix but a new requirement: `fw reopen <id>`, change the spec, approve again |
+| adds behaviour no AC asked for | an empty search shows nothing, and no AC said what it should show | a new feature in `PLAN.md` |
+
+On a branch outside `feature/` there is no loop: no spec, no approval, no evaluator. What holds there still holds:
+the hook keeps the agent from changing locked files, and `fw check --regression` in CI runs the AC tests of every done
+feature, so a fix that breaks one does not merge. A test the fix adds is the project's own, not locked.
+
 ## Extensions
 
 An extension adds what only some projects need, on top of the core and without changing it: its own `fw` commands,
