@@ -6,6 +6,11 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Changed
+
+- The README explains the loop and phases: when the Stop hook keeps the agent going and when it lets it stop,
+  and how one session builds a whole phase.
+
 ## [1.0.0] - 2026-12-17
 
 The first release on npm. The project was named feature-workflow until its 6.4.0 plugin version.
