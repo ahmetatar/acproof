@@ -1,32 +1,73 @@
+<div align="center">
+
 # feature-workflow
 
-Build features with an AI agent that never grades its own work.
+**Build features with an AI agent that never grades its own work.**
 
-1. You and the agent write a spec. Each acceptance criterion (AC) gets a test, written **before** any code.
-2. **You approve** the spec. Its tests are locked in `lock.json`.
-3. The agent builds the feature until the locked tests pass.
-4. A **separate evaluator agent** checks each AC and records its verdict.
-5. **You review** the PR and merge it.
+[![CI](https://github.com/ahmetatar/feature-workflow/actions/workflows/ci.yml/badge.svg)](https://github.com/ahmetatar/feature-workflow/actions/workflows/ci.yml)
+[![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![node](https://img.shields.io/badge/node-%3E%3D20-blue)](https://nodejs.org)
+[![dependencies](https://img.shields.io/badge/dependencies-0-blue)](package.json)
 
-You are there at the start and at the end, not in between. The `fw` CLI does what code can check (order, locks,
-test runs, exit codes). The LLM does the judgement: writing specs, building, and the evaluator's verdict.
+</div>
+
+A [Claude Code](https://claude.com/claude-code) plugin and a CLI, `fw`, for building a product one feature at a time.
+You agree on what "done" means before any code is written; the agent then builds until a separate evaluator agent
+says it is done; you review the result.
+
+## Why
+
+A coding agent left alone decides for itself when it has finished. It writes the code and the tests, and it can
+change either until they agree: a test weakened, a criterion read loosely, a failure called flaky. Asking it to be
+careful does not change who grades the work.
+
+feature-workflow takes the grading away from the agent that builds:
+
+- **The criteria and their tests come first.** Each acceptance criterion (AC) of a feature gets a test before any
+  code. The tests must fail, and a human approves them; from then on they are locked.
+- **Code checks what code can.** `fw` keeps the order, the locks, the test runs and the exit codes. Claude Code's
+  hooks keep the agent from changing what is locked, and `fw check` in CI fails a branch that did anyway.
+- **Another agent judges.** An evaluator agent with a fresh context and no edit tools checks each AC against the
+  running code and records its verdict. A feature is done only when every AC passed for exactly that code.
+
+You are there at the start and at the end, not in between.
+
+## How it works
+
+1. You and the agent plan the features in `PLAN.md`, with their dependencies.
+2. For one feature, the agent writes `spec.md`: its ACs (Given, When, Then) and a failing test for each.
+3. **You approve** the spec: `/feature-workflow:approve <id>`. `fw` checks that every test fails, then locks the spec
+   and the tests in `lock.json`.
+4. The agent builds the feature on its own branch, `feature/<id>`. Claude Code's Stop hook keeps it working until
+   the locked tests pass and the evaluator has passed every AC, or until only a human can move it on.
+5. **You review** the pull request (spec, tests, `lock.json`, code and the evaluator's report) and merge it.
+
+The steps that are yours are slash commands the agent cannot run. A whole phase of the plan (features that do not
+depend on each other) can be built in one session, with you there once before and once after.
+
+## Requirements
+
+- [Claude Code](https://claude.com/claude-code)
+- Node.js 20 or later, and git
+- A test runner for your stack, and a CI that can run `fw check` (the setup writes a GitHub Actions job)
 
 ## Install
 
 In Claude Code:
 
 ```
-/plugin marketplace add <path or git URL of this folder>
+/plugin marketplace add ahmetatar/feature-workflow
 /plugin install feature-workflow@feature-workflow
 ```
 
-Then, in your project, ask Claude to "set up the feature workflow" (or run `fw init`). This writes the config,
-`PLAN.md`, `REFERENCES.md` and a CI job, `.github/workflows/ci.fw.yml`. Make that job a required check.
+Then, in your project, ask Claude to "set up the feature workflow". The setup skill runs `fw init`, fills the
+gates (build, lint, unit tests) and `REFERENCES.md` (how to build and exercise the product), and writes the CI job
+`.github/workflows/ci.fw.yml`. Make that job a required check.
 
-Inside Claude Code the agent runs `fw` with no install. To use `fw` in CI or your own terminal (Node 20+):
+Inside Claude Code the plugin puts `fw` on the agent's PATH. To run it in your own terminal:
 `npm install -g github:ahmetatar/feature-workflow`.
 
-## Use
+## Quick start
 
 ```
 "plan the features"                    → PLAN.md: features, dependencies, build order
@@ -35,125 +76,38 @@ Inside Claude Code the agent runs `fw` with no install. To use `fw` in CI or you
 "build feature-03"                     → the agent builds, verifies and calls the evaluator until done
 ```
 
-Then review the PR. One feature is one branch, `feature/<id>`, and one PR (spec, tests, `lock.json`, code, report).
+Then review the pull request. `fw status feature-03` exits 0 only when the feature is done for the code on the
+branch.
 
-Or a whole phase at once (the features of one dependency level, `fw plan` shows them), with you there once before and
-once after:
-
-```
-"write the specs for phase 0"
-/feature-workflow:approve --phase 0
-"build phase 0"                        → the loop takes each feature in turn, one PR each
-```
-
-Details in [docs/reference.md](docs/reference.md#phases).
-
-## Flow
-
-| Step | Who | Command | Result |
-|---|---|---|---|
-| Plan | agent + human | `fw plan`, `fw next` | `PLAN.md`: features, `Depends`, build order |
-| Spec | agent + human | `fw new <id>`, `fw lint <id>` | `spec.md` with ACs, and each AC's test |
-| Review | spec-reviewer agent | — | vague, untestable or missing criteria found before approval |
-| Approve | **human** | `/feature-workflow:approve <id>` | every AC test must fail first, every gate pass; spec and tests locked |
-| Build | agent, in a loop | `fw start <id>`, `fw gates <id>` | code until the locked tests pass; the Stop hook keeps it going |
-| Verify | `fw`, then the evaluator | `fw verify <id>`, `fw judge <id>` | gates and AC tests on this commit, then the evaluator's verdict per AC |
-| Done | — | `fw status <id>` | exit 0 only when every AC passed for exactly this code |
-| Merge | **human** | — | reviews the PR and merges it |
-
-After approval, any change to the spec or its tests is visible: `fw status` and `fw verify` refuse it, and
-`fw check` fails it in CI.
-
-## An acceptance criterion
-
-```markdown
-### `AC-01` Guest finds an order by its id
-
-- **Type:** `e2e`
-- **Tests:** `tests/e2e/order-search.spec.ts`
-- **Run:** `npx playwright test tests/e2e/order-search.spec.ts`
-
-**Given** an order 1001 exists and I am on /orders
-
-**When** I type 1001 into [data-testid=order-search] and press Enter
-
-**Then** the row for order 1001 is shown with status "Shipped"
-```
-
-Type is `e2e`, `integration`, `unit` or `manual`. A `manual` AC (real device, real payment) is never passed by the
-evaluator: a human checks it and runs `/feature-workflow:signoff <id> <AC> --note "..."`.
-
-## Feature states
-
-`fw status <id>` computes the state from the files; nothing stores it.
-
-| State | Meaning | Exit |
-|---|---|---|
-| `no-spec` | in the plan, no spec | 2 |
-| `draft` | spec, not approved | 2 |
-| `approved` | locked, not verified | 1 |
-| `lock-broken` | a locked file changed | 1 |
-| `stale` | the report is for other code or an older approval | 1 |
-| `failing` | a gate, test or evaluator verdict failed | 1 |
-| `unevaluated` | tests pass; the evaluator has not judged yet | 1 |
-| `needs-human` | a manual AC or an evaluator question is open | 2 |
-| `done` | every AC passed for this code and this approval | 0 |
-
-Exit 1: the agent can move it on. Exit 2: only a human can.
-
-## Human commands
-
-Typed in the Claude Code session. The agent cannot run them.
-
-| Slash command | Does |
-|---|---|
-| `/feature-workflow:approve <id>` | check the tests fail, then lock the spec and tests |
-| `/feature-workflow:reopen <id>` | unlock a spec to change it |
-| `/feature-workflow:signoff <id> <AC> --note "..."` | sign off a manual AC |
-| `/feature-workflow:overrule <id> <AC> --verdict <pass\|fail> --note "..."` | record an evaluator verdict you found wrong; every later evaluator learns from it |
-
-The same `fw` commands work in a terminal.
+To see a whole run without Claude Code, [test/example/RUN.md](test/example/RUN.md) builds a small Node API feature by
+feature and shows every `fw` output.
 
 ## Extensions
 
-The core fits any product, a library included. What only some projects need is an extension: install its plugin,
-then mount it in the project.
+The core fits any product, a library included. What only some projects need comes as an extension, each in its own
+repository: [`fw-ui`](https://github.com/ahmetatar/fw-ui) (the evaluator drives the app's screens),
+[`fw-design`](https://github.com/ahmetatar/fw-design) (a design system the agent cannot change) and
+[`fw-pr`](https://github.com/ahmetatar/fw-pr) (the agent fixes its pull request until CI passes). See
+[Extensions](docs/reference.md#extensions).
 
-```
-/plugin install fw-ui@feature-workflow
-fw ext add ui
-```
+## Documentation
 
-| Extension | Adds |
-|---|---|
-| [`ui`](https://github.com/ahmetatar/fw-ui) | the evaluator starts the app and drives its screens (simulator, browser) |
-| [`design`](https://github.com/ahmetatar/fw-design) | a design system you lock; code generated from its tokens, raw values refused (needs `ui`) |
-| [`pr`](https://github.com/ahmetatar/fw-pr) | after the push, the agent waits for CI on its PR and fixes what fails; never merges |
-
-## CLI
+- [Reference](docs/reference.md): the files, the document format, fixes, extensions, the loop, phases, CI, every
+  state, the human commands and the CLI.
+- [Guarantees](docs/guarantees.md): what each check guards against, and what it cannot stop.
+- [Architecture](docs/architecture.md): the components and how one feature moves through them.
+- [Stack contracts](skills/setup/stacks/CONTRACT.md): how the setup settles tools, layout and gates for a stack
+  (Node, .NET, Python, Rust APIs).
 
 `fw help` lists the commands; `fw <command> --help` explains one.
 
-| Command | Does |
-|---|---|
-| `init` | create the config, PLAN.md, REFERENCES.md and the CI job |
-| `plan` | check PLAN.md; print the build order and states |
-| `next` | features whose dependencies are done |
-| `new <id>` | create `feature/<id>` and the feature folder |
-| `card <kind>` | the format of PLAN.md, spec.md, tasks.md or progress.md, with an example |
-| `lint [<id>...]` | check the documents' structure, by line and column |
-| `approve`, `reopen`, `signoff`, `overrule` | human only (see above) |
-| `start <id>` | switch to `feature/<id>` and print its state |
-| `gates [<id>]` | run the gates (and, with an id, the AC tests that passed last time) |
-| `verify <id>` | run the gates and AC tests on this commit; write the report |
-| `judge <id>` | evaluator only: record its verdicts |
-| `status [<id>]` | done or not, as an exit code |
-| `check` | CI: locks intact, every feature the branch builds done for its code, tests pass here |
-| `ext`, `notes` | manage extensions; what they add to the skills and agents |
-| `hook` | the Claude Code hooks |
+## Contributing
 
-## More
+Bug reports and pull requests are welcome; read [CONTRIBUTING.md](CONTRIBUTING.md) first. Report security issues
+privately, as [SECURITY.md](SECURITY.md) says. Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
+Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
-- [docs/guarantees.md](docs/guarantees.md): how the agent is kept honest, and the known limits
-- [docs/reference.md](docs/reference.md): files, document format, extensions, the loop, parallel CI, every state and CLI option, development
-- [docs/architecture.md](docs/architecture.md): components and how they fit together
+## License
+
+[MIT](LICENSE). The vendored [typed-markdown](https://github.com/ahmetatar/typed-markdown) and its bundled Markdown
+parser keep their licenses, in [vendor/typed-markdown/](vendor/typed-markdown/).

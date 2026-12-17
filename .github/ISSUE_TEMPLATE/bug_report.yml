@@ -1,0 +1,33 @@
+name: Bug report
+description: fw, a hook, a skill or an agent does the wrong thing, or something crashes.
+labels: [bug]
+body:
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps
+      description: The smallest project and the commands (or the request to Claude) that show the problem. Include `.feature-workflow/config.json` and the feature's spec.md if they matter.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected
+      description: What you expected, and where the docs say so, if they do.
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual
+      description: What fw printed, with its exit code, or what the agent did.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Versions
+      description: feature-workflow (and any extension), Claude Code, Node and the OS.
+    validations:
+      required: true

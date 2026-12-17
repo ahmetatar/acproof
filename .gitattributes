@@ -1,0 +1,6 @@
+* text=auto eol=lf
+# Vendored and generated: hide from diffs and language stats.
+vendor/** linguist-vendored=true
+vendor/typed-markdown/typed-markdown.mjs -diff
+test/example/RUN.md linguist-generated=true
+test/example/orders-api/** linguist-generated=true

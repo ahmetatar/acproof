@@ -1,6 +1,7 @@
 # Reference
 
-Details behind the [README](../README.md): the files, the document format, the extensions, the loop and CI.
+Everything the [README](../README.md) leaves out: the files, the document format, fixes, extensions, the loop,
+phases, CI, the states, the human commands and the CLI.
 Why each check exists and what it cannot stop: [guarantees.md](guarantees.md).
 
 ## Files
@@ -200,7 +201,7 @@ jobs:
       - run: test "${{ needs.fw-check.result }}" = success
 ```
 
-## States in full
+## States
 
 Nothing stores a feature's state; `fw` computes it from the files.
 
@@ -236,7 +237,7 @@ The agent cannot run them: they are marked `disable-model-invocation`, and the h
 `fw approve` (and the rest) or names one of these commands, as in a `claude -p "/feature-workflow:approve <id>"`.
 The same `fw` commands work in a terminal.
 
-## CLI in full
+## CLI
 
 `fw help` lists the commands; `fw <command> --help` explains one.
 
@@ -262,46 +263,3 @@ The same `fw` commands work in a terminal.
 | `notes <skill or agent>` | what the project's extensions add to its instructions; for the evaluator, the human's overrules too |
 | an extension's | with it on: `design <sub>` (`fw help` lists them) |
 | `hook` | Claude Code PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook |
-
-## Development
-
-`npm test` (Node's test runner; each CLI test builds a throwaway git repo). Tests play the evaluator by piping
-`{"verdicts": [...]}` into `fw judge`.
-`node test/example/build.mjs` runs the whole workflow on a small Node API and writes every fw output it printed to
-[test/example/RUN.md](test/example/RUN.md), and the finished project to `test/example/orders-api/`.
-`node test/bench/hook-latency.mjs [features] [extraFiles] [runs]` times `fw hook` for each Claude Code event on that
-project grown to `features` features: every hook runs on every tool call, so none should grow with the plan.
-The signed-approval tests need `ssh-keygen`, and are skipped without it.
-
-```
-bin/fw.js                 entry point (npm)
-bin/fw                    entry point on the agent's PATH (plugin bin/)
-src/cli.js                argument parsing, dispatch, help
-src/commands/setup.js     fw init, new, start
-src/commands/info.js      fw status, next, plan, card, lint
-src/commands/approval.js  fw approve, reopen, signoff, overrule (human only)
-src/commands/verify.js    fw gates, verify, judge, check
-src/commands/ext.js       fw ext, notes
-src/commands/hook.js      fw hook (Claude Code's hooks)
-src/lib/core.js           exit codes and errors, console output, shell commands, templates
-src/lib/project.js        config.json, the project and its feature paths, loading the plan and specs
-src/lib/schemas.js        the documents' typed-markdown schemas, the AC rules
-src/lib/docs.js           spec.md and PLAN.md: read, lint, build order
-src/lib/approval.js       lock.json, signed human commits, the report, the evaluator's verdicts
-src/lib/calibration.js    calibration.json: the overrules, what the evaluator is shown, fw check's append-only rule
-src/lib/state.js          a feature's state, and the gates
-src/lib/guard.js          the Bash guard, and the record of evaluators started the allowed way
-src/lib/git.js            git, feature branches, blobs
-src/lib/harness.js        Claude Code's settings and the plugin's files
-src/lib/testroots.js      the approved test roots
-src/lib/extensions.js     the extension API: finding, loading and checking the installed extensions
-src/sdk.js                what fw gives an extension
-templates/                PLAN.md, REFERENCES.md, feature/*, ci.fw.yml
-skills/                   setup, plan, spec, implement, verify
-skills/setup/stacks/      stack contracts: tools, layout, gates and REFERENCES per project type (CONTRACT.md: what each
-                          settles; node-api, dotnet-api, python-api, rust-api)
-test/fixtures/extensions/  test extensions (the real ones are their own repositories)
-agents/                   spec-reviewer.md, evaluator.md
-hooks/hooks.json
-vendor/typed-markdown/    typed-markdown, bundled (its README says how to update it)
-```

@@ -1,0 +1,25 @@
+name: Workflow change
+description: Propose a new command, state, check or document field, or a change to what a human or the agent may do. Discussed before any code.
+labels: [design]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What goes wrong today, or cannot be done? A real project or run helps.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The change, as a human and the agent would see it (commands, files, output).
+    validations:
+      required: true
+  - type: textarea
+    id: guarantees
+    attributes:
+      label: Effect on the guarantees
+      description: Which check in docs/guarantees.md it strengthens or weakens, and whether it adds a way for the agent to pass its own work. If it belongs only to some projects, why it is not an extension.
+    validations:
+      required: true

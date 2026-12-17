@@ -2,7 +2,8 @@
   "name": "feature-workflow",
   "description": "The feature-workflow plugin and its extensions.",
   "owner": {
-    "name": "feature-workflow"
+    "name": "Ahmet Atar",
+    "url": "https://github.com/ahmetatar"
   },
   "plugins": [
     {
