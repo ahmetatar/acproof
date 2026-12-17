@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-12-17
+
 ### Changed
 
 - The README explains the loop and phases: when the Stop hook keeps the agent going and when it lets it stop,

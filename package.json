@@ -1,6 +1,6 @@
 {
   "name": "acproof",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Plan, spec, implement and verify features with an AI agent that never grades its own work.",
   "keywords": [
     "claude-code",
