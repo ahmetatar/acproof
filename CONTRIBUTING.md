@@ -99,14 +99,15 @@ vendor/typed-markdown/    typed-markdown, bundled (its README says how to update
 
 ## Releases
 
-A release is cut when "Unreleased" in `CHANGELOG.md` holds something a user notices and `npm test` passes; commits
-alone do not bump the version. Minor for what changes `acproof init`'s output, `config.json` or what a gate or AC run
-decides; major when an existing project breaks; patch for a fix of a wrong result, released at once. Docs-only
-changes wait for the next release.
+Commits do not bump the version: each change a user notices goes under "Unreleased" in `CHANGELOG.md`, and its
+heading sets the release's level. "### Removed", or the word BREAKING, for what breaks an existing project (major);
+"### Added", "### Changed" or "### Deprecated" for what changes `acproof init`'s output, `config.json` or what a gate
+or AC run decides (minor); "### Fixed" for a wrong result (patch). Docs-only changes get no entry.
 
-1. Set the version in `package.json`, `.claude-plugin/plugin.json` and acproof's entry in
-   `.claude-plugin/marketplace.json`, and rename "Unreleased" to `## [<version>] - <date>`.
-2. Commit, then push the tag `v<version>`. `.github/workflows/release.yml` checks that they agree, runs the tests,
-   publishes to npm (trusted publishing) and creates the GitHub release from the changelog.
+Release a fix at once, the rest when it adds up. `gh workflow run bump.yml` (or `-f bump=<level>` to override) does
+everything: `.github/scripts/bump.mjs` sets the version in `package.json` and `.claude-plugin/plugin.json` and dates
+the Unreleased entries, the tests run, the release commit and its tag `v<version>` are pushed, and `release.yml`
+publishes to npm (trusted publishing) and creates the GitHub release from the changelog. The extensions work the same
+way in their own repositories. The marketplace names no versions: Claude Code reads each plugin's own `plugin.json`.
 
 By contributing you agree that your contribution is licensed under the [MIT License](LICENSE).

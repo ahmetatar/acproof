@@ -4,6 +4,8 @@ All notable changes are recorded here. The format follows [Keep a Changelog](htt
 and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html). Versions before 1.0.0,
 released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
+## [Unreleased]
+
 ## [1.0.0] - 2026-12-17
 
 The first release on npm. The project was named feature-workflow until its 6.4.0 plugin version.

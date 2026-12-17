@@ -9,8 +9,7 @@
     {
       "name": "acproof",
       "description": "Plan, spec, build and independently verify features; the agent never grades its own work.",
-      "source": "./",
-      "version": "1.0.0"
+      "source": "./"
     },
     {
       "name": "acproof-ui",
@@ -18,8 +17,7 @@
       "source": {
         "source": "github",
         "repo": "ahmetatar/acproof-ui"
-      },
-      "version": "2.0.0"
+      }
     },
     {
       "name": "acproof-design",
@@ -27,8 +25,7 @@
       "source": {
         "source": "github",
         "repo": "ahmetatar/acproof-design"
-      },
-      "version": "2.0.0"
+      }
     },
     {
       "name": "acproof-pr",
@@ -36,8 +33,7 @@
       "source": {
         "source": "github",
         "repo": "ahmetatar/acproof-pr"
-      },
-      "version": "2.0.0"
+      }
     }
   ]
 }
