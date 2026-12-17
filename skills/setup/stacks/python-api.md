@@ -37,7 +37,7 @@ src/<name>/
   db/                     connection and migrations, if there is a store
 tests/
   pytest.ini              every pytest setting (below)
-  conftest.py             fixtures shared by both kinds of test (the TestClient)
+  conftest.py             fixtures shared by both kinds of test (the TestClient); fails a run with a skipped test
   helpers/                helpers and fixtures
   unit/test_<module>.py   the builder's tests
   acceptance/<feature>/test_<name>.py   one AC test each; only fw runs them
@@ -59,6 +59,23 @@ there down, so an app-side `pyproject.toml` or `conftest.py` never reaches an AC
 keeps a pytest plugin that comes in as a dependency out of it; `-p no:cacheprovider` keeps test output out of the
 test roots.
 
+pytest passes a run with a skipped or xfailed test; `tests/conftest.py` fails it:
+
+```python
+_skipped: list[str] = []
+
+
+def pytest_runtest_logreport(report: pytest.TestReport) -> None:
+    if report.skipped:
+        _skipped.append(report.nodeid)
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    # a skipped or xfailed test proves nothing: the run fails
+    if _skipped and exitstatus == 0:
+        session.exitstatus = 1
+```
+
 `GET /health` answers 200 once the app can serve requests.
 
 ## Gates and AC tests
@@ -75,7 +92,8 @@ uv run --locked pytest tests/unit
 
 An AC's Run is `uv run --locked pytest tests/acceptance/<feature>/test_<name>.py`. mypy checks only `src` and pytest
 runs only `tests/unit`, so no gate imports an AC test; ruff only reads them. Its exit code: 0 when the tests passed;
-1 for a failing assertion; 2 for a file that does not import; 4 for a missing file; 5 when the file holds no test.
+1 for a failing assertion or a skipped test; 2 for a file that does not import; 4 for a missing file; 5 when the
+file holds no test.
 
 ## REFERENCES.md
 

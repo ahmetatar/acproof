@@ -44,7 +44,8 @@ each must hold:
 3. **`runTarget` says how the Run names a test file**, in the runner's own words: `{path}` (the default) for a
    runner that takes a path, `--test {stem}` for cargo. `fw lint` holds every Run to it.
 4. **A Run's exit code is honest.** 0 only when the AC's tests ran and passed. Non-zero for a failing assertion, a
-   test that does not build, a test file that is missing, and a run that found no test. The runner and its
+   test that does not build, a test file that is missing, a run that found no test, and a skipped test (a skipped
+   test proves nothing, and most runners pass it). The runner and its
    settings are chosen for this; where the runner cannot, a short runner script in a test root wraps it and the
    Run calls that. Where neither can fail an empty run, the contract says so: the
    spec-reviewer and the evaluator, who read every AC test, are then what catches a test file that holds no test.

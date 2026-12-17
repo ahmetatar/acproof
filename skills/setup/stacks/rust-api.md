@@ -57,12 +57,14 @@ cargo-nextest nextest run --workspace --exclude acceptance --locked
 `testRoots`: `["acceptance", "tests"]`. `runTarget`: `"--test {stem}"`. `watchPaths`: `[".cargo", ".config"]`.
 `regression`: `["integration", "unit"]`.
 
-An AC's Run is `cargo-nextest nextest run -p acceptance --test <feature>_<name> --locked`: cargo picks a test by its
+An AC's Run is `cargo-nextest nextest run -p acceptance --test <feature>_<name> --locked --run-ignored all`: cargo
+picks a test by its
 target, not its path, hence the `runTarget`. The gates leave out the `acceptance` crate, so none compiles an AC
 test; `cargo fmt` only reads them. The Run calls the `cargo-nextest` binary, not `cargo nextest`: an alias in a
 `.cargo/config.toml` would stand in for `cargo nextest`. Its exit code: 0 when the tests passed; 100 for a failing
 assertion; 101 for a test that does not build or a target that is missing; 4 when the file holds no test
-(nextest's rule, which is why the tests run on it; `cargo test` exits 0 there).
+(nextest's rule, which is why the tests run on it; `cargo test` exits 0 there). `--run-ignored all` runs an
+`#[ignore]` test too: without it, nextest passes a file whose other tests pass.
 
 ## REFERENCES.md
 

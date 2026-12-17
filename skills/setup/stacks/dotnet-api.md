@@ -42,6 +42,7 @@ tests/
   Directory.Build.props      every test setting (below); stops MSBuild reading the app's
   Directory.Build.targets    empty; stops MSBuild reading an app-side one
   Directory.Packages.props   the test packages' exact versions
+  xunit.runner.json          `{"failSkips": true}`: a skipped test fails the run
   Api.Tests/                 the builder's tests, one class per module (in the solution)
   Support/                   the AC tests' helpers and fixtures: a class library (OutputType Library) that hosts
                              the app with WebApplicationFactory<Program>; in the solution, so the gates build it
@@ -50,7 +51,9 @@ tests/
 ```
 
 `tests/Directory.Build.props` sets `TargetFramework`, `Nullable`, `ImplicitUsings`, `TreatWarningsAsErrors`,
-`OutputType` `Exe`, `UseMicrosoftTestingPlatformRunner` `true` and `PublishAot` `false`. A file-based app is
+`OutputType` `Exe`, `UseMicrosoftTestingPlatformRunner` `true` and `PublishAot` `false`, and copies
+`xunit.runner.json` next to every test build:
+`<None Include="$(MSBuildThisFileDirectory)xunit.runner.json" CopyToOutputDirectory="PreserveNewest" Visible="false" />`. A file-based app is
 published AOT by default, which turns reflection-based JSON off in the test host: the app's endpoints then fail
 in the AC test though they work when run.
 
@@ -77,7 +80,7 @@ dotnet test --solution <Name>.slnx
 An AC's Run is `dotnet run --file tests/acceptance/<feature>/<Name>.cs`. The solution does not hold the AC tests, so
 no gate builds or runs them. Its exit code: 0 when the tests passed; 2 for a failing assertion; 1 for a file that
 does not build or is missing; 8 when the file holds no test (Microsoft.Testing.Platform's rule, which is why the AC
-tests run on it). The two `tests/Directory.Build.*` files keep the app's MSBuild files out of an AC run: without
+tests run on it); 2 for a skipped test (`failSkips`; xunit passes one by default). The two `tests/Directory.Build.*` files keep the app's MSBuild files out of an AC run: without
 the `.targets` one, an app-side `Directory.Build.targets` can switch the runner off and make an empty run pass.
 
 ## REFERENCES.md
