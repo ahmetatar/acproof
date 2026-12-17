@@ -6,7 +6,7 @@
 
 ## Features
 
-<!-- One ### entry per feature, each one PR that can be verified on its own (the format: fw card plan), e.g.
+<!-- One ### entry per feature, each one PR that can be verified on its own (the format: acproof card plan), e.g.
 
 ### `create-order` Create an order
 
@@ -14,4 +14,4 @@
 
 POST /orders validates the body, stores the order and returns it with its new id.
 
-Ids are lowercase letters, digits and dashes. fw plan derives the build order from Depends. -->
+Ids are lowercase letters, digits and dashes. acproof plan derives the build order from Depends. -->

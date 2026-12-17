@@ -11,16 +11,16 @@ import { STATES } from './state.js';
  *
  * typed-markdown reads them: every part of a structured region either maps to a field or is an error with a line, a
  * column and a fix. A schema's checks hold the rules within one entry (acProblems: a non-manual AC has its tests);
- * the rules that need the project or more than one entry (e2e needs REFERENCES.md, a plan has no cycle) are fw's.
+ * the rules that need the project or more than one entry (e2e needs REFERENCES.md, a plan has no cycle) are acproof's.
  */
 
-/** The kinds of acceptance criteria. Every kind but `manual` has a test fw runs. */
+/** The kinds of acceptance criteria. Every kind but `manual` has a test acproof runs. */
 export const AC_TYPES = ['e2e', 'integration', 'unit', 'manual'];
 
 /** A feature id: lowercase letters, digits and dashes. */
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
-/** The kinds of document, in the order `fw card` lists them. */
+/** The kinds of document, in the order `acproof card` lists them. */
 export const KINDS = ['plan', 'spec', 'tasks', 'progress'];
 
 /** A feature id in a heading or a reference. */
@@ -39,8 +39,8 @@ export function acProblems(ac) {
     if (!ac.body.some(([keyword]) => keyword === step)) problems.push(`missing a **${step}** step`);
   }
   if (ac.Type === 'manual') return problems;
-  if (!ac.Tests) problems.push('a test fw runs needs **Tests:** with its test file(s) (or Type `manual`)');
-  if (!ac.Run) problems.push('a test fw runs needs **Run:** with the command that runs only this AC\'s tests');
+  if (!ac.Tests) problems.push('a test acproof runs needs **Tests:** with its test file(s) (or Type `manual`)');
+  if (!ac.Run) problems.push('a test acproof runs needs **Run:** with the command that runs only this AC\'s tests');
   return problems;
 }
 

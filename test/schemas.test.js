@@ -209,7 +209,7 @@ describe('schemas', () => {
     assert.deepEqual(tmd.check(edit(PLAN, '`create-order`', '`orders`'), schemas().plan).map((e) => e.code), ['duplicate-id']);
   });
 
-  it('plan: a plan without features reads cleanly (fw init writes it so)', () => {
+  it('plan: a plan without features reads cleanly (acproof init writes it so)', () => {
     assert.deepEqual(tmd.check('# Plan\n\n## Intent\n\nOrders API.\n\n## Features\n', schemas().plan), []);
   });
 
@@ -235,7 +235,7 @@ describe('schemas', () => {
 describe('tmdConfig', () => {
   /** A project in a temporary folder with these files. */
   function project(files, config = {}) {
-    const root = mkdtempSync(join(tmpdir(), 'fw-schemas-'));
+    const root = mkdtempSync(join(tmpdir(), 'acproof-schemas-'));
     for (const [rel, text] of Object.entries(files)) {
       mkdirSync(dirname(join(root, rel)), { recursive: true });
       writeFileSync(join(root, rel), text);
@@ -280,12 +280,12 @@ describe('tmdConfig', () => {
   });
 });
 
-describe('fw card', () => {
+describe('acproof card', () => {
   it('prints the card of each kind', () => {
     const repo = makeRepo({ setup: false });
     try {
       for (const kind of KINDS) {
-        const r = repo.fw(['card', kind]);
+        const r = repo.acproof(['card', kind]);
         assert.equal(r.code, 0, r.err);
         assert.equal(r.out, `${formatCard(kind).trimEnd()}\n`);
         assert.ok(r.out.startsWith(`# Format: ${kind}\n`));
@@ -298,9 +298,9 @@ describe('fw card', () => {
   it('needs exactly one known kind', () => {
     const repo = makeRepo({ setup: false });
     try {
-      assert.deepEqual(repo.fw(['card']), { code: 64, out: '', err: 'fw card: a kind is needed. Usage: fw card <plan|spec|tasks|progress>\n' });
-      assert.deepEqual(repo.fw(['card', 'spec', 'plan']), { code: 64, out: '', err: 'fw card: one kind at a time. Usage: fw card <plan|spec|tasks|progress>\n' });
-      assert.deepEqual(repo.fw(['card', 'specs']), { code: 64, out: '', err: 'fw card: unknown kind "specs". Usage: fw card <plan|spec|tasks|progress>\n' });
+      assert.deepEqual(repo.acproof(['card']), { code: 64, out: '', err: 'acproof card: a kind is needed. Usage: acproof card <plan|spec|tasks|progress>\n' });
+      assert.deepEqual(repo.acproof(['card', 'spec', 'plan']), { code: 64, out: '', err: 'acproof card: one kind at a time. Usage: acproof card <plan|spec|tasks|progress>\n' });
+      assert.deepEqual(repo.acproof(['card', 'specs']), { code: 64, out: '', err: 'acproof card: unknown kind "specs". Usage: acproof card <plan|spec|tasks|progress>\n' });
     } finally {
       repo.cleanup();
     }

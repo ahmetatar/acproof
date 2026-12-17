@@ -1,10 +1,10 @@
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
-import { FwError } from './core.js';
+import { AcproofError } from './core.js';
 
 /**
- * Everything fw asks git:
+ * Everything acproof asks git:
  *   commands   running git, the repository, branches and commits
  *   branches   the feature branch a feature is built on
  *   objects    blobs of files (in the working tree, in a commit) and putting a file back from one; the Bash guard
@@ -18,7 +18,7 @@ import { FwError } from './core.js';
 /** Runs git and returns spawnSync's result, whatever the exit code; throws only when git cannot start. */
 function run(args, cwd, env, input) {
   const r = spawnSync('git', args, { cwd, env: env && { ...process.env, ...env }, input, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
-  if (r.error) throw new FwError(`git is not available: ${r.error.message}`);
+  if (r.error) throw new AcproofError(`git is not available: ${r.error.message}`);
   return r;
 }
 
@@ -32,7 +32,7 @@ function run(args, cwd, env, input) {
 export function git(args, cwd, env) {
   const r = run(args, cwd, env);
   if (r.status !== 0) {
-    throw new FwError(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
+    throw new AcproofError(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
   }
   return r.stdout.trim();
 }
@@ -46,7 +46,7 @@ export function git(args, cwd, env) {
  */
 export function gitInput(args, input, cwd) {
   const r = run(args, cwd, undefined, input);
-  if (r.status !== 0) throw new FwError(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
+  if (r.status !== 0) throw new AcproofError(`git ${args.join(' ')} failed: ${(r.stderr || r.stdout).trim()}`);
   return r.stdout.trim();
 }
 
@@ -151,7 +151,7 @@ export function dirtyPaths(cwd) {
 }
 
 /**
- * Absolute path of a file inside the repository's git directory (per worktree), where fw keeps its own records.
+ * Absolute path of a file inside the repository's git directory (per worktree), where acproof keeps its own records.
  * @param {string} name
  * @param {string} cwd
  * @returns {string}
@@ -182,12 +182,12 @@ export function switchToFeature(project, id) {
     return { branch, action: 'switched' };
   }
   const base = project.config.base;
-  if (!refExists(base, project.root)) throw new FwError(`the base branch ${base} has no commits to start ${branch} from (base in config.json).`);
+  if (!refExists(base, project.root)) throw new AcproofError(`the base branch ${base} has no commits to start ${branch} from (base in config.json).`);
   git(['switch', '-q', '-c', branch, base], project.root);
   return { branch, action: 'created' };
 }
 
-/** How fw new and fw start say what switchToFeature did. */
+/** How acproof new and acproof start say what switchToFeature did. */
 export const BRANCH_ACTION = { on: 'On', switched: 'Switched to', created: 'Created from the base and switched to' };
 
 // ── objects ──────────────────────────────────────────────────────────────────────────────────────────────────────────

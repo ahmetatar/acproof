@@ -9,8 +9,8 @@ import { schemas, tmd } from './schemas.js';
 // ── spec ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * spec.md, read with typed-markdown against the spec schema (`fw card spec`): the `#` title, the named sections and
- * one `###` entry per acceptance criterion with **Type:**, **Tests:**, **Run:** and Given / When / Then steps.
+ * spec.md, read with typed-markdown against the spec schema (`acproof card spec`): the `#` title, the named sections
+ * and one `###` entry per acceptance criterion with **Type:**, **Tests:**, **Run:** and Given / When / Then steps.
  * The schema's own check holds the rules within one AC (a non-manual AC has Tests and a Run); that the Run names its
  * tests needs the project's runTarget, so lintSpec checks it.
  * @param {string} text
@@ -38,7 +38,7 @@ export function parseSpec(text) {
   };
 }
 
-/** A typed-markdown error as fw reports it. */
+/** A typed-markdown error as acproof reports it. */
 function brief(e) {
   return { line: e.range.start.line, column: e.range.start.column, code: e.code, message: e.message };
 }
@@ -110,7 +110,7 @@ export function lintSpec(spec, { hasReferences, runTarget }) {
 // ── plan ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * PLAN.md, read with typed-markdown against the plan schema (`fw card plan`): `## Intent`, then `## Features` with
+ * PLAN.md, read with typed-markdown against the plan schema (`acproof card plan`): `## Intent`, then `## Features` with
  * one `### \`<id>\` <title>` entry per feature, an optional **Depends:** field and the scope as its text.
  * @param {string} text
  * @returns {{
@@ -130,7 +130,8 @@ export function parsePlan(text) {
 }
 
 /**
- * True for a plan not written yet: no features, and nothing wrong but sections still to fill in (fw init writes it so).
+ * True for a plan not written yet: no features, and nothing wrong but sections still to fill in (acproof init writes it
+ * so).
  * @param {ReturnType<typeof parsePlan>} plan
  * @returns {boolean}
  */

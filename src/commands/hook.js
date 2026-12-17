@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { WORKFLOWS_DIR, protectedPaths } from '../lib/approval.js';
-import { EXIT, FwError, readJson, warn } from '../lib/core.js';
+import { EXIT, AcproofError, readJson, warn } from '../lib/core.js';
 import { humanCommands, withHook } from '../lib/extensions.js';
 import { git, gitPath } from '../lib/git.js';
 import {
@@ -12,11 +12,12 @@ import { harnessEditProblem } from '../lib/harness.js';
 import { CALIBRATION, CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
 import { closePhaseRun, phaseRun, phaseStates, savePhaseRun } from '../lib/phase.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
-import { runningFw, swapPending } from '../lib/testroots.js';
+import { runningAcproof, swapPending } from '../lib/testroots.js';
 
 /**
- * fw hook: Claude Code's hooks call it with their JSON on stdin. It blocks what only the human or fw may do, guards
- * the files only fw writes across Bash calls, and, as the Stop hook, keeps the agent on an unfinished feature.
+ * acproof hook: Claude Code's hooks call it with their JSON on stdin. It blocks what only the human or acproof may do,
+ * guards the files only acproof writes across Bash calls, and, as the Stop hook, keeps the agent on an unfinished
+ * feature.
  */
 
 /** @typedef {import('../lib/project.js').Project} Project */
@@ -29,8 +30,8 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const DOC_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 /** The core's commands only a human runs; the extensions add theirs (humanCommands in extension.js). */
 const CORE_HUMAN = ['approve', 'reopen', 'signoff', 'overrule'];
-const RUNS_VERIFY = /\b(?:fw|feature-workflow|fw\.js)\s+verify\b/;
-const RUNS_JUDGE = /\b(?:fw|feature-workflow|fw\.js)\s+judge\b/;
+const RUNS_VERIFY = /\b(?:acproof|acproof|acproof\.js)\s+verify\b/;
+const RUNS_JUDGE = /\b(?:acproof|acproof|acproof\.js)\s+judge\b/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 /** The hook events that are not a PreToolUse: every other input is a tool call to allow or block. */
 const OTHER_EVENTS = new Set(['PostToolUse', 'PostToolUseFailure', 'SessionStart', 'SubagentStart', 'UserPromptSubmit', 'Stop']);
@@ -39,8 +40,8 @@ let human = null;
 
 /**
  * The human's commands, the core's and every extension's, as the hook finds them:
- *   only    `fw approve`, or an extension's such as `fw <name> approve`, in a Bash command
- *   slash   the plugins' slash commands for them, e.g. in a `claude -p "/feature-workflow:approve <id>"` the agent starts
+ *   only    `acproof approve`, or an extension's such as `acproof <name> approve`, in a Bash command
+ *   slash   the plugins' slash commands for them, e.g. in a `claude -p "/acproof:approve <id>"` the agent starts
  *   prompt  a prompt that is one of them: the turn reports its result, it does not build
  * @returns {{ commands: ReturnType<typeof humanCommands>, only: RegExp, slash: RegExp, prompt: RegExp }}
  */
@@ -52,7 +53,7 @@ function humanPatterns() {
   const prefix = `(?:(?:${[...new Set(commands.map((c) => escapeRe(c.plugin)))].join('|')}):)?`;
   human = {
     commands,
-    only: new RegExp(`\\b(?:fw|feature-workflow|fw\\.js)\\s+(${words})\\b`),
+    only: new RegExp(`\\b(?:acproof|acproof|acproof\\.js)\\s+(${words})\\b`),
     slash: new RegExp(`(?:^|[\\s"'\`(=])\\/${prefix}(${slashes})\\b`),
     prompt: new RegExp(`^\\s*\\/${prefix}(?:${slashes})(?:\\s|$)`),
   };
@@ -64,42 +65,42 @@ function escapeRe(s) {
   return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-/** fw hook: reads one hook event on stdin and answers it with an exit code (2 blocks) and stderr. */
+/** acproof hook: reads one hook event on stdin and answers it with an exit code (2 blocks) and stderr. */
 export const hook = {
   name: 'hook',
   summary: 'PreToolUse, PostToolUse, SessionStart, UserPromptSubmit, SubagentStart and Stop hook for Claude Code (reads the hook JSON on stdin)',
-  usage: 'fw hook',
+  usage: 'acproof hook',
   description: [
     'Blocks (exit 2) an agent that edits a locked file, lock.json or a report, or that runs',
-    'fw approve, fw reopen, fw signoff, fw overrule or an extension\'s human command (fw ext list); fw judge outside',
-    'the evaluator agent; fw verify inside it. Also the files an extension locks; once a feature is',
+    'acproof approve, acproof reopen, acproof signoff, acproof overrule or an extension\'s human command (acproof ext list); acproof judge outside',
+    'the evaluator agent; acproof verify inside it. Also the files an extension locks; once a feature is',
     'approved (or an extension locks it), config.json. Where the workflow cannot load (config.json',
     'broken, an extension it names missing), it blocks every tool call until a human fixes that.',
     'A Bash command is not read for what it writes: PreToolUse records those files, and PostToolUse',
-    '(and PostToolUseFailure) puts back any the command changed to content fw did not write, and',
+    '(and PostToolUseFailure) puts back any the command changed to content acproof did not write, and',
     'reports a commit it made with such content. The same goes for Claude Code\'s settings (all but',
     '"permissions", which Claude Code writes when the human allows a command) and the plugin\'s files.',
-    'Only an evaluator started with exactly "Evaluate <id>" runs fw judge: PreToolUse (Agent) checks',
+    'Only an evaluator started with exactly "Evaluate <id>" runs acproof judge: PreToolUse (Agent) checks',
     'the call and SubagentStart records the agent; nobody may SendMessage to it.',
     'Does nothing outside a project that uses the workflow.',
-    'A brake, not a wall: fw check in CI catches what gets past it.',
+    'A brake, not a wall: acproof check in CI catches what gets past it.',
     '',
     'After an Edit, Write or MultiEdit of one of the workflow\'s documents (PLAN.md, spec.md, tasks.md,',
-    'progress.md, an extension\'s), shows the agent what fw lint finds wrong in it, with line and column.',
+    'progress.md, an extension\'s), shows the agent what acproof lint finds wrong in it, with line and column.',
     'As the Stop hook (the loop): on a feature branch (feature/<id>), blocks the agent from ending',
-    'its turn while fw status <id> exits 1, and tells it what is left. It lets the agent stop when',
+    'its turn while acproof status <id> exits 1, and tells it what is left. It lets the agent stop when',
     'nothing changed since the last block, or after maxIterations blocks for one feature in one session.',
-    'In a phase run (fw start --phase), it then sends the agent on to the next feature of the phase it',
+    'In a phase run (acproof start --phase), it then sends the agent on to the next feature of the phase it',
     'can move on, until none is left, nothing changed since the last move, or after maxIterations moves.',
-    'While an extension waits on something that wakes the agent (fw pr wait on CI), it does not move on.',
+    'While an extension waits on something that wakes the agent (acproof pr wait on CI), it does not move on.',
     'When it would let the agent stop, but the agent committed work this session and no commit',
     'touched the feature\'s progress.md, it asks once (per commit) for a progress entry. Once the',
     'feature is done, and the repository has a remote, it asks once (per commit) for HEAD to be pushed.',
     'Then the extensions the project uses may ask for more before it stops (their stop hook).',
     'As the SessionStart hook: records where the session started (HEAD and time) for that check.',
     'As the UserPromptSubmit hook: records whether the prompt is one of the human\'s slash commands',
-    '(/feature-workflow:approve ...); the Stop hook lets that turn end.',
-    'Off with "loop": false in config.json, or FW_LOOP=0 for one session.',
+    '(/acproof:approve ...); the Stop hook lets that turn end.',
+    'Off with "loop": false in config.json, or ACPROOF_LOOP=0 for one session.',
   ],
   options: {},
   run({ cwd }) {
@@ -128,9 +129,9 @@ export const hook = {
       project = findProject(input.cwd || cwd);
       if (project) enabled(project);
     } catch (e) {
-      if (!(e instanceof FwError)) throw e;
+      if (!(e instanceof AcproofError)) throw e;
       if (OTHER_EVENTS.has(input.hook_event_name)) return EXIT.OK; // never trap a session, a prompt or a stop
-      warn(`BLOCKED by feature-workflow: the workflow cannot load here, so nothing it guards can be checked: ${e.message}`, 'Stop and ask the human to fix it.');
+      warn(`BLOCKED by acproof: the workflow cannot load here, so nothing it guards can be checked: ${e.message}`, 'Stop and ask the human to fix it.');
       return BLOCK;
     }
     if (!project) return EXIT.OK;
@@ -162,7 +163,7 @@ export const hook = {
       reason = `the workflow cannot check this call: ${e.message}. Stop and ask the human to fix it.`;
     }
     if (reason) {
-      warn(`BLOCKED by feature-workflow: ${reason}`);
+      warn(`BLOCKED by acproof: ${reason}`);
       return BLOCK;
     }
     if (input.tool_name === 'Bash') snapshotBash(project, input);
@@ -177,8 +178,8 @@ function enabled(project) {
 }
 
 /**
- * What fw lint finds wrong in the document an Edit, Write or MultiEdit just wrote (PostToolUse). Never throws: a broken
- * document or repository must not trap the agent.
+ * What acproof lint finds wrong in the document an Edit, Write or MultiEdit just wrote (PostToolUse). Never throws: a
+ * broken document or repository must not trap the agent.
  * @param {{ cwd?: string, tool_input?: { file_path?: string } }} input the hook's JSON
  * @param {string} cwd
  * @returns {string | null} the message for the agent, or null when the file is clean or not one of the documents
@@ -192,7 +193,7 @@ function editedDocumentProblems(input, cwd) {
     const found = rel && documentProblems(project, rel);
     if (!found?.problems.length) return null;
     return [
-      `${rel} does not read the way fw reads it (the format: fw card ${found.kind}). Fix it:`,
+      `${rel} does not read the way acproof reads it (the format: acproof card ${found.kind}). Fix it:`,
       ...found.problems.map((p) => `  - ${/^\d+:\d+ /.test(p) ? `${rel}:${p}` : p}`),
     ].join('\n');
   } catch {
@@ -225,7 +226,7 @@ export function blockReason(project, input, cwd) {
   if (AGENT_TOOLS.has(tool)) return spawnProblem(project, args);
 
   if (tool === 'SendMessage' && isEvaluatorAddress(project, args.to)) {
-    return 'the evaluator works from its prompt alone: do not message it. Start a new one with "Evaluate <id>" after fw verify.';
+    return 'the evaluator works from its prompt alone: do not message it. Start a new one with "Evaluate <id>" after acproof verify.';
   }
 
   if (tool === 'Bash') {
@@ -237,13 +238,13 @@ export function blockReason(project, input, cwd) {
       const c = byWords
         ? commands.find((x) => x.words === byWords[1].split(/\s+/).join(' '))
         : commands.find((x) => x.slash === bySlash[1]);
-      return `fw ${c.words} is for the human. Stop and ask them to type /${c.plugin}:${c.slash} in this session.`;
+      return `acproof ${c.words} is for the human. Stop and ask them to type /${c.plugin}:${c.slash} in this session.`;
     }
-    if (input.agent_type === EVALUATOR && RUNS_VERIFY.test(command)) return 'the evaluator does not run fw verify.';
+    if (input.agent_type === EVALUATOR && RUNS_VERIFY.test(command)) return 'the evaluator does not run acproof verify.';
     if (RUNS_JUDGE.test(command) && !isStartedEvaluator(project, input)) {
       return input.agent_type === EVALUATOR
         ? 'this evaluator was not started with only "Evaluate <id>": it cannot judge. Start a new one that way.'
-        : `fw judge is for the ${EVALUATOR} agent. Start it with "Evaluate <id>"; do not judge your own work.`;
+        : `acproof judge is for the ${EVALUATOR} agent. Start it with "Evaluate <id>"; do not judge your own work.`;
     }
   }
   return null;
@@ -282,10 +283,10 @@ function lockedMessage(project, rel) {
     const message = ext.lockedMessage(project, rel);
     if (message) return message;
   }
-  if (rel.startsWith(`${WORKFLOWS_DIR}/`)) return `${rel} runs fw check in CI: once a feature is approved, only the human changes the CI workflows. Stop and ask them.`;
+  if (rel.startsWith(`${WORKFLOWS_DIR}/`)) return `${rel} runs acproof check in CI: once a feature is approved, only the human changes the CI workflows. Stop and ask them.`;
   if (rel === CONFIG_FILE) return `${CONFIG_FILE} is locked once a feature is approved, or an extension locks it (gates, the loop and the extensions live there): ask the human to change it.`;
-  if (rel === CALIBRATION) return `${rel} holds the verdicts a human overruled, which the evaluator learns from: only the human adds to it (/feature-workflow:overrule).`;
-  return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (fw reopen).`;
+  if (rel === CALIBRATION) return `${rel} holds the verdicts a human overruled, which the evaluator learns from: only the human adds to it (/acproof:overrule).`;
+  return `${rel} is locked: an approved spec, its AC tests, lock.json and reports change only through a human (acproof reopen).`;
 }
 
 /**
@@ -309,9 +310,9 @@ export function branchFeature(project, branch) {
  * @returns {string | null} null when it may stop
  */
 export function stopReason(project, input) {
-  if (process.env.FW_LOOP === '0' || project.config.loop === false) return null;
+  if (process.env.ACPROOF_LOOP === '0' || project.config.loop === false) return null;
   try {
-    const prompt = readJson(gitPath('fw-prompt', project.root));
+    const prompt = readJson(gitPath('acproof-prompt', project.root));
     if (prompt?.session === (input.session_id ?? '') && prompt.human) return null;
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
     if (!id) return phaseReason(project, input, null);
@@ -323,10 +324,11 @@ export function stopReason(project, input) {
 }
 
 /**
- * A phase run (fw start --phase): once the branch's feature lets the agent stop, the next feature of the phase it can
- * move on. While an extension waits on something (its waiting hook, such as CI on a pull request), it lets the agent
- * stop and keeps the run as it is: the wait wakes the agent, and the run goes on from there. Ends the run, and lets the agent stop, when no other feature of the phase is left to move on, when nothing
- * changed since the last move (no branch got a commit, the working tree is the same), or after maxIterations moves.
+ * A phase run (acproof start --phase): once the branch's feature lets the agent stop, the next feature of the phase it
+ * can move on. While an extension waits on something (its waiting hook, such as CI on a pull request), it lets the
+ * agent stop and keeps the run as it is: the wait wakes the agent, and the run goes on from there. Ends the run, and
+ * lets the agent stop, when no other feature of the phase is left to move on, when nothing changed since the last move
+ * (no branch got a commit, the working tree is the same), or after maxIterations moves.
  * @param {Project} project
  * @param {{ session_id?: string }} input
  * @param {string | null} id the checked-out branch's feature
@@ -349,7 +351,7 @@ function phaseReason(project, input, id) {
   const next = left[0];
   return [
     `PHASE ${run.phase} NOT FINISHED: ${left.map((r) => `${r.id} (${r.state})`).join(', ')} can still be moved on.`,
-    `Next: commit what is left here, then fw start ${next.id} and build it (implement skill).`,
+    `Next: commit what is left here, then acproof start ${next.id} and build it (implement skill).`,
     'If only a human can move them on, write it under "Blocked on" in their progress.md, commit, and stop again.',
     `(move ${moves + 1} of ${project.config.maxIterations})`,
   ].join('\n');
@@ -374,13 +376,13 @@ function loopReason(project, input, id) {
 
   const uncommitted = git(['diff', '--name-only', 'HEAD', '--'], project.root);
   const lines = [
-    `NOT FINISHED: ${id} is ${state}. Keep going; end your turn only when fw status ${id} exits 0 or 2.`,
+    `NOT FINISHED: ${id} is ${state}. Keep going; end your turn only when acproof status ${id} exits 0 or 2.`,
     `Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`,
     ...reasons.map((r) => `  - ${r}`),
   ];
-  const running = runningFw(project);
-  if (running) lines.push(`${running.what} is still running (pid ${running.pid}): wait for it to finish; do not change the test roots or start another fw run meanwhile.`);
-  else if (swapPending(project)) lines.push('An interrupted fw run left the approved test roots in place of yours: run fw gates first, it puts yours back.');
+  const running = runningAcproof(project);
+  if (running) lines.push(`${running.what} is still running (pid ${running.pid}): wait for it to finish; do not change the test roots or start another acproof run meanwhile.`);
+  else if (swapPending(project)) lines.push('An interrupted acproof run left the approved test roots in place of yours: run acproof gates first, it puts yours back.');
   else if (uncommitted) lines.push('Uncommitted changes; commit them:', ...uncommitted.split('\n').map((p) => `  - ${p}`));
   lines.push(
     `If only a human can decide what comes next, write it under "Blocked on" in ${project.feature(id).progress},`,
@@ -388,7 +390,7 @@ function loopReason(project, input, id) {
   );
   const message = lines.join('\n');
 
-  const file = gitPath('fw-stop', project.root);
+  const file = gitPath('acproof-stop', project.root);
   const session = input.session_id ?? '';
   const fingerprint = createHash('sha256')
     .update([git(['rev-parse', 'HEAD'], project.root), uncommitted, message].join('\0'))
@@ -411,7 +413,7 @@ function loopReason(project, input, id) {
 export function recordPrompt(project, input) {
   try {
     const human = humanPatterns().prompt.test(String(input.prompt ?? ''));
-    writeFileSync(gitPath('fw-prompt', project.root), `${JSON.stringify({ session: input.session_id ?? '', human })}\n`);
+    writeFileSync(gitPath('acproof-prompt', project.root), `${JSON.stringify({ session: input.session_id ?? '', human })}\n`);
   } catch {
     // never block a prompt
   }
@@ -424,7 +426,7 @@ export function recordPrompt(project, input) {
  */
 export function recordSession(project, input) {
   try {
-    const file = gitPath('fw-session', project.root);
+    const file = gitPath('acproof-session', project.root);
     const session = input.session_id ?? '';
     if (readJson(file)?.session === session) return;
     let headSha = null;
@@ -445,7 +447,7 @@ export function recordSession(project, input) {
  * Once per HEAD, so an agent that cannot do it is not trapped. Null without a recorded session start.
  */
 function progressReason(project, input, id) {
-  const file = gitPath('fw-session', project.root);
+  const file = gitPath('acproof-session', project.root);
   const start = readJson(file);
   if (!start || start.session !== (input.session_id ?? '')) return null;
   const range = ['--format=%H', `--since=@${start.startedAt}`, start.head ? `${start.head}..HEAD` : 'HEAD'];
@@ -467,7 +469,7 @@ function progressReason(project, input, id) {
   }
   return [
     `Before you stop: this session committed work on ${id}, but no commit touched ${progress}.`,
-    'Add an entry (Did, State, Next, Blocked on, Shortcuts; the format: fw card progress) and commit it.',
+    'Add an entry (Did, State, Next, Blocked on, Shortcuts; the format: acproof card progress) and commit it.',
   ].join('\n');
 }
 
@@ -486,7 +488,7 @@ function pushReason(project, input, id) {
     ahead = null; // no upstream: never pushed
   }
   if (ahead === 0) return null;
-  const file = gitPath('fw-push', project.root);
+  const file = gitPath('acproof-push', project.root);
   const session = input.session_id ?? '';
   const headSha = git(['rev-parse', 'HEAD'], project.root);
   const last = readJson(file);

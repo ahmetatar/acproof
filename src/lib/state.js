@@ -1,4 +1,4 @@
-import { EXIT, FwError, print, tail } from './core.js';
+import { EXIT, AcproofError, print, tail } from './core.js';
 import { extensionGates, extensionLockProblems } from './extensions.js';
 import { changedSince } from './git.js';
 import { effectiveVerdict, featureLockProblems, lockHash, readLock, readReport } from './approval.js';
@@ -21,29 +21,29 @@ import { withApprovedTests } from './testroots.js';
  * A feature's state, computed from its files. Nothing stores it.
  *
  *   no-spec      in the plan, no spec.md yet               → agent writes the spec
- *   draft        spec.md, not approved                     → human approves (fw approve)
- *   approved     locked, not verified yet                  → agent implements, then fw verify
+ *   draft        spec.md, not approved                     → human approves (acproof approve)
+ *   approved     locked, not verified yet                  → agent implements, then acproof verify
  *   lock-broken  a locked file changed or is missing       → agent restores it
  *                (strict: also a file an extension locked)
  *   stale        the report is for other code or another approval, or does not record
- *                exactly the spec's ACs → fw verify again
- *   failing      the report has a failed check             → agent fixes, then fw verify
- *   unevaluated  tests pass, the evaluator has not judged  → the evaluator agent runs fw judge
- *   needs-human  a manual AC or an evaluator question      → human signs off (fw signoff)
+ *                exactly the spec's ACs → acproof verify again
+ *   failing      the report has a failed check             → agent fixes, then acproof verify
+ *   unevaluated  tests pass, the evaluator has not judged  → the evaluator agent runs acproof judge
+ *   needs-human  a manual AC or an evaluator question      → human signs off (acproof signoff)
  *   done         every AC passes for this approval
  */
 export const STATES = ['no-spec', 'draft', 'approved', 'lock-broken', 'stale', 'failing', 'unevaluated', 'needs-human', 'done'];
 
 /** What moves each state on, and who does it. `<id>` stands for the feature's id. */
 export const NEXT_ACTION = {
-  'no-spec': 'write the spec: fw new <id>, then the spec skill',
-  draft: 'human: review the spec, then fw approve <id>',
-  approved: 'implement, then fw verify <id>',
+  'no-spec': 'write the spec: acproof new <id>, then the spec skill',
+  draft: 'human: review the spec, then acproof approve <id>',
+  approved: 'implement, then acproof verify <id>',
   'lock-broken': 'restore the locked files (git checkout), or a human reopens the spec',
-  stale: 'fw verify <id>',
-  failing: 'fix what failed, commit, then fw verify <id>',
-  unevaluated: 'start the feature-workflow:evaluator agent with "Evaluate <id>"',
-  'needs-human': 'human: check the listed ACs, then fw signoff <id> <AC>',
+  stale: 'acproof verify <id>',
+  failing: 'fix what failed, commit, then acproof verify <id>',
+  unevaluated: 'start the acproof:evaluator agent with "Evaluate <id>"',
+  'needs-human': 'human: check the listed ACs, then acproof signoff <id> <AC>',
   done: '—',
 };
 
@@ -55,8 +55,8 @@ export const NEEDS_HUMAN_STATES = new Set(['draft', 'needs-human']);
  * @param {Project} project
  * @param {string} id
  * @param {{ strict?: boolean }} [options] strict: the report must be for exactly the code in the working tree (used by
- *   `fw status <id>`); the feature's notes (report, progress.md, tasks.md) may change after it. Otherwise a passing
- *   report for the current approval is enough (earlier features in the plan).
+ *   `acproof status <id>`); the feature's notes (report, progress.md, tasks.md) may change after it. Otherwise a
+ *   passing report for the current approval is enough (earlier features in the plan).
  * @returns {{ state: string, reasons: string[] }} state: one of STATES
  */
 export function featureState(project, id, { strict = false } = {}) {
@@ -89,7 +89,7 @@ export function featureState(project, id, { strict = false } = {}) {
     }
   }
 
-  // fw verify writes only pending and fail; pass and needs-human come from fw judge, which records its run
+  // acproof verify writes only pending and fail; pass and needs-human come from acproof judge, which records its run
   const judged = report.acs.filter((ac) => ac.verdict === 'pass' || ac.verdict === 'needs-human');
   if (judged.length && !report.evaluator?.ran) {
     return { state: 'stale', reasons: [`the report has verdicts no evaluator run gave (${judged.map((ac) => ac.id).join(', ')})`] };
@@ -117,15 +117,16 @@ export function featureState(project, id, { strict = false } = {}) {
 }
 
 /**
- * How a report does not record the approved spec's ACs: fw verify writes one entry per AC, with the AC's type and the
- * command it ran. A report with an AC missing, twice, unknown, or of another type or command cannot make a feature done.
+ * How a report does not record the approved spec's ACs: acproof verify writes one entry per AC, with the AC's type and
+ * the command it ran. A report with an AC missing, twice, unknown, or of another type or command cannot make a feature
+ * done.
  * @param {any} report report.json's content
  * @param {{ acs: Array<{ id: string, type: string, run?: string }> }} spec the approved spec
  * @returns {string[]} reasons; empty when the report records exactly the spec's ACs
  */
 export function reportMismatch(report, spec) {
   if (!Array.isArray(report.acs) || !Array.isArray(report.gates)) {
-    return ['the report is not one fw verify wrote: it has no list of ACs or gates'];
+    return ['the report is not one acproof verify wrote: it has no list of ACs or gates'];
   }
   const problems = [];
   const counts = new Map();
@@ -149,8 +150,8 @@ export function reportMismatch(report, spec) {
 }
 
 /**
- * The feature's guarded files whose content at HEAD a Bash command committed around fw (the hook flagged it). Empty
- * where the hook never ran (CI).
+ * The feature's guarded files whose content at HEAD a Bash command committed around acproof (the hook flagged it).
+ * Empty where the hook never ran (CI).
  * @param {Project} project
  * @param {string} id
  * @param {{ files?: Record<string, string> }} lock
@@ -159,12 +160,12 @@ export function reportMismatch(report, spec) {
 export function tampered(project, id, lock) {
   const f = project.feature(id);
   const paths = [f.lock, f.report, f.reportMd, CONFIG_FILE, ...Object.keys(lock.files || {})];
-  return flaggedAtHead(project, paths).map((p) => `${p} at HEAD was committed around fw (the hook flagged it): commit it as fw wrote it (git checkout <that commit>^ -- <file>), or drop that commit`);
+  return flaggedAtHead(project, paths).map((p) => `${p} at HEAD was committed around acproof (the hook flagged it): commit it as acproof wrote it (git checkout <that commit>^ -- <file>), or drop that commit`);
 }
 
 /**
- * The feature's files that are not code: a change to them after fw verify leaves the report valid. calibration.json
- * too: an overrule changes what later evaluators read, not the code or this report.
+ * The feature's files that are not code: a change to them after acproof verify leaves the report valid.
+ * calibration.json too: an overrule changes what later evaluators read, not the code or this report.
  * @param {Project} project
  * @param {string} id
  * @returns {string[]} repo-relative
@@ -220,14 +221,14 @@ export function regressionTypes(project) {
   const value = project.config.regression;
   const automated = AC_TYPES.filter((t) => t !== 'manual');
   if (!Array.isArray(value) || value.some((t) => !automated.includes(t))) {
-    throw new FwError(`"regression" in ${CONFIG_FILE} is a list of AC types (${automated.join(', ')}), or [] for none; it is ${JSON.stringify(value)}.`);
+    throw new AcproofError(`"regression" in ${CONFIG_FILE} is a list of AC types (${automated.join(', ')}), or [] for none; it is ${JSON.stringify(value)}.`);
   }
   return value;
 }
 
 /**
  * The done features a local verification of `id` runs again: what it depends on in PLAN.md, directly or not, since a
- * change most likely breaks what it builds on. Every other done feature is CI's (fw check --regression), so a
+ * change most likely breaks what it builds on. Every other done feature is CI's (acproof check --regression), so a
  * verification costs the same in a project of hundreds of features. Empty without a plan. Which types run is the
  * project's (`regression` in config.json): what is cheap here differs by stack.
  * @param {Project} project
@@ -251,9 +252,9 @@ export function regressionScope(project, id) {
 }
 
 /**
- * The AC tests of `types` of each done feature: a change that breaks one is a failure of the feature at hand (fw verify,
- * fw gates) or of the pull request (fw check --regression). Each runs with its own feature's test roots as approved.
- * A feature whose locked files changed is a failure too. Prints one line each.
+ * The AC tests of `types` of each done feature: a change that breaks one is a failure of the feature at hand (acproof verify,
+ * acproof gates) or of the pull request (acproof check --regression). Each runs with its own feature's test roots as
+ * approved. A feature whose locked files changed is a failure too. Prints one line each.
  * @param {Project} project
  * @param {{ ids?: string[], exclude?: string[], types?: string[], shard?: { index: number, count: number } }} [options]
  *   ids: the features to look at (default all); exclude: features to leave out (the one at hand); types: default

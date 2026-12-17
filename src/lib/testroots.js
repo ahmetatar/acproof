@@ -1,13 +1,13 @@
 import { chmodSync, existsSync, linkSync, lstatSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { EXIT, FwError } from './core.js';
+import { EXIT, AcproofError } from './core.js';
 import { git, gitPath, restore } from './git.js';
 import { CONFIG_FILE } from './project.js';
 
 /**
  * The test roots (`testRoots` in config.json): the folders and files that hold the tests and everything they rely on
- * (helpers, fixtures, runner config). `fw approve` records each root as one git object; `fw verify` runs the AC tests
- * with those objects in place of the working tree's, so changing a helper after approval cannot change a verdict.
- * A root's entry: { mode, object } (a tree for a folder, a blob for a file), or null when it did not exist.
+ * (helpers, fixtures, runner config). `acproof approve` records each root as one git object; `acproof verify` runs the
+ * AC tests with those objects in place of the working tree's, so changing a helper after approval cannot change a
+ * verdict. A root's entry: { mode, object } (a tree for a folder, a blob for a file), or null when it did not exist.
  */
 
 /** @typedef {import('./project.js').Project} Project */
@@ -47,7 +47,7 @@ export function snapshotRoots(project, roots, force = []) {
     if (present.length) git(['add', '-A', '--', ...present], project.root, env);
     const forced = force.filter((f) => isFile(project, f));
     if (forced.length) {
-      const list = gitPath(`fw-force-${process.pid}`, project.root);
+      const list = gitPath(`acproof-force-${process.pid}`, project.root);
       writeFileSync(list, `${forced.join('\0')}\0`);
       try {
         git(['add', '-f', `--pathspec-from-file=${list}`, '--pathspec-file-nul'], project.root, env);
@@ -71,7 +71,7 @@ export function snapshotRoots(project, roots, force = []) {
  * (uncommitted changes in them included). `swapped`: the roots that differed. Ignored files are left alone.
  * A run killed before it puts them back leaves a marker; the next run puts them back, if nothing touched them since.
  * Roots that changed while `fn` ran are not overwritten either: it throws (needs a human) and leaves the marker.
- * Run it holding the run lock (takeRunLock), so no other fw run swaps the roots or runs tests meanwhile.
+ * Run it holding the run lock (takeRunLock), so no other acproof run swaps the roots or runs tests meanwhile.
  * @template T
  * @param {Project} project
  * @param {string} id
@@ -89,8 +89,8 @@ export function withApprovedTests(project, id, lock, fn) {
 
   const missing = missingObjects(project, pick(approved, swapped));
   if (missing.length) {
-    throw new FwError(
-      `${id}: the approved ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not in this repository: the roots were not committed as approved, or the history is missing. A human fetches the full history, or re-approves (fw reopen ${id}, fw approve ${id}).`,
+    throw new AcproofError(
+      `${id}: the approved ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not in this repository: the roots were not committed as approved, or the history is missing. A human fetches the full history, or re-approves (acproof reopen ${id}, acproof approve ${id}).`,
       EXIT.NEEDS_HUMAN,
     );
   }
@@ -165,11 +165,11 @@ function swapBack(project, marker, { during = false } = {}) {
   const changed = roots.filter((r) => !same(now[r], marker.to[r]));
   if (changed.length) {
     const saved = roots.filter((r) => marker.from[r]).map((r) => `  ${r}: ${marker.from[r].mode === '040000' ? `git archive ${marker.from[r].object} | tar -x -C ${r}` : `git cat-file blob ${marker.from[r].object} > ${r}`}`);
-    throw new FwError(
+    throw new AcproofError(
       [
         during
-          ? `${changed.join(', ')} changed while the AC tests ran with the approved test roots in place: the run does not count, and fw will not overwrite that.`
-          : `an interrupted fw run left the approved test roots in place, and ${changed.join(', ')} changed since: fw will not overwrite that.`,
+          ? `${changed.join(', ')} changed while the AC tests ran with the approved test roots in place: the run does not count, and acproof will not overwrite that.`
+          : `an interrupted acproof run left the approved test roots in place, and ${changed.join(', ')} changed since: acproof will not overwrite that.`,
         'Sort it out, then delete the marker:',
         `  ${file}`,
         ...(saved.length ? ['The roots as they were before the run (uncommitted work included):', ...saved] : []),
@@ -183,7 +183,7 @@ function swapBack(project, marker, { during = false } = {}) {
 }
 
 /**
- * True when an fw run left (or has) the approved test roots in place of the working tree's.
+ * True when an acproof run left (or has) the approved test roots in place of the working tree's.
  * @param {Project} project
  * @returns {boolean}
  */
@@ -192,10 +192,11 @@ export function swapPending(project) {
 }
 
 /**
- * The run lock: the commands that run the project's tests or swap the test roots (fw verify, gates, approve, check with
- * --rerun or --regression) hold it while they run, so a second one (say, beside a verify the agent left running in the
- * background) cannot swap the roots under it or put them back mid-run. A run that was killed leaves the lock behind;
- * the next one takes it over once its process is gone. So a swap marker a run holding the lock finds is a dead run's.
+ * The run lock: the commands that run the project's tests or swap the test roots (acproof verify, gates, approve, check
+ * with --rerun or --regression) hold it while they run, so a second one (say, beside a verify the agent left running in
+ * the background) cannot swap the roots under it or put them back mid-run. A run that was killed leaves the lock
+ * behind; the next one takes it over once its process is gone. So a swap marker a run holding the lock finds is a dead
+ * run's.
  * @param {Project} project
  * @param {string} what the command, for the message another run shows
  * @returns {() => void} releases the lock
@@ -212,9 +213,9 @@ export function takeRunLock(project, what) {
       } catch (e) {
         if (e.code !== 'EEXIST') throw e;
       }
-      const held = runningFw(project);
+      const held = runningAcproof(project);
       if (held && held.pid !== process.pid) {
-        throw new FwError(`${held.what} is running (pid ${held.pid}): wait for it to finish, then run this again. If no fw is running, delete ${file}.`);
+        throw new AcproofError(`${held.what} is running (pid ${held.pid}): wait for it to finish, then run this again. If no acproof is running, delete ${file}.`);
       }
       rmSync(file, { force: true }); // its process is gone
     }
@@ -222,16 +223,16 @@ export function takeRunLock(project, what) {
     rmSync(temp, { force: true });
   }
   return () => {
-    if (runningFw(project)?.pid === process.pid) rmSync(file, { force: true });
+    if (runningAcproof(project)?.pid === process.pid) rmSync(file, { force: true });
   };
 }
 
 /**
- * The fw run holding the run lock, while its process is alive: { pid, what }, or null.
+ * The acproof run holding the run lock, while its process is alive: { pid, what }, or null.
  * @param {Project} project
  * @returns {{ pid: number, what: string } | null}
  */
-export function runningFw(project) {
+export function runningAcproof(project) {
   let held;
   try {
     held = JSON.parse(readFileSync(runLockPath(project), 'utf8'));
@@ -244,11 +245,11 @@ export function runningFw(project) {
   } catch (e) {
     if (e.code !== 'EPERM') return null; // EPERM: alive, another user's
   }
-  return { pid: held.pid, what: String(held.what ?? 'fw') };
+  return { pid: held.pid, what: String(held.what ?? 'acproof') };
 }
 
 /**
- * The approved roots of a lock; throws for a lock without them (a broken lock: fw approve always records them).
+ * The approved roots of a lock; throws for a lock without them (a broken lock: acproof approve always records them).
  * @param {Project} project
  * @param {string} id
  * @param {{ tests?: Record<string, RootEntry> }} lock
@@ -256,7 +257,7 @@ export function runningFw(project) {
  */
 export function approvedTests(project, id, lock) {
   if (!lock.tests || typeof lock.tests !== 'object') {
-    throw new FwError(`${id}: lock.json records no test roots, so it is not one fw approve wrote: restore it (git checkout), or a human re-approves (fw reopen ${id}, fw approve ${id}).`, EXIT.NEEDS_HUMAN);
+    throw new AcproofError(`${id}: lock.json records no test roots, so it is not one acproof approve wrote: restore it (git checkout), or a human re-approves (acproof reopen ${id}, acproof approve ${id}).`, EXIT.NEEDS_HUMAN);
   }
   return lock.tests;
 }
@@ -274,7 +275,7 @@ export function missingObjects(project, entries) {
 }
 
 /**
- * Checks for fw approve: roots are set, do not overlap, and every AC test is inside one. Throws if not.
+ * Checks for acproof approve: roots are set, do not overlap, and every AC test is inside one. Throws if not.
  * @param {Project} project
  * @param {{ acs: Array<{ tests: string[] }> }} spec the parsed spec.md
  * @returns {string[]} the roots
@@ -282,14 +283,14 @@ export function missingObjects(project, entries) {
 export function requireRoots(project, spec) {
   const roots = testRoots(project);
   if (!roots.length) {
-    throw new FwError(`no "testRoots" in ${CONFIG_FILE}: list the folders (or files) that hold the tests and what they rely on: helpers, fixtures, runner config.`);
+    throw new AcproofError(`no "testRoots" in ${CONFIG_FILE}: list the folders (or files) that hold the tests and what they rely on: helpers, fixtures, runner config.`);
   }
   const nested = roots.filter((r) => roots.some((o) => o !== r && r.startsWith(`${o}/`)));
   if (nested.length) {
-    throw new FwError(`"testRoots" in ${CONFIG_FILE} overlap: ${nested.join(', ')} ${nested.length === 1 ? 'is' : 'are'} inside another root; keep only the outer one.`);
+    throw new AcproofError(`"testRoots" in ${CONFIG_FILE} overlap: ${nested.join(', ')} ${nested.length === 1 ? 'is' : 'are'} inside another root; keep only the outer one.`);
   }
   const outside = [...new Set(spec.acs.flatMap((ac) => ac.tests))].filter((t) => !inRoots(t, roots));
-  if (outside.length) throw new FwError(`AC tests outside the test roots (${roots.join(', ')}): ${outside.join(', ')}`);
+  if (outside.length) throw new AcproofError(`AC tests outside the test roots (${roots.join(', ')}): ${outside.join(', ')}`);
   return roots;
 }
 
@@ -300,7 +301,7 @@ function readMarker(project) {
   try {
     return JSON.parse(readFileSync(file, 'utf8'));
   } catch {
-    throw new FwError(`${file} is not valid JSON: put the test roots back by hand (git status), then delete it.`, EXIT.NEEDS_HUMAN);
+    throw new AcproofError(`${file} is not valid JSON: put the test roots back by hand (git status), then delete it.`, EXIT.NEEDS_HUMAN);
   }
 }
 
@@ -330,7 +331,7 @@ function files(project, root, entry) {
 
 /** Runs `fn(env)` with a temporary git index (GIT_INDEX_FILE in env), so the real index is left alone. */
 function withIndex(project, name, fn) {
-  const index = gitPath(`fw-index-${name}-${process.pid}`, project.root);
+  const index = gitPath(`acproof-index-${name}-${process.pid}`, project.root);
   rmSync(index, { force: true });
   try {
     return fn({ GIT_INDEX_FILE: index });
@@ -370,10 +371,10 @@ function pick(entries, keys) {
 
 /** Where a run that swapped the test roots records what it swapped, until it puts them back. */
 function markerPath(project) {
-  return gitPath('fw-test-swap', project.root);
+  return gitPath('acproof-test-swap', project.root);
 }
 
 /** The run lock (takeRunLock). */
 function runLockPath(project) {
-  return gitPath('fw-run', project.root);
+  return gitPath('acproof-run', project.root);
 }

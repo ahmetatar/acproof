@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { EXIT, FwError } from './core.js';
+import { EXIT, AcproofError } from './core.js';
 import { withHook } from './extensions.js';
 import { git } from './git.js';
 import { recordWrites } from './guard.js';
@@ -13,8 +13,8 @@ import { CALIBRATION, CONFIG_FILE } from './project.js';
  * A feature's done criteria, from the human's approval to the verdicts:
  *   lock       lock.json: what the human approved, frozen by hash
  *   signing    the human's commands commit what they change, signed when the project asks for it
- *   report     report.json and report.md: what fw verify found and the evaluator judged
- *   evaluator  the evaluator agent's verdicts, as fw judge reads them
+ *   report     report.json and report.md: what acproof verify found and the evaluator judged
+ *   evaluator  the evaluator agent's verdicts, as acproof judge reads them
  */
 
 /** @typedef {import('./project.js').Project} Project */
@@ -72,7 +72,7 @@ export function readLock(project, id) {
   try {
     return JSON.parse(text);
   } catch (e) {
-    throw new FwError(`${rel} is not valid JSON: ${e.message}`);
+    throw new AcproofError(`${rel} is not valid JSON: ${e.message}`);
   }
 }
 
@@ -115,25 +115,26 @@ export function lockProblems(project, lock) {
 }
 
 /**
- * A feature's lock problems: lockProblems, the test roots, extensions and gates fw approve records (a lock without them
- * is not one fw approve wrote), every recorded extension still on and every recorded gate still in config.json.
+ * A feature's lock problems: lockProblems, the test roots, extensions and gates acproof approve records (a lock without
+ * them is not one acproof approve wrote), every recorded extension still on and every recorded gate still in
+ * config.json.
  * @param {Project} project
  * @param {{ files?: Record<string, string>, tests?: unknown, gates?: unknown, extensions?: unknown }} lock
  * @returns {string[]}
  */
 export function featureLockProblems(project, lock) {
   const problems = lockProblems(project, lock);
-  if (!lock.tests || typeof lock.tests !== 'object' || Array.isArray(lock.tests)) problems.push('lock.json records no test roots ("tests"): it is not one fw approve wrote');
+  if (!lock.tests || typeof lock.tests !== 'object' || Array.isArray(lock.tests)) problems.push('lock.json records no test roots ("tests"): it is not one acproof approve wrote');
   if (!Array.isArray(lock.extensions)) {
-    problems.push('lock.json records no extensions ("extensions"): it is not one fw approve wrote');
+    problems.push('lock.json records no extensions ("extensions"): it is not one acproof approve wrote');
   } else {
     const on = new Set(project.extensionNames);
     for (const name of lock.extensions) {
-      if (!on.has(name)) problems.push(`the ${name} extension was on at approval and is off in ${CONFIG_FILE} now: turn it back on (fw ext add ${name}), or a human reopens the spec`);
+      if (!on.has(name)) problems.push(`the ${name} extension was on at approval and is off in ${CONFIG_FILE} now: turn it back on (acproof ext add ${name}), or a human reopens the spec`);
     }
   }
   if (!Array.isArray(lock.gates)) {
-    problems.push('lock.json records no gates ("gates"): it is not one fw approve wrote');
+    problems.push('lock.json records no gates ("gates"): it is not one acproof approve wrote');
     return problems;
   }
   const gates = new Set(project.config.gates);
@@ -143,7 +144,7 @@ export function featureLockProblems(project, lock) {
   return problems;
 }
 
-/** Where the CI workflows live: the job that runs fw check. */
+/** Where the CI workflows live: the job that runs acproof check. */
 export const WORKFLOWS_DIR = '.github/workflows';
 
 /**
@@ -160,7 +161,7 @@ export function workflowFiles(project) {
  * Every repo-relative path an agent must not write: spec.md and AC tests of approved features, lock and report files,
  * allowed_signers, calibration.json and what the extensions protect; once a feature is approved, or an extension says so,
  * config.json too (gates, the loop and the extensions live there); once a feature is approved, the CI workflows (the
- * job running fw check). Helpers and fixtures stay writable: fw verify runs the approved ones.
+ * job running acproof check). Helpers and fixtures stay writable: acproof verify runs the approved ones.
  * @param {Project} project
  * @returns {Set<string>}
  */
@@ -181,7 +182,7 @@ export function protectedPaths(project) {
       const lock = readLock(project, id);
       for (const file of Object.keys(lock.files || {})) paths.add(file);
     } catch {
-      // A broken lock still protects its own file; `fw check` reports the rest.
+      // A broken lock still protects its own file; `acproof check` reports the rest.
     }
   }
   paths.add(SIGNERS); // who may approve is the human's to say
@@ -192,15 +193,15 @@ export function protectedPaths(project) {
 // ── signing ──────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /*
- * The human's commands (fw approve, signoff, reopen, overrule, and the extensions') commit what they change
- * themselves. With `.feature-workflow/allowed_signers` (git's SSH allowed-signers format) they sign the commit, and
- * fw check, reading that file from the base branch, fails a branch whose approval or sign-off commit is not signed by
- * one of its keys. The agent can run a command the hook misses, but it cannot sign: the key must ask the human
+ * The human's commands (acproof approve, signoff, reopen, overrule, and the extensions') commit what they change
+ * themselves. With `.acproof/allowed_signers` (git's SSH allowed-signers format) they sign the commit, and
+ * acproof check, reading that file from the base branch, fails a branch whose approval or sign-off commit is not signed
+ * by one of its keys. The agent can run a command the hook misses, but it cannot sign: the key must ask the human
  * every time (a security key or Touch ID), or an agent with the key loaded signs too.
  */
 
 /** The keys that may sign the human's commits (git's SSH allowed-signers format). Its presence turns signing on. */
-export const SIGNERS = '.feature-workflow/allowed_signers';
+export const SIGNERS = '.acproof/allowed_signers';
 
 /**
  * @param {Project} project
@@ -219,7 +220,7 @@ export function requireSigningSetup(project) {
   const format = config(project, 'gpg.format');
   const key = config(project, 'user.signingkey');
   if (format !== 'ssh' || !key) {
-    throw new FwError(
+    throw new AcproofError(
       `${SIGNERS} asks for signed approvals, but git is not set up to sign with SSH here: run\n` +
         '  git config gpg.format ssh\n  git config user.signingkey <your key, one that asks you every time>',
       EXIT.NEEDS_HUMAN,
@@ -260,7 +261,7 @@ export function unsignedHumanCommits(project, base, commits, isHumanCommit) {
   } catch {
     return null;
   }
-  const dir = mkdtempSync(join(tmpdir(), 'fw-signers-'));
+  const dir = mkdtempSync(join(tmpdir(), 'acproof-signers-'));
   try {
     const file = join(dir, 'allowed_signers');
     writeFileSync(file, `${signers}\n`);
@@ -287,7 +288,7 @@ function config(project, key) {
 // ── report ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /*
- * report.json is written by `fw verify` (and `fw signoff`), never by the agent.
+ * report.json is written by `acproof verify` (and `acproof signoff`), never by the agent.
  * report.md is the same content for people.
  */
 
@@ -298,7 +299,7 @@ export const VERDICTS = ['pass', 'fail', 'needs-human'];
  * The feature's report.json. Throws when it is not valid JSON.
  * @param {Project} project
  * @param {string} id
- * @returns {any} null before the first fw verify
+ * @returns {any} null before the first acproof verify
  */
 export function readReport(project, id) {
   const rel = project.feature(id).report;
@@ -307,7 +308,7 @@ export function readReport(project, id) {
   try {
     return JSON.parse(text);
   } catch (e) {
-    throw new FwError(`${rel} is not valid JSON: ${e.message}`);
+    throw new AcproofError(`${rel} is not valid JSON: ${e.message}`);
   }
 }
 
@@ -316,10 +317,10 @@ export function readReport(project, id) {
  * @param {Project} project
  * @param {string} id
  * @param {object} report
- * @param {'fw' | 'judge' | 'human'} [by] the command writing it, for the hook: 'fw' (fw verify), 'judge' (fw judge)
- *   or 'human' (fw signoff)
+ * @param {'acproof' | 'judge' | 'human'} [by] the command writing it, for the hook: 'acproof' (acproof verify), 'judge'
+ *   (acproof judge) or 'human' (acproof signoff)
  */
-export function writeReport(project, id, report, by = 'fw') {
+export function writeReport(project, id, report, by = 'acproof') {
   const f = project.feature(id);
   writeFileSync(project.abs(f.report), `${JSON.stringify(report, null, 2)}\n`);
   writeFileSync(project.abs(f.reportMd), renderReport(report));
@@ -346,7 +347,7 @@ export function renderReport(r) {
   const out = [
     `# Verification report — ${r.feature}`,
     '',
-    '<!-- Written by fw verify. Do not edit. -->',
+    '<!-- Written by acproof verify. Do not edit. -->',
     '',
     `- Commit: \`${r.commit}\``,
     `- Created: ${r.createdAt}`,
@@ -390,7 +391,7 @@ export function renderReport(r) {
 
 /*
  * The evaluator is a separate agent (agents/evaluator.md) with a fresh context and no edit tools.
- * It hands its verdicts to `fw judge` as JSON; the agent that built the feature never writes them.
+ * It hands its verdicts to `acproof judge` as JSON; the agent that built the feature never writes them.
  */
 
 /**
@@ -403,15 +404,15 @@ export function parseVerdicts(text) {
   try {
     data = JSON.parse(text);
   } catch {
-    throw new FwError(`the verdicts are not JSON: ${String(text).slice(0, 500)}`);
+    throw new AcproofError(`the verdicts are not JSON: ${String(text).slice(0, 500)}`);
   }
-  if (!Array.isArray(data?.verdicts)) throw new FwError('expected { "verdicts": [{ "ac": "AC-01", "verdict": "pass", "reason": "..." }] }');
+  if (!Array.isArray(data?.verdicts)) throw new AcproofError('expected { "verdicts": [{ "ac": "AC-01", "verdict": "pass", "reason": "..." }] }');
 
   const verdicts = new Map();
   for (const v of data.verdicts) {
-    if (!VERDICTS.includes(v.verdict)) throw new FwError(`unknown verdict "${v.verdict}" for ${v.ac}; use ${VERDICTS.join(', ')}`);
+    if (!VERDICTS.includes(v.verdict)) throw new AcproofError(`unknown verdict "${v.verdict}" for ${v.ac}; use ${VERDICTS.join(', ')}`);
     const reason = String(v.reason || '').trim();
-    if (!reason) throw new FwError(`${v.ac}: a verdict needs a reason (what you checked and saw)`);
+    if (!reason) throw new AcproofError(`${v.ac}: a verdict needs a reason (what you checked and saw)`);
     verdicts.set(v.ac, { verdict: v.verdict, reason });
   }
   return verdicts;

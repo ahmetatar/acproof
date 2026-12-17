@@ -3,10 +3,10 @@
  * Builds the example project test/example/orders-api by running the whole workflow on a small Node HTTP API, and writes
  * every command with its real output to test/example/RUN.md.
  *
- * Everything fw prints is real. Three roles are played by this script, and RUN.md marks each:
+ * Everything acproof prints is real. Three roles are played by this script, and RUN.md marks each:
  *   agent      writes PLAN.md, specs, AC tests and code (here: fixed text below)
- *   human      runs fw approve and fw signoff, and merges the PR (in Claude Code: slash commands and GitHub)
- *   evaluator  sends its verdicts to fw judge (in Claude Code: the evaluator agent, after driving the API)
+ *   human      runs acproof approve and acproof signoff, and merges the PR (in Claude Code: slash commands and GitHub)
+ *   evaluator  sends its verdicts to acproof judge (in Claude Code: the evaluator agent, after driving the API)
  *
  * Run: node test/example/build.mjs
  */
@@ -16,12 +16,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 
 const HERE = dirname(new URL(import.meta.url).pathname);
-const FW = join(HERE, '../../bin/fw.js');
+const ACPROOF = join(HERE, '../../bin/acproof.js');
 const OUT = join(HERE, 'orders-api');
 const NAME = 'orders-api';
 
-const dir = mkdtempSync(join(tmpdir(), 'fw-example-'));
-const claudeConfig = mkdtempSync(join(tmpdir(), 'fw-example-claude-'));
+const dir = mkdtempSync(join(tmpdir(), 'acproof-example-'));
+const claudeConfig = mkdtempSync(join(tmpdir(), 'acproof-example-claude-'));
 const log = [];
 
 // ── helpers ──────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -53,19 +53,19 @@ function writes(who, files) {
   log.push(`\n_${who} writes:_ ${Object.keys(files).map((f) => `\`${f}\``).join(', ')}\n`);
 }
 
-/** Runs fw as `who`, logs the command and its real output, and checks the exit code. */
-function fw(who, args, { input, expect = 0 } = {}) {
-  const r = spawnSync(process.execPath, [FW, ...args], {
+/** Runs acproof as `who`, logs the command and its real output, and checks the exit code. */
+function acproof(who, args, { input, expect = 0 } = {}) {
+  const r = spawnSync(process.execPath, [ACPROOF, ...args], {
     cwd: dir,
     encoding: 'utf8',
     input,
-    env: { ...process.env, FW_LOOP: '', CLAUDE_CONFIG_DIR: claudeConfig },
+    env: { ...process.env, ACPROOF_LOOP: '', CLAUDE_CONFIG_DIR: claudeConfig },
   });
-  const line = `fw ${args.map(quote).join(' ')}`;
+  const line = `acproof ${args.map(quote).join(' ')}`;
   const shown = input ? `${line} <<'EOF'\n${input}\nEOF` : line;
   const out = clean(`${r.stdout}${r.stderr}`);
   log.push(`\n_${who}:_\n\n\`\`\`console\n$ ${shown}\n${out}${out ? '\n' : ''}[exit ${r.status}]\n\`\`\`\n`);
-  if (r.status !== expect) throw new Error(`fw ${args.join(' ')}: exit ${r.status}, expected ${expect}\n${out}`);
+  if (r.status !== expect) throw new Error(`acproof ${args.join(' ')}: exit ${r.status}, expected ${expect}\n${out}`);
   return r;
 }
 
@@ -386,16 +386,16 @@ try {
   git('commit', '-q', '-m', 'Empty Node project');
 
   step('1. Set up', 'An empty Node project (package.json only). The agent sets the workflow up.');
-  fw('agent', ['init']);
-  const config = JSON.parse(readFileSync(join(dir, '.feature-workflow/config.json'), 'utf8'));
-  writes('agent', { '.feature-workflow/config.json': `${json({ ...config, gates: ['node --test "tests/*.test.js"'], testRoots: ['tests'], regression: ['integration', 'unit'] })}\n` });
-  sh('agent', 'git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1');
+  acproof('agent', ['init']);
+  const config = JSON.parse(readFileSync(join(dir, '.acproof/config.json'), 'utf8'));
+  writes('agent', { '.acproof/config.json': `${json({ ...config, gates: ['node --test "tests/*.test.js"'], testRoots: ['tests'], regression: ['integration', 'unit'] })}\n` });
+  sh('agent', 'git add -A && git commit -qm "Set up acproof" && git log --oneline -1');
 
-  step('2. Plan', 'The agent writes PLAN.md from what the human asked for; fw derives the build order.');
+  step('2. Plan', 'The agent writes PLAN.md from what the human asked for; acproof derives the build order.');
   writes('agent', { 'docs/features/PLAN.md': PLAN });
-  fw('agent', ['plan']);
+  acproof('agent', ['plan']);
   sh('agent', 'git add -A && git commit -qm "Plan: orders, create-order" && git log --oneline -1');
-  fw('agent', ['next']);
+  acproof('agent', ['next']);
 
   /** tasks.md as the agent fills it: one task per AC. */
   const tasksFor = (id, tasks) =>
@@ -403,39 +403,39 @@ try {
 
   const feature = ({ id, spec, tests, tasks, code, verdicts, signoff, did }) => {
     step(`${id}: spec`, `On its own branch: the spec, with its ACs, and one test per AC, written before the code.`);
-    fw('agent', ['new', id]);
+    acproof('agent', ['new', id]);
     writes('agent', { [`docs/features/${id}/spec.md`]: spec, [`docs/features/${id}/tasks.md`]: tasksFor(id, tasks), 'tests/helpers.js': TEST_HELPER, ...tests });
-    fw('agent', ['lint', id]);
+    acproof('agent', ['lint', id]);
 
-    step(`${id}: approve`, 'The human reads the spec and approves it. fw runs every AC test: each must fail before the code exists. Then the spec and tests are locked.');
-    fw('human (in Claude Code: /feature-workflow:approve)', ['approve', id]);
+    step(`${id}: approve`, 'The human reads the spec and approves it. acproof runs every AC test: each must fail before the code exists. Then the spec and tests are locked.');
+    acproof('human (in Claude Code: /acproof:approve)', ['approve', id]);
 
     step(`${id}: build`, 'The agent writes the code until the locked tests pass, then commits.');
-    fw('agent', ['start', id]);
+    acproof('agent', ['start', id]);
     writes('agent', code);
     sh('agent', `git add -A && git commit -qm "${id}: implement" && git log --oneline -1`);
-    fw('agent', ['gates', id]);
+    acproof('agent', ['gates', id]);
 
-    step(`${id}: verify`, 'fw runs the gates and every AC test on this commit and writes the report. Exit 1: the evaluator has not judged yet.');
-    fw('agent', ['verify', id], { expect: 1 });
-    fw('evaluator (in Claude Code: the evaluator agent, after driving the API)', ['judge', id], { input: json({ verdicts }), expect: signoff ? 2 : 0 });
+    step(`${id}: verify`, 'acproof runs the gates and every AC test on this commit and writes the report. Exit 1: the evaluator has not judged yet.');
+    acproof('agent', ['verify', id], { expect: 1 });
+    acproof('evaluator (in Claude Code: the evaluator agent, after driving the API)', ['judge', id], { input: json({ verdicts }), expect: signoff ? 2 : 0 });
     if (signoff) {
-      fw('agent', ['status', id], { expect: 2 });
-      fw('human (in Claude Code: /feature-workflow:signoff)', ['signoff', id, signoff.ac, '--note', signoff.note]);
+      acproof('agent', ['status', id], { expect: 2 });
+      acproof('human (in Claude Code: /acproof:signoff)', ['signoff', id, signoff.ac, '--note', signoff.note]);
     }
-    fw('agent', ['status', id]);
+    acproof('agent', ['status', id]);
     const progress = `docs/features/${id}/progress.md`;
     writes('agent', {
       [`docs/features/${id}/tasks.md`]: readFileSync(join(dir, `docs/features/${id}/tasks.md`), 'utf8').replaceAll('- [ ] ', '- [x] '),
       [progress]: `${readFileSync(join(dir, progress), 'utf8').replace(/<!--[\s\S]*-->\n/, '')}## 2026-12-11 10:00\n\n- **Did:** ${did}\n- **State:** \`done\` every AC passed for this commit\n- **Next:** —\n- **Blocked on:** —\n- **Shortcuts:** —\n`,
     });
-    fw('agent', ['lint', id]);
+    acproof('agent', ['lint', id]);
     if (git('status', '--porcelain')) sh('agent', `git add -A && git commit -qm "${id}: verified" && git log --oneline -1`);
 
-    step(`${id}: CI and merge`, 'CI runs fw check on the PR; the human reviews and merges.');
-    fw('CI', ['check']);
+    step(`${id}: CI and merge`, 'CI runs acproof check on the PR; the human reviews and merges.');
+    acproof('CI', ['check']);
     sh('human (on GitHub: merge the PR)', `git checkout -q main && git merge -q --no-ff feature/${id} -m "Merge feature/${id}" && git log --oneline -1`);
-    fw('agent', ['plan']);
+    acproof('agent', ['plan']);
   };
 
   feature({
@@ -474,7 +474,7 @@ try {
   const header = `# Example run: ${NAME}
 
 Written by \`node test/example/build.mjs\`: a small Node HTTP API built feature by feature with the workflow. Every
-fw output below is real. The script plays three roles, named above each command: the **agent** (its files are fixed
+acproof output below is real. The script plays three roles, named above each command: the **agent** (its files are fixed
 text in the script), the **human** (approve, sign-off, merge) and the **evaluator** (its verdicts are fixed text in
 the script; in Claude Code the evaluator agent writes them after driving the API). The finished project is in
 [orders-api/](orders-api/).

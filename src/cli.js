@@ -6,12 +6,12 @@ import { hook } from './commands/hook.js';
 import { card, lint, next, plan, status } from './commands/info.js';
 import { init, newFeature, start } from './commands/setup.js';
 import { check, gates, judge, verify } from './commands/verify.js';
-import { EXIT, FwError, print, warn } from './lib/core.js';
+import { EXIT, AcproofError, print, warn } from './lib/core.js';
 import { allExtensions, loadExtensions } from './lib/extensions.js';
 import { findProject } from './lib/project.js';
 import { takeRunLock } from './lib/testroots.js';
 
-/** Grouped as they appear in `fw help`. */
+/** Grouped as they appear in `acproof help`. */
 const GROUPS = [
   ['Plan', [init, plan, next]],
   ['Spec', [newFeature, card, lint]],
@@ -32,7 +32,8 @@ export const COMMANDS = new Map(GROUPS.flatMap(([, cmds]) => cmds.map((c) => [c.
 /**
  * The commands of the extensions the project at `cwd` uses, by name.
  * @param {string} cwd
- * @returns {Map<string, any>} empty outside a project; throws (FwError) when the project or an extension does not load
+ * @returns {Map<string, any>} empty outside a project; throws (AcproofError) when the project or an extension does not
+ *   load
  */
 function extensionCommands(cwd) {
   const project = findProject(cwd);
@@ -47,7 +48,7 @@ function extensionCommands(cwd) {
 }
 
 /**
- * A command by name: the core's, or one of the extensions the project uses. Throws an FwError for a command of an
+ * A command by name: the core's, or one of the extensions the project uses. Throws an AcproofError for a command of an
  * extension the project does not use, or when the project or an extension does not load.
  * @returns {any} undefined for a command no extension has
  */
@@ -56,15 +57,15 @@ function findCommand(name, cwd) {
   const own = extensionCommands(cwd).get(name);
   if (own) return own;
   const owner = allExtensions().find((e) => e.commands.some((c) => c.name === name));
-  if (owner) throw new FwError(`fw ${name} comes with the ${owner.name} extension, which this project does not use: fw ext add ${owner.name} (fw ext list).`);
+  if (owner) throw new AcproofError(`acproof ${name} comes with the ${owner.name} extension, which this project does not use: acproof ext add ${owner.name} (acproof ext list).`);
   return undefined;
 }
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version;
 
 /**
- * Runs fw with its arguments: help, version, or a command, its options parsed.
- * @param {string[]} argv the arguments after `fw`
+ * Runs acproof with its arguments: help, version, or a command, its options parsed.
+ * @param {string[]} argv the arguments after `acproof`
  * @param {{ cwd?: string }} [options] where the command runs
  * @returns {Promise<number>} the exit code
  */
@@ -85,12 +86,12 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
   try {
     command = findCommand(first, cwd);
   } catch (e) {
-    if (!(e instanceof FwError)) throw e;
-    warn(`fw ${first}: ${e.message}`);
+    if (!(e instanceof AcproofError)) throw e;
+    warn(`acproof ${first}: ${e.message}`);
     return e.code;
   }
   if (!command) {
-    warn(`fw: unknown command "${first}".`, 'Run "fw help" for the list.');
+    warn(`acproof: unknown command "${first}".`, 'Run "acproof help" for the list.');
     return EXIT.USAGE;
   }
 
@@ -103,7 +104,7 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
       strict: true,
     });
   } catch (e) {
-    warn(`fw ${command.name}: ${e.message}`, `Usage: ${command.usage}`);
+    warn(`acproof ${command.name}: ${e.message}`, `Usage: ${command.usage}`);
     return EXIT.USAGE;
   }
   if (parsed.values.help) return commandHelp(command.name, cwd);
@@ -111,11 +112,11 @@ export async function main(argv, { cwd = process.cwd() } = {}) {
   let release = null;
   try {
     const project = command.runLock?.(parsed.values) ? findProject(cwd) : null;
-    if (project) release = takeRunLock(project, ['fw', ...argv].join(' '));
+    if (project) release = takeRunLock(project, ['acproof', ...argv].join(' '));
     return await command.run({ positionals: parsed.positionals, values: parsed.values, cwd });
   } catch (e) {
-    if (e instanceof FwError) {
-      warn(`fw ${command.name}: ${e.message}`);
+    if (e instanceof AcproofError) {
+      warn(`acproof ${command.name}: ${e.message}`);
       return e.code;
     }
     throw e;
@@ -129,7 +130,7 @@ function toParseOptions(options) {
   return Object.fromEntries(Object.entries(options).map(([name, o]) => [name, { type: o.type, ...(o.short ? { short: o.short } : {}) }]));
 }
 
-/** `fw help`: every command by group (with the commands of the extensions the project uses), the flow and the exit codes. */
+/** `acproof help`: every command by group (with the commands of the extensions the project uses), the flow and the exit codes. */
 function overview(cwd) {
   let own = new Map();
   try {
@@ -140,9 +141,9 @@ function overview(cwd) {
   const groups = own.size ? [...GROUPS, ['This project\'s extensions', [...own.values()]]] : GROUPS;
   const width = Math.max(...groups.flatMap(([, cmds]) => cmds.map((c) => c.name.length)));
   const lines = [
-    `fw ${VERSION} — plan, spec, build and verify features with an agent that never grades its own work`,
+    `acproof ${VERSION} — plan, spec, build and verify features with an agent that never grades its own work`,
     '',
-    'Usage: fw <command> [options]',
+    'Usage: acproof <command> [options]',
   ];
   for (const [group, cmds] of groups) {
     lines.push('', `${group}:`);
@@ -151,30 +152,30 @@ function overview(cwd) {
   lines.push(
     '',
     'Flow:',
-    '  fw init → fw ext add <name> for what this project needs (fw ext list), and its setup',
-    '  write PLAN.md → fw plan → fw next',
-    '  fw new <id> (on feature/<id>) → spec + AC tests → fw lint <id> → (human) fw approve <id> → commit',
-    '  fw start <id> → fw gates <id> → implement → commit → fw verify <id> → evaluator agent: fw judge <id> → fw status <id> (exit 0 = done)',
-    '  a phase (fw plan): specs → (human) fw approve --phase <n> → fw start --phase <n> → each feature as above; the Stop hook moves on',
+    '  acproof init → acproof ext add <name> for what this project needs (acproof ext list), and its setup',
+    '  write PLAN.md → acproof plan → acproof next',
+    '  acproof new <id> (on feature/<id>) → spec + AC tests → acproof lint <id> → (human) acproof approve <id> → commit',
+    '  acproof start <id> → acproof gates <id> → implement → commit → acproof verify <id> → evaluator agent: acproof judge <id> → acproof status <id> (exit 0 = done)',
+    '  a phase (acproof plan): specs → (human) acproof approve --phase <n> → acproof start --phase <n> → each feature as above; the Stop hook moves on',
     '',
     'Exit codes: 0 ok/done, 1 not done or failed, 2 needs a human, 64 usage error.',
-    'Run "fw help <command>" or "fw <command> --help" for details.',
+    'Run "acproof help <command>" or "acproof <command> --help" for details.',
   );
   return lines.join('\n');
 }
 
-/** `fw help <command>`: its usage, description and options. */
+/** `acproof help <command>`: its usage, description and options. */
 function commandHelp(name, cwd) {
   let c;
   try {
     c = findCommand(name, cwd);
   } catch (e) {
-    if (!(e instanceof FwError)) throw e;
-    warn(`fw help ${name}: ${e.message}`);
+    if (!(e instanceof AcproofError)) throw e;
+    warn(`acproof help ${name}: ${e.message}`);
     return e.code;
   }
   if (!c) {
-    warn(`fw: unknown command "${name}".`);
+    warn(`acproof: unknown command "${name}".`);
     return EXIT.USAGE;
   }
   const lines = [`Usage: ${c.usage}`, '', c.summary + '.'];

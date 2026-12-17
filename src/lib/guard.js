@@ -12,8 +12,8 @@ import { findProject } from './project.js';
 
 /**
  * What the hook guards, beyond what it can block up front:
- *   bash       the files only fw writes, compared before and after each Bash call, and put back
- *   evaluator  the record of evaluators started the allowed way, the only ones that may run fw judge
+ *   bash       the files only acproof writes, compared before and after each Bash call, and put back
+ *   evaluator  the record of evaluators started the allowed way, the only ones that may run acproof judge
  */
 
 /** @typedef {import('./project.js').Project} Project */
@@ -21,18 +21,18 @@ import { findProject } from './project.js';
 // ── bash ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /*
- * Only fw writes the guarded files (lock.json, reports, approved specs and AC tests, config.json once approved, the
- * files an extension locks). The hook does not read a Bash command to guess what it writes; it compares the files
+ * Only acproof writes the guarded files (lock.json, reports, approved specs and AC tests, config.json once approved,
+ * the files an extension locks). The hook does not read a Bash command to guess what it writes; it compares the files
  * before and after it:
  *   PreToolUse   snapshotBash: the git blob of every guarded file (written to the object store, so it can be restored)
  *   PostToolUse  checkBash: a guarded file that changed to content nothing vouches for is put back; a commit the
  *                command brought onto HEAD, a branch or a tag (whatever its date) that carries such content is reported.
  *                Commits a remote branch has are the remote's: a git pull brings a teammate's approval. So a remote
  *                branch the command writes itself (update-ref) gets past this, as do the snapshots, which the command
- *                can rewrite; fw check in CI is the check of both.
+ *                can rewrite; acproof check in CI is the check of both.
  * A Bash call in the background is checked when it starts, not when it ends: what it writes later gets past this.
- * Content is vouched for when fw wrote it (the ledger fw keeps in .git; fw judge's writes only for an evaluator, the
- * human's commands' never), when it matches its lock.json hash, when it
+ * Content is vouched for when acproof wrote it (the ledger acproof keeps in .git; acproof judge's writes only for an
+ * evaluator, the human's commands' never), when it matches its lock.json hash, when it
  * is in the file's history on a ref that existed before the command (git switch, checkout, rebase), or, for the
  * working tree, when it is what HEAD has.
  * Content the check found unvouched is flagged in the ledger, and nothing vouches for it afterwards, not HEAD or the
@@ -42,13 +42,13 @@ import { findProject } from './project.js';
  * "permissions" is put back, and the plugin's own files, put back (or, in a git checkout of the plugin, reported).
  */
 
-export const LEDGER = 'fw-written.json';
+export const LEDGER = 'acproof-written.json';
 const KEEP = 20;
 const KEEP_FLAGGED = 50;
 const DAY = 24 * 60 * 60 * 1000;
 
 /**
- * Every path only fw may write: the protected paths, and lock.json and the reports of every feature folder.
+ * Every path only acproof may write: the protected paths, and lock.json and the reports of every feature folder.
  * @param {Project} project
  * @returns {string[]} repo-relative, sorted
  */
@@ -66,15 +66,17 @@ export function guardedPaths(project) {
 }
 
 /**
- * fw calls this after it writes (or removes) a guarded file. Never throws.
+ * acproof calls this after it writes (or removes) a guarded file. Never throws.
  * @param {Project} project
  * @param {string[]} paths repo-relative
- * @param {'fw' | 'judge' | 'human'} [by] which command wrote it, and so who may:
- *   fw     fw verify, fw ext add, an extension's build steps: anyone; the hook accepts the change
- *   judge  fw judge: accepted only in a Bash call of an evaluator started the allowed way (see isStartedEvaluator)
- *   human  fw approve, signoff, reopen and the extensions' human commands: never accepted in a Bash call of the agent
+ * @param {'acproof' | 'judge' | 'human'} [by] which command wrote it, and so who may:
+ *   acproof  acproof verify, acproof ext add, an extension's build steps: anyone; the hook accepts the change
+ *   judge    acproof judge: accepted only in a Bash call of an evaluator started the allowed way
+ *            (see isStartedEvaluator)
+ *   human    acproof approve, signoff, reopen and the extensions' human commands: never accepted in a Bash call of
+ *            the agent
  */
-export function recordWrites(project, paths, by = 'fw') {
+export function recordWrites(project, paths, by = 'acproof') {
   try {
     const file = gitPath(LEDGER, project.root);
     const ledger = readJson(file) ?? {};
@@ -83,7 +85,7 @@ export function recordWrites(project, paths, by = 'fw') {
     for (const p of paths) written[p] = [...(written[p] ?? []), now[p]].slice(-KEEP);
     writeFileSync(file, `${JSON.stringify(ledger)}\n`);
   } catch {
-    // the hook then treats the write as unvouched; it never blocks fw itself
+    // the hook then treats the write as unvouched; it never blocks acproof itself
   }
 }
 
@@ -99,12 +101,12 @@ function recordFlagged(project, entries) {
     }
     writeFileSync(file, `${JSON.stringify(ledger)}\n`);
   } catch {
-    // without the record a later checkout from HEAD is not caught; fw check in CI still is the wall
+    // without the record a later checkout from HEAD is not caught; acproof check in CI still is the wall
   }
 }
 
 /**
- * The paths among `paths` whose content at HEAD the Bash check flagged: a command committed it around fw.
+ * The paths among `paths` whose content at HEAD the Bash check flagged: a command committed it around acproof.
  * @param {Project} project
  * @param {string[]} paths repo-relative
  * @returns {string[]}
@@ -148,7 +150,7 @@ export function snapshotBash(project, input) {
 }
 
 /**
- * After a Bash call: what it changed that only fw may change, with the working tree put back.
+ * After a Bash call: what it changed that only acproof may change, with the working tree put back.
  * @param {object} input the PostToolUse hook's JSON
  * @returns {string | null} the message for the agent; null when nothing (or no snapshot to compare with). A check that
  *   fails says so: silent, it would leave a changed file in place unseen.
@@ -164,8 +166,8 @@ export function checkBash(input) {
     return problems(project, snap);
   } catch (e) {
     return [
-      `feature-workflow could not check what this command changed (${e?.message ?? e}), so a file only fw or the`,
-      'human change may have changed and stayed so. Tell the human. fw check in CI still checks the branch.',
+      `acproof could not check what this command changed (${e?.message ?? e}), so a file only acproof or the`,
+      'human change may have changed and stayed so. Tell the human. acproof check in CI still checks the branch.',
     ].join('\n');
   }
 }
@@ -174,7 +176,7 @@ export function checkBash(input) {
 function problems(project, snap) {
   const head = revParse(project, 'HEAD');
   // A path guarded only after the command (its feature was approved in it) was the agent's to change before;
-  // of those, only lock.json and reports are checked, which nothing but fw writes.
+  // of those, only lock.json and reports are checked, which nothing but acproof writes.
   const added = guardedPaths(project).filter((p) => !(p in snap.files) && /(^|\/)(lock|report)\.(json|md)$/.test(p));
   const paths = [...Object.keys(snap.files), ...added].sort();
   const { vouch, isFlagged } = voucher(project, snap);
@@ -219,10 +221,10 @@ function problems(project, snap) {
 
   if (!out.length) return null;
   return [
-    'BLOCKED by feature-workflow: this command changed files only fw or the human change (an approved spec, its AC',
+    'BLOCKED by acproof: this command changed files only acproof or the human change (an approved spec, its AC',
     'tests, lock.json, reports, config.json once approved, files an extension locks, Claude Code settings, the plugin):',
     ...out.map((o) => `  - ${o}`),
-    'Change them only through fw; what a human approved changes only through a human (fw reopen, or the extension\'s reopen).',
+    'Change them only through acproof; what a human approved changes only through a human (acproof reopen, or the extension\'s reopen).',
   ].join('\n');
 }
 
@@ -281,10 +283,10 @@ function voucher(project, snap) {
   const vouch = (p, blob, sha) => {
     if ((snap.files[p] ?? null) === blob) return true;
     if (isFlagged(p, blob)) return false;
-    if (ledger.fw?.[p]?.includes(blob)) return true;
+    if (ledger.acproof?.[p]?.includes(blob)) return true;
     if (snap.byEvaluator && ledger.judge?.[p]?.includes(blob)) return true;
     if (blob && locked().has(p) && sha() === locked().get(p)) return true;
-    if (!blob) return false; // an absence is vouched for only by the snapshot, fw or HEAD
+    if (!blob) return false; // an absence is vouched for only by the snapshot, acproof or HEAD
     if (!history.has(p)) history.set(p, historyBlobs(project, snap, p));
     return history.get(p).has(blob);
   };
@@ -324,7 +326,7 @@ function historyBlobs(project, snap, p) {
 /**
  * Commits the command brought onto HEAD, a branch or a tag: [{ sha, onHead, changes: [[path, blob]] }].
  * Not on any ref before the command, whatever their date (a committer date is the command's to set). Commits a remote
- * branch has (a git pull or fetch in the command) are the remote's, as before: fw check in CI is their check.
+ * branch has (a git pull or fetch in the command) are the remote's, as before: acproof check in CI is their check.
  */
 function newCommits(project, snap, paths) {
   const known = [...(snap.refs || []), ...(snap.head ? [snap.head] : []), ...refs(project, ['refs/remotes'])].map((r) => `^${r}`);
@@ -360,7 +362,7 @@ function blobSha(project, blob) {
 /** One snapshot per tool call, outside the repository, so the check finds it whatever the command's cwd. */
 function snapshotFile(input) {
   const safe = (s) => String(s ?? '').replace(/[^\w-]/g, '_');
-  return join(tmpdir(), 'fw-bash', `${safe(input.session_id)}-${safe(input.tool_use_id ?? 'last')}.json`);
+  return join(tmpdir(), 'acproof-bash', `${safe(input.session_id)}-${safe(input.tool_use_id ?? 'last')}.json`);
 }
 
 /** Snapshots whose check never came (a denied command): removed after a day. */
@@ -378,19 +380,19 @@ function prune(dir) {
 // ── evaluator ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /*
- * The evaluator is the plugin's agent, which Claude Code names `feature-workflow:evaluator` (a project agent cannot
- * take a name with a colon). It runs `fw judge` only when it was started the one way the verify skill starts it:
+ * The evaluator is the plugin's agent, which Claude Code names `acproof:evaluator` (a project agent cannot
+ * take a name with a colon). It runs `acproof judge` only when it was started the one way the verify skill starts it:
  *   PreToolUse (Agent)  the call names only the prompt "Evaluate <id>" (no model, effort or other override);
  *                       recordSpawn notes it for this session and prompt
  *   SubagentStart       recordStart pairs the evaluator that starts with that note and keeps its agent id
- *   PreToolUse (Bash)   fw judge runs only inside a kept agent id; SendMessage to one is blocked, so nobody adds
+ *   PreToolUse (Bash)   acproof judge runs only inside a kept agent id; SendMessage to one is blocked, so nobody adds
  *                       to its instructions
  * An evaluator started any other way (another prompt, a workflow script) has no note and cannot judge.
  */
 
 /** The evaluator agent's name, as Claude Code gives it in `subagent_type` and `agent_type`. */
-export const EVALUATOR = 'feature-workflow:evaluator';
-const EVALUATORS_FILE = 'fw-evaluators.json';
+export const EVALUATOR = 'acproof:evaluator';
+const EVALUATORS_FILE = 'acproof-evaluators.json';
 const SPAWN_KEYS = new Set(['description', 'prompt', 'subagent_type', 'run_in_background']);
 const HOUR = 60 * 60;
 const KEEP_EVALUATORS = 50;
@@ -488,6 +490,6 @@ function updateEvaluators(project, change) {
     state.agents = state.agents.slice(-KEEP_EVALUATORS);
     writeFileSync(gitPath(EVALUATORS_FILE, project.root), `${JSON.stringify(state)}\n`);
   } catch {
-    // without the record the evaluator cannot judge; fw judge's block message says why
+    // without the record the evaluator cannot judge; acproof judge's block message says why
   }
 }

@@ -4,12 +4,12 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { renderReport } from '../src/lib/approval.js';
 
-const FW = new URL('../bin/fw.js', import.meta.url).pathname;
+const ACPROOF = new URL('../bin/acproof.js', import.meta.url).pathname;
 
 /** A throwaway git repository with the workflow set up. */
 export function makeRepo({ branch = 'main', setup = true } = {}) {
-  const dir = mkdtempSync(join(tmpdir(), 'fw-test-'));
-  const claudeConfig = mkdtempSync(join(tmpdir(), 'fw-test-claude-'));
+  const dir = mkdtempSync(join(tmpdir(), 'acproof-test-'));
+  const claudeConfig = mkdtempSync(join(tmpdir(), 'acproof-test-claude-'));
   const repo = {
     dir,
     claudeConfig,
@@ -24,12 +24,12 @@ export function makeRepo({ branch = 'main', setup = true } = {}) {
     },
     read: (rel) => readFileSync(join(dir, rel), 'utf8'),
     rm: (rel) => rmSync(join(dir, rel), { force: true }),
-    fw(args, { env = {}, input } = {}) {
-      const r = spawnSync(process.execPath, [FW, ...args], {
+    acproof(args, { env = {}, input } = {}) {
+      const r = spawnSync(process.execPath, [ACPROOF, ...args], {
         cwd: dir,
         encoding: 'utf8',
         input,
-        env: { ...process.env, FW_LOOP: '', CLAUDE_CONFIG_DIR: claudeConfig, ...env },
+        env: { ...process.env, ACPROOF_LOOP: '', CLAUDE_CONFIG_DIR: claudeConfig, ...env },
       });
       return { code: r.status, out: r.stdout, err: r.stderr };
     },
@@ -46,8 +46,8 @@ export function makeRepo({ branch = 'main', setup = true } = {}) {
   repo.git('config', 'user.name', 'Tester');
   repo.git('config', 'user.email', 'tester@example.com');
   if (!setup) return repo;
-  repo.fw(['init']);
-  const configPath = '.feature-workflow/config.json';
+  repo.acproof(['init']);
+  const configPath = '.acproof/config.json';
   repo.write(configPath, `${JSON.stringify({ ...JSON.parse(repo.read(configPath)), testRoots: ['tests'] }, null, 2)}\n`);
   repo.git('commit', '-q', '-a', '--amend', '--no-edit');
   return repo;
@@ -106,23 +106,23 @@ export function addFeature(repo, id, options) {
   repo.write(`tests/${id}.sh`, 'cat feature.txt 2>/dev/null | grep -q on\n');
 }
 
-/** A feature that is approved (fw approve commits it), not built yet. */
+/** A feature that is approved (acproof approve commits it), not built yet. */
 export function approvedFeature(repo, id = 'search', options) {
   addFeature(repo, id, options);
-  const r = repo.fw(['approve', id]);
+  const r = repo.acproof(['approve', id]);
   if (r.code !== 0) throw new Error(`approve failed: ${r.out}${r.err}`);
 }
 
 export const PASS = [{ ac: 'AC-01', verdict: 'pass', reason: 'checked' }];
 
-/** The evaluator's step: fw judge with the verdicts on stdin. */
+/** The evaluator's step: acproof judge with the verdicts on stdin. */
 export function judge(repo, id = 'search', verdicts = PASS) {
-  return repo.fw(['judge', id], { input: JSON.stringify({ verdicts }) });
+  return repo.acproof(['judge', id], { input: JSON.stringify({ verdicts }) });
 }
 
-/** fw verify, then the evaluator passes every AC. */
+/** acproof verify, then the evaluator passes every AC. */
 export function verifyAndPass(repo, id = 'search', verdicts = PASS) {
-  const v = repo.fw(['verify', id]);
+  const v = repo.acproof(['verify', id]);
   if (v.code !== 1) throw new Error(`verify: expected unevaluated (exit 1), got ${v.code}: ${v.out}${v.err}`);
   return judge(repo, id, verdicts);
 }
@@ -156,16 +156,16 @@ let toolUse = 0;
  */
 export function bashThroughHook(repo, command, extra = {}) {
   const ids = { session_id: `s-${repo.dir.split('/').pop()}`, tool_use_id: `toolu_${++toolUse}`, ...extra };
-  const toolInput = { command: typeof command === 'string' ? command : 'fw ...' };
-  const pre = repo.fw(['hook'], { input: hookInput(repo, 'Bash', toolInput, { hook_event_name: 'PreToolUse', ...ids }) });
+  const toolInput = { command: typeof command === 'string' ? command : 'acproof ...' };
+  const pre = repo.acproof(['hook'], { input: hookInput(repo, 'Bash', toolInput, { hook_event_name: 'PreToolUse', ...ids }) });
   if (pre.code !== 0) return { pre, post: null };
   if (typeof command === 'string') spawnSync('sh', ['-c', command], { cwd: repo.dir, encoding: 'utf8' });
   else command();
-  const post = repo.fw(['hook'], { input: hookInput(repo, 'Bash', toolInput, { hook_event_name: 'PostToolUse', ...ids }) });
+  const post = repo.acproof(['hook'], { input: hookInput(repo, 'Bash', toolInput, { hook_event_name: 'PostToolUse', ...ids }) });
   return { pre, post };
 }
 
-/** The test extensions (test/fixtures/extensions/fw-<name>). */
+/** The test extensions (test/fixtures/extensions/acproof-<name>). */
 export const FIXTURES = new URL('fixtures/extensions/', import.meta.url).pathname;
 
 /**
@@ -174,8 +174,8 @@ export const FIXTURES = new URL('fixtures/extensions/', import.meta.url).pathnam
  */
 export function installExtensions(repo, extensions) {
   const plugins = Object.fromEntries(Object.entries(extensions).map(([name, root]) => [
-    `fw-${name}@feature-workflow`,
-    [{ scope: 'user', installPath: root ?? join(FIXTURES, `fw-${name}`), version: '1.0.0' }],
+    `acproof-${name}@acproof`,
+    [{ scope: 'user', installPath: root ?? join(FIXTURES, `acproof-${name}`), version: '1.0.0' }],
   ]));
   mkdirSync(join(repo.claudeConfig, 'plugins'), { recursive: true });
   writeFileSync(join(repo.claudeConfig, 'plugins/installed_plugins.json'), JSON.stringify({ version: 2, plugins }));

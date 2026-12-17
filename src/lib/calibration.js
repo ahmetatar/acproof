@@ -1,15 +1,15 @@
 import { writeFileSync } from 'node:fs';
-import { FwError } from './core.js';
+import { AcproofError } from './core.js';
 import { git } from './git.js';
 import { flaggedAtHead, recordWrites } from './guard.js';
 import { CALIBRATION } from './project.js';
 
 /**
- * The evaluator's calibration: the verdicts a human found wrong (fw overrule), shown to every later evaluator as
- * examples of how to judge in this project (fw notes evaluator). Only fw overrule writes the file; the hook guards it
- * like a lock, and fw check fails a branch that changes or drops a record the base has.
+ * The evaluator's calibration: the verdicts a human found wrong (acproof overrule), shown to every later evaluator as
+ * examples of how to judge in this project (acproof notes evaluator). Only acproof overrule writes the file; the hook
+ * guards it like a lock, and acproof check fails a branch that changes or drops a record the base has.
  *
- * .feature-workflow/calibration.json: { "records": [...] }, only appended to:
+ * .acproof/calibration.json: { "records": [...] }, only appended to:
  *   overrule  { kind, feature, ac, title, type, commit, evaluator: { verdict, reason, at }, human: { verdict, note }, by, at }
  *   retire    { kind, feature, ac, note, by, at }: the overrules of that AC before it are no longer shown
  */
@@ -31,12 +31,12 @@ export function parseCalibration(text, where = CALIBRATION) {
   try {
     data = JSON.parse(text);
   } catch (e) {
-    throw new FwError(`${where} is not valid JSON: ${e.message}`);
+    throw new AcproofError(`${where} is not valid JSON: ${e.message}`);
   }
-  if (!Array.isArray(data?.records)) throw new FwError(`${where} has no "records" list: it is not one fw overrule wrote`);
+  if (!Array.isArray(data?.records)) throw new AcproofError(`${where} has no "records" list: it is not one acproof overrule wrote`);
   data.records.forEach((r, i) => {
     const problem = recordProblem(r);
-    if (problem) throw new FwError(`${where}: record ${i + 1} ${problem}: it is not one fw overrule wrote`);
+    if (problem) throw new AcproofError(`${where}: record ${i + 1} ${problem}: it is not one acproof overrule wrote`);
   });
   return data.records;
 }
@@ -54,13 +54,13 @@ function recordProblem(r) {
 }
 
 /**
- * The project's records. Throws when the file is broken, or when HEAD holds content a command committed around fw.
+ * The project's records. Throws when the file is broken, or when HEAD holds content a command committed around acproof.
  * @param {Project} project
  * @returns {any[]}
  */
 export function readCalibration(project) {
   if (flaggedAtHead(project, [CALIBRATION]).length) {
-    throw new FwError(`${CALIBRATION} at HEAD was committed around fw (the hook flagged it): drop that commit, or check the file out as fw overrule wrote it.`);
+    throw new AcproofError(`${CALIBRATION} at HEAD was committed around acproof (the hook flagged it): drop that commit, or check the file out as acproof overrule wrote it.`);
   }
   return parseCalibration(project.read(CALIBRATION));
 }
@@ -93,7 +93,7 @@ export function activeOverrules(records) {
 }
 
 /**
- * The evaluator's part of fw notes: the active overrules as examples, or null when there are none.
+ * The evaluator's part of acproof notes: the active overrules as examples, or null when there are none.
  * @param {Project} project
  * @returns {string | null}
  */
@@ -102,7 +102,7 @@ export function correctionsNote(project) {
   if (!active.length) return null;
   const spec = (r) => project.feature(r.feature).spec;
   return [
-    '## Corrections a human recorded (fw overrule)',
+    '## Corrections a human recorded (acproof overrule)',
     '',
     'A human found these verdicts of this project\'s evaluator wrong. They come from the human, not the builder: take',
     'them as examples of how to judge here, like the examples in your instructions. Each AC\'s full text is in its spec at',
@@ -114,7 +114,8 @@ export function correctionsNote(project) {
 }
 
 /**
- * fw check: the records the base had, at the commit the branch forked from, must be the first records here, unchanged.
+ * acproof check: the records the base had, at the commit the branch forked from, must be the first records here,
+ * unchanged.
  * @param {Project} project
  * @param {string} base
  * @returns {{ problems: string[], added: string[] }} added: one line per record the branch adds, for the reviewer
@@ -131,7 +132,7 @@ export function calibrationChanges(project, base) {
   }
   const kept = before.every((r, i) => JSON.stringify(r) === JSON.stringify(after[i]));
   if (!kept) {
-    return { problems: [`${CALIBRATION} changes or drops records the base has: fw overrule only appends (a retire record takes one back)`], added: [] };
+    return { problems: [`${CALIBRATION} changes or drops records the base has: acproof overrule only appends (a retire record takes one back)`], added: [] };
   }
   const added = after.slice(before.length).map((r) => (r.kind === 'overrule'
     ? `${r.feature} ${r.ac}: ${r.evaluator.verdict} overruled to ${r.human.verdict} by ${r.by} (${r.human.note})`

@@ -1,4 +1,4 @@
-// How long fw hook takes for each Claude Code event, on a project with N approved features.
+// How long acproof hook takes for each Claude Code event, on a project with N approved features.
 //
 //   node test/bench/hook-latency.mjs [features=2] [extraFiles=0] [runs=30]
 //
@@ -11,10 +11,10 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const fwRepo = join(dirname(fileURLToPath(import.meta.url)), '../..');
+const acproofRepo = join(dirname(fileURLToPath(import.meta.url)), '../..');
 const [features, extraFiles, runs] = [2, 0, 30].map((d, i) => Number(process.argv[2 + i] ?? d));
-const FW = join(fwRepo, 'bin/fw.js');
-const root = mkdtempSync(join(tmpdir(), 'fw-bench-'));
+const ACPROOF = join(acproofRepo, 'bin/acproof.js');
+const root = mkdtempSync(join(tmpdir(), 'acproof-bench-'));
 const proj = join(root, 'proj');
 const fdir = join(proj, 'docs/features');
 
@@ -27,7 +27,7 @@ const edit = (path, fn) => writeFileSync(path, fn(readFileSync(path, 'utf8')));
 
 try {
   // ── the project
-  cpSync(join(fwRepo, 'test/example/orders-api'), proj, { recursive: true });
+  cpSync(join(acproofRepo, 'test/example/orders-api'), proj, { recursive: true });
   let plan = readFileSync(join(fdir, 'PLAN.md'), 'utf8');
   for (let i = 3; i <= features; i++) {
     const id = `feat-${i}`;
@@ -51,7 +51,7 @@ try {
   sh('git add -A && git commit -qm report && git switch -qc feature/orders');
 
   // ── the events
-  const env = { ...process.env, HOME: join(root, 'home'), CLAUDE_PLUGIN_ROOT: fwRepo };
+  const env = { ...process.env, HOME: join(root, 'home'), CLAUDE_PLUGIN_ROOT: acproofRepo };
   mkdirSync(env.HOME);
   const base = { session_id: 'bench', cwd: proj, transcript_path: '/dev/null' };
   const tool = (hook_event_name, tool_name, tool_input, extra = {}) => ({ ...base, hook_event_name, tool_name, tool_input, ...extra });
@@ -60,7 +60,7 @@ try {
 
   const hook = (input) => {
     const t = process.hrtime.bigint();
-    const r = spawnSync('node', [FW, 'hook'], { cwd: proj, input: JSON.stringify(input), encoding: 'utf8', env });
+    const r = spawnSync('node', [ACPROOF, 'hook'], { cwd: proj, input: JSON.stringify(input), encoding: 'utf8', env });
     return { ms: Number(process.hrtime.bigint() - t) / 1e6, code: r.status };
   };
   const timed = (fn) => {
@@ -80,11 +80,11 @@ try {
     const q = (p) => ms[Math.min(ms.length - 1, Math.floor(p * ms.length))];
     return { med: q(0.5), p95: q(0.95), code };
   };
-  const beforeStop = () => rmSync(join(proj, '.git/fw-stop'), { force: true }); // each Stop is the session's first block
+  const beforeStop = () => rmSync(join(proj, '.git/acproof-stop'), { force: true }); // each Stop is the session's first block
 
   const rows = [
     ['node -e 0 (process start)', measure(() => timed(() => spawnSync('node', ['-e', '0']))), null],
-    ['fw hook, empty input (module load)', measure(() => timed(() => spawnSync('node', [FW, 'hook'], { input: '{}', env })))],
+    ['acproof hook, empty input (module load)', measure(() => timed(() => spawnSync('node', [ACPROOF, 'hook'], { input: '{}', env })))],
     ['PreToolUse Edit, outside a project', measure(() => hook(tool('PreToolUse', 'Edit', { file_path: join(root, 'x.js') }, { cwd: root })))],
     ['PreToolUse Edit, code', measure(() => hook(tool('PreToolUse', 'Edit', { file_path: join(proj, 'src/app.js') })))],
     ['PreToolUse Edit, locked spec (blocks)', measure(() => hook(tool('PreToolUse', 'Edit', { file_path: join(fdir, 'orders/spec.md') })))],

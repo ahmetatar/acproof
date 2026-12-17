@@ -1,6 +1,6 @@
 # typed-markdown (vendored)
 
-fw reads and checks its Markdown files (PLAN.md, spec.md, tasks.md, progress.md, DESIGN.md) with
+acproof reads and checks its Markdown files (PLAN.md, spec.md, tasks.md, progress.md, DESIGN.md) with
 [typed-markdown](https://github.com/ahmetatar/typed-markdown). It is vendored so that the plugin runs without
 `npm install`.
 

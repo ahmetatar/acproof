@@ -46,7 +46,7 @@ tests/
   Api.Tests/                 the builder's tests, one class per module (in the solution)
   Support/                   the AC tests' helpers and fixtures: a class library (OutputType Library) that hosts
                              the app with WebApplicationFactory<Program>; in the solution, so the gates build it
-  acceptance/<feature>/<Name>.cs   one AC test each; only fw runs them
+  acceptance/<feature>/<Name>.cs   one AC test each; only acproof runs them
 .gitignore                   `dotnet new gitignore`
 ```
 
@@ -95,7 +95,7 @@ the `.targets` one, an app-side `Directory.Build.targets` can switch the runner 
 
 ## CI
 
-In `ci.fw.yml`: `actions/setup-dotnet` with `global-json-file: global.json`, then
+In `ci.acproof.yml`: `actions/setup-dotnet` with `global-json-file: global.json`, then
 `dotnet restore <Name>.slnx --locked-mode`. One job: the AC tests host the app in-process.
 
 Proven with .NET SDK 10.0.405, xunit.v3.mtp-v2 3.2.2, Microsoft.AspNetCore.Mvc.Testing 10.0.16 (2026-12-17), CI on GitHub Actions `ubuntu-latest`.

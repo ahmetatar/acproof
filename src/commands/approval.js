@@ -1,6 +1,6 @@
 import { rmSync } from 'node:fs';
 import { commitHuman, filesToLock, hashFile, readLock, readReport, requireSigningSetup, writeLock, writeReport } from '../lib/approval.js';
-import { EXIT, FwError, UsageError, print, tail, warn } from '../lib/core.js';
+import { EXIT, AcproofError, UsageError, print, tail, warn } from '../lib/core.js';
 import { activeOverrules, appendRecord, readCalibration } from '../lib/calibration.js';
 import { automatedAcs } from '../lib/docs.js';
 import { extensionStates } from '../lib/extensions.js';
@@ -13,37 +13,37 @@ import { requireRoots, snapshotRoots } from '../lib/testroots.js';
 
 /**
  * The human's commands; the hook blocks the agent from running them. Each commits what it changes, signed when the
- * project has .feature-workflow/allowed_signers:
- *   fw approve  lock a spec's done criteria
- *   fw reopen   unlock an approved spec
- *   fw signoff  sign off an AC the report marks needs-human
- *   fw overrule record an evaluator verdict the human found wrong, for later evaluators (calibration.js)
+ * project has .acproof/allowed_signers:
+ *   acproof approve  lock a spec's done criteria
+ *   acproof reopen   unlock an approved spec
+ *   acproof signoff  sign off an AC the report marks needs-human
+ *   acproof overrule record an evaluator verdict the human found wrong, for later evaluators (calibration.js)
  */
 
-// ── fw approve ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof approve ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw approve <id>: lints the spec, checks every automated AC test fails, then writes and commits lock.json. */
+/** acproof approve <id>: lints the spec, checks every automated AC test fails, then writes and commits lock.json. */
 export const approve = {
   name: 'approve',
   runLock: () => true,
   summary: 'Human only: approve a spec and lock its done criteria',
-  usage: 'fw approve <id> [--allow-green <AC-01,AC-02|all>] | fw approve --phase <n>',
+  usage: 'acproof approve <id> [--allow-green <AC-01,AC-02|all>] | acproof approve --phase <n>',
   description: [
     'Lints the spec, then runs every automated AC test. Each must FAIL: a test that passes',
     'before the feature exists does not prove the feature. Read the failure output: it should',
     'fail because the behaviour is missing, not because of a typo. An exit code that says the',
     'test did not run (126, 127: a command not executable or not found; 128+: killed by a signal)',
     'is refused.',
-    'Every extension the project uses must be ready first (fw status lists their states).',
+    'Every extension the project uses must be ready first (acproof status lists their states).',
     'Then runs the gates: each must pass with the new AC tests in place (a gate must not run AC tests).',
     'Then writes lock.json with the sha256 of spec.md and every AC test file, and the git',
     'object of each test root in config.json ("testRoots": tests, helpers, fixtures, runner',
-    'config). fw verify always runs the AC tests with those roots as approved here.',
+    'config). acproof verify always runs the AC tests with those roots as approved here.',
     'Also records the gates and the extensions: removing or changing one afterwards breaks the lock',
     '(adding one does not).',
-    'Commits spec.md, lock.json and the test roots, so the approved roots are in the history (fw',
-    'verify reads them from there); signed, when .feature-workflow/allowed_signers exists.',
-    'With --phase <n>: approves, one after the other, each feature of that phase of the plan (fw plan)',
+    'Commits spec.md, lock.json and the test roots, so the approved roots are in the history (acproof',
+    'verify reads them from there); signed, when .acproof/allowed_signers exists.',
+    'With --phase <n>: approves, one after the other, each feature of that phase of the plan (acproof plan)',
     'that is a draft on its branch, switching to the branch for it and back afterwards. Needs a clean',
     'working tree. One that is not approved does not stop the others; it exits 1 when any is not.',
     'The agent cannot run this command (the hook blocks it).',
@@ -62,7 +62,7 @@ export const approve = {
 };
 
 /**
- * fw approve --phase <n>: each draft of the phase approved on its branch; the others listed with their state.
+ * acproof approve --phase <n>: each draft of the phase approved on its branch; the others listed with their state.
  * @param {string} cwd
  * @param {number} n
  * @returns {number} 0 when every draft was approved
@@ -71,7 +71,7 @@ function approvePhase(cwd, n) {
   const project = loadProject(cwd);
   const ids = phaseFeatures(project, n);
   const dirty = git(['status', '--porcelain'], project.root);
-  if (dirty) throw new FwError(`fw approve --phase switches branches: commit or stash these first:\n${dirty.split('\n').map((l) => `  ${l}`).join('\n')}`);
+  if (dirty) throw new AcproofError(`acproof approve --phase switches branches: commit or stash these first:\n${dirty.split('\n').map((l) => `  ${l}`).join('\n')}`);
   const start = currentBranch(project.root);
   const results = [];
   try {
@@ -93,8 +93,8 @@ function approvePhase(cwd, n) {
       try {
         code = approveFeature(here, id, undefined);
       } catch (e) {
-        if (!(e instanceof FwError)) throw e;
-        warn(`fw: ${e.message}`);
+        if (!(e instanceof AcproofError)) throw e;
+        warn(`acproof: ${e.message}`);
         code = e.code;
       }
       results.push({ id, outcome: code === EXIT.OK ? 'approved' : 'NOT approved', failed: code !== EXIT.OK });
@@ -108,7 +108,7 @@ function approvePhase(cwd, n) {
 }
 
 /**
- * fw approve <id>.
+ * acproof approve <id>.
  * @param {import('../lib/project.js').Project} project
  * @param {string} id
  * @param {string | undefined} allowGreenArg --allow-green
@@ -120,13 +120,13 @@ function approveFeature(project, id, allowGreenArg) {
   requireSigningSetup(project);
   const waiting = extensionStates(project).find((e) => !e.ready);
   if (waiting) {
-    throw new FwError(`${waiting.label} is ${waiting.state}: ${waiting.next}. A feature is approved only on top of it.`, EXIT.NEEDS_HUMAN);
+    throw new AcproofError(`${waiting.label} is ${waiting.state}: ${waiting.next}. A feature is approved only on top of it.`, EXIT.NEEDS_HUMAN);
   }
 
   const allowGreen = parseAllowGreen(allowGreenArg, spec);
   const files = filesToLock(project, id, spec);
   const missing = files.filter((f) => !project.exists(f));
-  if (missing.length) throw new FwError(`files to lock do not exist yet: ${missing.join(', ')}`);
+  if (missing.length) throw new AcproofError(`files to lock do not exist yet: ${missing.join(', ')}`);
   const roots = requireRoots(project, spec);
   const tests = snapshotRoots(project, roots);
 
@@ -166,7 +166,7 @@ function approveFeature(project, id, allowGreenArg) {
     warn(
       `Not approved: with ${id}'s AC tests in place, ${failedGates.length === 1 ? 'a gate fails' : 'gates fail'}:`,
       ...failedGates.map((g) => `  - ${g.command} (exit ${g.code})`),
-      'A gate must not run AC tests: fw runs them (fw verify this feature\'s, "regression" in config.json the done',
+      'A gate must not run AC tests: acproof runs them (acproof verify this feature\'s, "regression" in config.json the done',
       'features\'). A gate that runs a red AC test fails every feature until this one is built. Narrow the gate to the',
       'build, lint and unit tests, or, if the base is broken, fix that first.',
     );
@@ -176,7 +176,7 @@ function approveFeature(project, id, allowGreenArg) {
   const after = snapshotRoots(project, roots);
   const touched = roots.filter((r) => JSON.stringify(after[r]) !== JSON.stringify(tests[r]));
   if (touched.length) {
-    throw new FwError(`running the AC tests changed files under ${touched.join(', ')}: put test output in an ignored folder (.gitignore), so the approved roots are what gets committed.`);
+    throw new AcproofError(`running the AC tests changed files under ${touched.join(', ')}: put test output in an ignored folder (.gitignore), so the approved roots are what gets committed.`);
   }
 
   const previous = readLock(project, id);
@@ -217,7 +217,7 @@ function parseAllowGreen(value, spec) {
   if (value === 'all') return new Set(spec.acs.map((a) => a.id));
   const ids = value.split(',').map((s) => s.trim()).filter(Boolean);
   const unknown = ids.filter((i) => !spec.acs.some((a) => a.id === i));
-  if (unknown.length) throw new FwError(`--allow-green: no such AC: ${unknown.join(', ')}`);
+  if (unknown.length) throw new AcproofError(`--allow-green: no such AC: ${unknown.join(', ')}`);
   return new Set(ids);
 }
 
@@ -226,16 +226,16 @@ function indent(text) {
   return text.split('\n').map((l) => `    ${l}`).join('\n');
 }
 
-// ── fw reopen ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof reopen ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw reopen <id>: removes lock.json and the report and commits that; the feature is a draft again. */
+/** acproof reopen <id>: removes lock.json and the report and commits that; the feature is a draft again. */
 export const reopen = {
   name: 'reopen',
   summary: 'Human only: unlock an approved spec so it can change',
-  usage: 'fw reopen <id>',
+  usage: 'acproof reopen <id>',
   description: [
-    'Removes lock.json and the report, and commits that (signed, when .feature-workflow/allowed_signers',
-    'exists). The feature goes back to draft: change the spec and its tests, then fw approve it again.',
+    'Removes lock.json and the report, and commits that (signed, when .acproof/allowed_signers',
+    'exists). The feature goes back to draft: change the spec and its tests, then acproof approve it again.',
     'The agent cannot run this command.',
   ],
   options: {},
@@ -243,27 +243,27 @@ export const reopen = {
     const project = loadProject(cwd);
     const id = requireFeatureId(positionals, this.usage);
     const f = project.feature(id);
-    if (!project.exists(f.lock)) throw new FwError(`${id} is not approved; nothing to reopen.`);
+    if (!project.exists(f.lock)) throw new AcproofError(`${id} is not approved; nothing to reopen.`);
     requireSigningSetup(project);
     for (const rel of [f.lock, f.report, f.reportMd]) rmSync(project.abs(rel), { force: true });
     recordWrites(project, [f.lock, f.report, f.reportMd], 'human');
     commitHuman(project, [f.lock, f.report, f.reportMd], `Reopen ${id}`);
-    print(`Reopened ${id}: it is a draft again. Change the spec, then: fw approve ${id}`);
+    print(`Reopened ${id}: it is a draft again. Change the spec, then: acproof approve ${id}`);
     return EXIT.OK;
   },
 };
 
-// ── fw signoff ───────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof signoff ──────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw signoff <id> <AC-NN>: records the human's sign-off in the report and commits it. */
+/** acproof signoff <id> <AC-NN>: records the human's sign-off in the report and commits it. */
 export const signoff = {
   name: 'signoff',
   summary: 'Human only: sign off an AC the report marks needs-human',
-  usage: 'fw signoff <id> <AC-NN> --note "<what you checked>"',
+  usage: 'acproof signoff <id> <AC-NN> --note "<what you checked>"',
   description: [
     'For manual ACs (real device, payment, third-party login) and evaluator questions.',
     'Only for the verified commit: check the app built from exactly that code.',
-    'Commits the report (signed, when .feature-workflow/allowed_signers exists).',
+    'Commits the report (signed, when .acproof/allowed_signers exists).',
     'The agent cannot run this command (the hook blocks it).',
   ],
   options: {
@@ -273,17 +273,17 @@ export const signoff = {
     const project = loadProject(cwd);
     const id = requireFeatureId(positionals, this.usage);
     const acId = positionals[1];
-    if (!acId) throw new FwError(`an AC id is needed. Usage: ${this.usage}`, EXIT.USAGE);
-    if (!values.note?.trim()) throw new FwError('--note is required: say what you checked.', EXIT.USAGE);
+    if (!acId) throw new AcproofError(`an AC id is needed. Usage: ${this.usage}`, EXIT.USAGE);
+    if (!values.note?.trim()) throw new AcproofError('--note is required: say what you checked.', EXIT.USAGE);
 
     const { state, reasons } = featureState(project, id, { strict: true });
     if (state !== 'needs-human') {
-      throw new FwError(`${id} is ${state}, not needs-human.${reasons.length ? `\n  - ${reasons.join('\n  - ')}` : ''}`);
+      throw new AcproofError(`${id} is ${state}, not needs-human.${reasons.length ? `\n  - ${reasons.join('\n  - ')}` : ''}`);
     }
     const report = readReport(project, id);
     const ac = report.acs.find((a) => a.id === acId);
-    if (!ac) throw new FwError(`${acId} is not in the report.`);
-    if (ac.verdict !== 'needs-human') throw new FwError(`${acId} is ${ac.verdict}; only needs-human can be signed off.`);
+    if (!ac) throw new AcproofError(`${acId} is not in the report.`);
+    if (ac.verdict !== 'needs-human') throw new AcproofError(`${acId} is ${ac.verdict}; only needs-human can be signed off.`);
 
     requireSigningSetup(project);
     report.signoffs = { ...report.signoffs, [acId]: { by: userName(project.root), at: new Date().toISOString(), note: values.note.trim() } };
@@ -297,28 +297,28 @@ export const signoff = {
   },
 };
 
-// ── fw overrule ──────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof overrule ─────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * fw overrule <id> <AC-NN> --verdict pass|fail --note "...": records that a human found the evaluator's verdict wrong,
- * in calibration.json, and commits it; every later evaluator reads it (fw notes evaluator). --retire takes the AC's
- * overrules back. Changes no verdict and no state.
+ * acproof overrule <id> <AC-NN> --verdict pass|fail --note "...": records that a human found the evaluator's verdict
+ * wrong, in calibration.json, and commits it; every later evaluator reads it (acproof notes evaluator). --retire takes
+ * the AC's overrules back. Changes no verdict and no state.
  */
 export const overrule = {
   name: 'overrule',
   summary: 'Human only: record an evaluator verdict you found wrong, for every later evaluator to learn from',
-  usage: 'fw overrule <id> <AC-NN> --verdict <pass|fail> --note "<what you saw>"  |  fw overrule <id> <AC-NN> --retire --note "<why>"',
+  usage: 'acproof overrule <id> <AC-NN> --verdict <pass|fail> --note "<what you saw>"  |  acproof overrule <id> <AC-NN> --retire --note "<why>"',
   description: [
     'For an AC the evaluator judged in the committed report, when you found its verdict wrong: it passed',
     'behaviour that does not work, or failed behaviour that does. Appends the evaluator\'s verdict and reason,',
-    'yours and your note to .feature-workflow/calibration.json and commits it (signed, when',
-    '.feature-workflow/allowed_signers exists). Every later evaluator gets the overrules as examples',
-    '(fw notes evaluator), so write the note as what the evaluator should have checked.',
+    'yours and your note to .acproof/calibration.json and commits it (signed, when',
+    '.acproof/allowed_signers exists). Every later evaluator gets the overrules as examples',
+    '(acproof notes evaluator), so write the note as what the evaluator should have checked.',
     'It changes no verdict: the report and the feature\'s state stay as they are. To have the code fixed, ask',
     'for changes in the PR; if the AC test passes while the behaviour is wrong, the test does not prove the',
-    'AC: fw reopen <id>.',
+    'AC: acproof reopen <id>.',
     '--retire: the AC\'s overrules are no longer shown (a lesson moved into the plugin\'s evaluator, or one',
-    'that no longer holds). The records stay in the file; fw check fails a branch that changes or drops one.',
+    'that no longer holds). The records stay in the file; acproof check fails a branch that changes or drops one.',
     'The agent cannot run this command (the hook blocks it).',
   ],
   options: {
@@ -330,17 +330,17 @@ export const overrule = {
     const project = loadProject(cwd);
     const id = requireFeatureId(positionals, this.usage);
     const acId = positionals[1];
-    if (!acId) throw new FwError(`an AC id is needed. Usage: ${this.usage}`, EXIT.USAGE);
+    if (!acId) throw new AcproofError(`an AC id is needed. Usage: ${this.usage}`, EXIT.USAGE);
     const note = values.note?.trim();
-    if (!note) throw new FwError(`--note is required: ${values.retire ? 'say why' : 'say what you checked and saw'}.`, EXIT.USAGE);
-    if (values.retire && values.verdict) throw new FwError('--retire takes no --verdict.', EXIT.USAGE);
-    if (!values.retire && !['pass', 'fail'].includes(values.verdict)) throw new FwError('--verdict pass or --verdict fail is needed.', EXIT.USAGE);
+    if (!note) throw new AcproofError(`--note is required: ${values.retire ? 'say why' : 'say what you checked and saw'}.`, EXIT.USAGE);
+    if (values.retire && values.verdict) throw new AcproofError('--retire takes no --verdict.', EXIT.USAGE);
+    if (!values.retire && !['pass', 'fail'].includes(values.verdict)) throw new AcproofError('--verdict pass or --verdict fail is needed.', EXIT.USAGE);
     const at = new Date().toISOString();
     const by = userName(project.root);
 
     if (values.retire) {
       if (!activeOverrules(readCalibration(project)).some((r) => r.feature === id && r.ac === acId)) {
-        throw new FwError(`${id} ${acId} has no overrule the evaluator is shown; nothing to retire.`);
+        throw new AcproofError(`${id} ${acId} has no overrule the evaluator is shown; nothing to retire.`);
       }
       requireSigningSetup(project);
       appendRecord(project, { kind: 'retire', feature: id, ac: acId, note, by, at });
@@ -350,15 +350,15 @@ export const overrule = {
     }
 
     const f = project.feature(id);
-    if (dirtyPaths(project.root).some((p) => p === f.report)) throw new FwError(`${f.report} is not committed: overrule a verdict of a committed report.`);
+    if (dirtyPaths(project.root).some((p) => p === f.report)) throw new AcproofError(`${f.report} is not committed: overrule a verdict of a committed report.`);
     const report = readReport(project, id);
-    if (!report) throw new FwError(`${id} has no report; nothing to overrule.`);
-    if (!report.evaluator?.ran) throw new FwError(`the evaluator has not judged ${id}'s report (fw verify, then the evaluator); nothing to overrule.`);
+    if (!report) throw new AcproofError(`${id} has no report; nothing to overrule.`);
+    if (!report.evaluator?.ran) throw new AcproofError(`the evaluator has not judged ${id}'s report (acproof verify, then the evaluator); nothing to overrule.`);
     const ac = report.acs.find((a) => a.id === acId);
-    if (!ac) throw new FwError(`${acId} is not in ${id}'s report.`);
-    if (ac.type === 'manual') throw new FwError(`${acId} is manual: its verdict is a human's (fw signoff), not the evaluator's.`);
-    if (ac.code !== 0) throw new FwError(`${acId}'s test failed (exit ${ac.code}): that verdict is the test's, not the evaluator's.`);
-    if (ac.verdict === values.verdict) throw new FwError(`the evaluator already said ${ac.verdict} for ${acId}; nothing to overrule.`);
+    if (!ac) throw new AcproofError(`${acId} is not in ${id}'s report.`);
+    if (ac.type === 'manual') throw new AcproofError(`${acId} is manual: its verdict is a human's (acproof signoff), not the evaluator's.`);
+    if (ac.code !== 0) throw new AcproofError(`${acId}'s test failed (exit ${ac.code}): that verdict is the test's, not the evaluator's.`);
+    if (ac.verdict === values.verdict) throw new AcproofError(`the evaluator already said ${ac.verdict} for ${acId}; nothing to overrule.`);
 
     requireSigningSetup(project);
     appendRecord(project, {
@@ -376,10 +376,10 @@ export const overrule = {
     const commit = commitHuman(project, [CALIBRATION], `Overrule ${id} ${acId}: ${ac.verdict} → ${values.verdict}`);
     print(
       `Recorded${commit ? ` in ${commit.slice(0, 12)}` : ''}: the evaluator said ${ac.verdict} for ${id} ${acId}, you found ${values.verdict}.`,
-      'Every later evaluator gets it as an example (fw notes evaluator). The report and the state are unchanged:',
+      'Every later evaluator gets it as an example (acproof notes evaluator). The report and the state are unchanged:',
       values.verdict === 'fail'
-        ? `ask for the fix in the PR; if ${acId}'s test passes while the behaviour is wrong, the test does not prove it: fw reopen ${id}.`
-        : `an AC the evaluator failed stays failed until fw verify and the evaluator run again.`,
+        ? `ask for the fix in the PR; if ${acId}'s test passes while the behaviour is wrong, the test does not prove it: acproof reopen ${id}.`
+        : `an AC the evaluator failed stays failed until acproof verify and the evaluator run again.`,
     );
     return EXIT.OK;
   },

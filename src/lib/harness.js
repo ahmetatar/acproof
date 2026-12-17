@@ -8,7 +8,7 @@ import { extensionRoots, installedPluginsFile } from './extensions.js';
 /**
  * The files that decide whether the workflow's hooks run at all: Claude Code's settings (a project's and the user's;
  * `disableAllHooks`, `hooks`, `enabledPlugins` and `env` live there, and a change applies to the running session) and
- * the plugin's own files (fw, its hooks, the evaluator's definition). The agent may not change them.
+ * the plugin's own files (acproof, its hooks, the evaluator's definition). The agent may not change them.
  * One exception: Claude Code itself writes "permissions" into the settings when the human allows a command, so a
  * change to "permissions" alone is allowed.
  */
@@ -44,8 +44,8 @@ export function settingsFiles(project) {
 }
 
 /**
- * The folders whose files the agent may not change: fw's own, and every installed extension's (their code runs in the
- * hook). Each with whether it is a git checkout (its developer's: a change there is reported, never put back).
+ * The folders whose files the agent may not change: acproof's own, and every installed extension's (their code runs in
+ * the hook). Each with whether it is a git checkout (its developer's: a change there is reported, never put back).
  * @returns {Array<{ root: string, checkout: boolean }>}
  */
 function pluginRoots() {
@@ -84,7 +84,8 @@ export function isPluginFile(abs) {
 
 /**
  * @param {string} abs
- * @returns {boolean} true for a file in a git checkout of fw or of an extension: reported when changed, never put back
+ * @returns {boolean} true for a file in a git checkout of acproof or of an extension: reported when changed, never put
+ *   back
  */
 export function isCheckoutFile(abs) {
   const p = real(abs);
@@ -101,7 +102,7 @@ export function isCheckoutFile(abs) {
  */
 export function harnessEditProblem(project, abs, tool, args) {
   const p = real(abs);
-  if (isPluginFile(p)) return `${p} is part of the feature-workflow plugin: the agent does not change it.`;
+  if (isPluginFile(p)) return `${p} is part of the acproof plugin: the agent does not change it.`;
   if (!settingsFiles(project).includes(p)) return null;
   const before = readText(p);
   const after = applyEdit(before, tool, args);

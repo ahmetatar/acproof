@@ -4,7 +4,7 @@ import {
   writeReport,
 } from '../lib/approval.js';
 import { calibrationChanges } from '../lib/calibration.js';
-import { EXIT, FwError, UsageError, bullets, print, tail, warn } from '../lib/core.js';
+import { EXIT, AcproofError, UsageError, bullets, print, tail, warn } from '../lib/core.js';
 import { extensionGates, extensionLockProblems, extensionLocks, withHook } from '../lib/extensions.js';
 import { AC_TYPES } from '../lib/schemas.js';
 import { changedSince, commitsSince, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
@@ -17,28 +17,28 @@ import { approvedTests, inRoots, missingObjects, restoreTests, withApprovedTests
 
 /**
  * Commands that run the checks and record what they found:
- *   fw gates   the gates, the AC tests that passed last time, and the done features' AC tests
- *   fw verify  the gates, the AC tests and the done features' AC tests on this commit, into the report
- *   fw judge   the evaluator's verdicts, into the report
- *   fw check   CI: locks intact, approvals listed and signed, tests run again
+ *   acproof gates   the gates, the AC tests that passed last time, and the done features' AC tests
+ *   acproof verify  the gates, the AC tests and the done features' AC tests on this commit, into the report
+ *   acproof judge   the evaluator's verdicts, into the report
+ *   acproof check   CI: locks intact, approvals listed and signed, tests run again
  */
 
-// ── fw gates ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof gates ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw gates [<id>]: runs the gates, and with an id the AC tests that passed in its last report; writes nothing. */
+/** acproof gates [<id>]: runs the gates, and with an id the AC tests that passed in its last report; writes nothing. */
 export const gates = {
   name: 'gates',
   runLock: () => true,
   summary: 'Run the gates; with an id, also the AC tests that passed in its last report and the done features\' AC tests',
-  usage: 'fw gates [<id>]',
+  usage: 'acproof gates [<id>]',
   description: [
     `Runs every gate in ${CONFIG_FILE} (and the extensions' gates) on the working tree.`,
     'With an id, also re-runs the AC tests that passed in the feature\'s last report: start a session',
-    'with it, to find what is already broken before new work. Like fw verify, it runs them with',
+    'with it, to find what is already broken before new work. Like acproof verify, it runs them with',
     'the test roots as approved. Also runs the AC tests of each done feature it depends on in PLAN.md',
     `(directly or not), of the types "regression" in ${CONFIG_FILE} names, each with its own`,
-    'test roots as approved. Every other done feature is CI\'s: fw check --regression.',
-    'Writes no report; fw verify does.',
+    'test roots as approved. Every other done feature is CI\'s: acproof check --regression.',
+    'Writes no report; acproof verify does.',
     'Without an id it fails when no gates are set: setup is not done.',
   ],
   options: {},
@@ -80,14 +80,14 @@ export const gates = {
   },
 };
 
-// ── fw verify ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof verify ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw verify <id>: runs the gates and AC tests on this commit and writes the report for the evaluator. */
+/** acproof verify <id>: runs the gates and AC tests on this commit and writes the report for the evaluator. */
 export const verify = {
   name: 'verify',
   runLock: () => true,
   summary: 'Run the gates and AC tests on this commit; write the report for the evaluator',
-  usage: 'fw verify <id>',
+  usage: 'acproof verify <id>',
   description: [
     'Needs an approved spec, intact locked files and a clean working tree (commit first), the last',
     'report included: a new run replaces it, and git keeps every earlier one.',
@@ -97,12 +97,12 @@ export const verify = {
     '     It also runs the AC tests of each done feature it depends on in PLAN.md (directly or',
     '     not), of the types "regression" in config.json names, each with its own test',
     '     roots as approved: one that fails here fails this feature, as does a dependency whose',
-    '     locked files changed. Every other done feature is CI\'s (fw check --regression);',
+    '     locked files changed. Every other done feature is CI\'s (acproof check --regression);',
     '  2. writes report.json and report.md for this commit;',
-    '  3. if they pass, the feature is unevaluated: start the feature-workflow:evaluator agent.',
+    '  3. if they pass, the feature is unevaluated: start the acproof:evaluator agent.',
     '     It checks each test against its Given/When/Then, exercises the product as REFERENCES.md says,',
-    '     and records its verdicts with fw judge. The agent that built it never writes them.',
-    'Exit code as in fw status.',
+    '     and records its verdicts with acproof judge. The agent that built it never writes them.',
+    'Exit code as in acproof status.',
   ],
   options: {},
   run({ positionals, cwd }) {
@@ -114,19 +114,19 @@ export const verify = {
     const { spec } = loadSpec(project, id);
     requireCleanSpec(project, id, spec);
     const lock = readLock(project, id);
-    if (!lock) throw new FwError(`${id} is not approved yet (no lock.json). A human runs: fw approve ${id}`, EXIT.NEEDS_HUMAN);
+    if (!lock) throw new AcproofError(`${id} is not approved yet (no lock.json). A human runs: acproof approve ${id}`, EXIT.NEEDS_HUMAN);
     const tests = approvedTests(project, id, lock);
     if (restoreTests(project)) print('Restored the test roots an interrupted run left swapped.');
     const broken = [...featureLockProblems(project, lock), ...tampered(project, id, lock), ...extensionLockProblems(project)];
-    if (broken.length) throw new FwError(`locked files changed:\n${bullets(broken).join('\n')}\nRestore them; only a human can change the spec (fw reopen).`);
+    if (broken.length) throw new AcproofError(`locked files changed:\n${bullets(broken).join('\n')}\nRestore them; only a human can change the spec (acproof reopen).`);
 
     const notes = new Set(noteFiles(project, id));
     const uncommitted = dirtyPaths(project.root);
     const dirty = uncommitted.filter((p) => !notes.has(p));
-    if (dirty.length) throw new FwError(`commit your work first; uncommitted:\n${bullets(dirty).join('\n')}`);
+    if (dirty.length) throw new AcproofError(`commit your work first; uncommitted:\n${bullets(dirty).join('\n')}`);
     const unsaved = uncommitted.filter((p) => p === f.report || p === f.reportMd);
     if (unsaved.length) {
-      throw new FwError(`commit the last report first, so its gates, test runs and verdicts stay in the history:\n${bullets(unsaved).join('\n')}`);
+      throw new AcproofError(`commit the last report first, so its gates, test runs and verdicts stay in the history:\n${bullets(unsaved).join('\n')}`);
     }
 
     const commit = head(project.root);
@@ -166,7 +166,7 @@ export const verify = {
     const { state, reasons } = featureState(project, id, { strict: true });
     print('', `${id}: ${state}`, ...bullets(reasons));
     print(`Report: ${f.reportMd}.`);
-    if (state === 'unevaluated') print(`Next: start the feature-workflow:evaluator agent with "Evaluate ${id}". Do not judge it yourself.`);
+    if (state === 'unevaluated') print(`Next: start the acproof:evaluator agent with "Evaluate ${id}". Do not judge it yourself.`);
     else print('Commit report.json and report.md.');
     if (state !== 'done') warn(`Not done: ${state}.`);
     return exitCodeFor(state);
@@ -186,17 +186,17 @@ function firstVerdict(result, testsPass) {
   return { verdict: 'pending', reason: 'waiting for the evaluator' };
 }
 
-// ── fw judge ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof judge ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw judge <id>: records the evaluator's verdicts (JSON on stdin) in the report. Evaluator only. */
+/** acproof judge <id>: records the evaluator's verdicts (JSON on stdin) in the report. Evaluator only. */
 export const judge = {
   name: 'judge',
   summary: 'Evaluator only: record the verdict on each AC in the report',
-  usage: 'fw judge <id>   (verdicts as JSON on stdin)',
+  usage: 'acproof judge <id>   (verdicts as JSON on stdin)',
   description: [
     'Reads { "verdicts": [{ "ac": "AC-01", "verdict": "pass|fail|needs-human", "reason": "..." }] }',
-    'on stdin and records it in the report fw verify wrote for this commit.',
-    'Only the feature-workflow:evaluator agent runs it (the hook blocks everyone else).',
+    'on stdin and records it in the report acproof verify wrote for this commit.',
+    'Only the acproof:evaluator agent runs it (the hook blocks everyone else).',
   ],
   options: {},
   run({ positionals, cwd }) {
@@ -204,14 +204,14 @@ export const judge = {
     const id = requireFeatureId(positionals, this.usage);
     const before = featureState(project, id, { strict: true });
     if (before.state !== 'unevaluated') {
-      throw new FwError(`${id} is ${before.state}, not waiting for the evaluator.${before.reasons.length ? `\n${bullets(before.reasons).join('\n')}` : ''}`);
+      throw new AcproofError(`${id} is ${before.state}, not waiting for the evaluator.${before.reasons.length ? `\n${bullets(before.reasons).join('\n')}` : ''}`);
     }
     const verdicts = parseVerdicts(readFileSync(0, 'utf8'));
 
     const report = readReport(project, id);
     const unknown = [...verdicts.keys()].filter((ac) => !report.acs.some((a) => a.id === ac));
     if (unknown.length) {
-      throw new FwError(`no such AC in ${id}: ${unknown.join(', ')}. The ACs: ${report.acs.map((a) => a.id).join(', ')}.`);
+      throw new AcproofError(`no such AC in ${id}: ${unknown.join(', ')}. The ACs: ${report.acs.map((a) => a.id).join(', ')}.`);
     }
     report.acs = report.acs.map((ac) => (ac.verdict === 'pending' ? { ...ac, ...judgeAc(ac, verdicts) } : ac));
     report.evaluator = { ran: true, at: new Date().toISOString() };
@@ -225,23 +225,23 @@ export const judge = {
   },
 };
 
-// ── fw check ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof check ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw check: the CI check; fails on a broken lock, an unsigned approval or a test that fails here. */
+/** acproof check: the CI check; fails on a broken lock, an unsigned approval or a test that fails here. */
 export const check = {
   name: 'check',
   runLock: (values) => values.rerun !== undefined || values.regression !== undefined,
   summary: 'CI check: every locked file matches its approval; approvals made after code are listed',
-  usage: 'fw check [<id>...] [--base <ref> | --without-base] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit> [--shard <k>/<n>]]',
+  usage: 'acproof check [<id>...] [--base <ref> | --without-base] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit> [--shard <k>/<n>]]',
   description: [
     'Fails when spec.md or an AC test of an approved feature no longer matches lock.json.',
-    'Run it in CI on every pull request. Helpers and fixtures may change: fw verify runs the',
+    'Run it in CI on every pull request. Helpers and fixtures may change: acproof verify runs the',
     'AC tests with the test roots as they were approved.',
     '',
     'Fails when a lock.json changed in this branch records test roots the branch does not',
-    'contain: fw verify could not run its AC tests as approved. Needs the full history.',
+    'contain: acproof verify could not run its AC tests as approved. Needs the full history.',
     'Also lists every approval (lock.json change) in this branch, marking those made after (or',
-    'together with) code: nothing proves who ran fw approve, so the reviewer confirms each was',
+    'together with) code: nothing proves who ran acproof approve, so the reviewer confirms each was',
     'theirs. It does not fail the check, since a human may reopen and re-approve a spec mid-build.',
     'Lists every feature approved on the base that the branch un-approves or removes (its AC tests no',
     'longer run). A feature with a lock.json and no spec.md fails: its lock is broken.',
@@ -251,19 +251,19 @@ export const check = {
     'files at the repository root (manifests, runner config, CLAUDE.md), an .xcodeproj, REFERENCES.md and',
     'the folders and files "watchPaths" in config.json lists (here or on the base).',
     '',
-    'Fails when a feature this branch builds (its folder changed here) is not done: its state (fw status),',
+    'Fails when a feature this branch builds (its folder changed here) is not done: its state (acproof status),',
     'a report whose commit is not in the branch, or a file the branch changed after that commit. Lists',
     'every evaluator run committed in the branch, failing ones included, for the reviewer.',
-    'With .feature-workflow/allowed_signers on the base: fails a commit in this branch that changes a',
-    'lock.json (an approval or a reopen), a report\'s sign-offs or calibration.json (fw overrule), unless a key',
+    'With .acproof/allowed_signers on the base: fails a commit in this branch that changes a',
+    'lock.json (an approval or a reopen), a report\'s sign-offs or calibration.json (acproof overrule), unless a key',
     'in that file signed it.',
-    'Fails a branch that changes or drops a record of calibration.json the base has (fw overrule only appends),',
+    'Fails a branch that changes or drops a record of calibration.json the base has (acproof overrule only appends),',
     'and lists each overrule the branch adds.',
     'Base: --base, else origin/<base>, else <base>. Fails when there is none, or it shares no history with',
     'HEAD (a shallow clone: fetch-depth: 0), since the checks above need it; --without-base runs the rest',
     'without them, on purpose (a first commit, a branch with no base yet).',
     '',
-    'Runs the checks of the extensions the project uses (fw ext list): fails on what they find, and',
+    'Runs the checks of the extensions the project uses (acproof ext list): fails on what they find, and',
     'lists the changes to their lock files in this branch too.',
     '',
     'With --rerun: runs the gates (always) and, for each feature whose report.json changed in this branch (every',
@@ -277,7 +277,7 @@ export const check = {
     'already ran left out), each with its test roots as approved. Fails when one fails here: the branch',
     'breaks a feature that was done.',
     'With --shard k/n: runs only the k-th of n even parts of those AC tests, so n parallel CI jobs share',
-    'them (ci.fw.yml splits e2e in 4); a job joining them is the required check.',
+    'them (ci.acproof.yml splits e2e in 4); a job joining them is the required check.',
   ],
   options: {
     base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
@@ -321,7 +321,7 @@ export const check = {
       for (const [id, lock] of locks) {
         if (!touched.has(project.feature(id).lock) || !lock.tests || typeof lock.tests !== 'object') continue; // no roots: a broken lock above
         const missing = missingObjects(project, lock.tests);
-        if (missing.length) problems.push(`${id}: the approved test roots are not in this branch: ${missing.join(', ')} (commit the roots exactly as fw approve staged them; CI needs the full history)`);
+        if (missing.length) problems.push(`${id}: the approved test roots are not in this branch: ${missing.join(', ')} (commit the roots exactly as acproof approve staged them; CI needs the full history)`);
       }
       // with feature ids, only theirs are listed; the extensions' folders still are not code
       const approvals = approvalsInBranch(project, commits, locks, positionals.length ? extLocks.map((l) => ({ ...l, files: null })) : extLocks);
@@ -337,7 +337,7 @@ export const check = {
       if (calibration.added.length) print('Evaluator verdicts overruled in this branch (confirm each was a human\'s; every later evaluator learns from them):', ...bullets(calibration.added));
       const unsigned = unsignedHumanCommits(project, base, commits, (c) => isHumanCommit(project, c));
       if (unsigned) problems.push(...unsigned);
-      else print(`fw check: no ${SIGNERS} on ${base}, so approvals are not checked for signatures.`);
+      else print(`acproof check: no ${SIGNERS} on ${base}, so approvals are not checked for signatures.`);
       const settings = configChanges(project, base);
       if (settings.length) print(`Settings changed in this branch (review them in the PR):`, ...bullets(settings));
       const harness = commits.flatMap((c) => c.files.filter((f) => PROJECT_SETTINGS.includes(f)).map((f) => `${f} changed in ${c.sha.slice(0, 12)} "${c.subject}"`));
@@ -372,17 +372,17 @@ export const check = {
     }
 
     if (problems.length) {
-      warn('fw check failed:', ...bullets(problems));
+      warn('acproof check failed:', ...bullets(problems));
       return EXIT.NOT_DONE;
     }
-    print(`fw check: ${locks.size} locked feature${locks.size === 1 ? '' : 's'} intact.`);
+    print(`acproof check: ${locks.size} locked feature${locks.size === 1 ? '' : 's'} intact.`);
     return EXIT.OK;
   },
 };
 
 /**
- * The base fw check compares with, or null: with --without-base (said so), or when there is none (a problem: fw check
- * must not pass a branch whose history it could not check).
+ * The base acproof check compares with, or null: with --without-base (said so), or when there is none (a problem:
+ * acproof check must not pass a branch whose history it could not check).
  * @param {import('../lib/project.js').Project} project
  * @param {{ base?: string, 'without-base'?: boolean }} values
  * @param {string[]} problems
@@ -391,7 +391,7 @@ export const check = {
 function resolveBase(project, values, problems) {
   if (values['without-base']) {
     if (values.base) throw new UsageError('--base and --without-base: give one.');
-    warn('fw check --without-base: the approvals, sign-offs, settings and reports in this branch are NOT checked against a base.');
+    warn('acproof check --without-base: the approvals, sign-offs, settings and reports in this branch are NOT checked against a base.');
     return null;
   }
   const tried = values.base ? [values.base] : [`origin/${project.config.base}`, project.config.base];
@@ -409,7 +409,7 @@ function resolveBase(project, values, problems) {
 
 /**
  * A commit only the human's commands make: it changes a lock.json (a feature's or an extension's), a report's
- * sign-offs, or calibration.json (fw overrule).
+ * sign-offs, or calibration.json (acproof overrule).
  */
 function isHumanCommit(project, commit) {
   const locks = new Set(project.featureIds().map((id) => project.feature(id).lock));
@@ -418,7 +418,8 @@ function isHumanCommit(project, commit) {
     if (file === CALIBRATION) return true;
     if (locks.has(file) || (file.startsWith(`${project.featuresDir}/`) && file.endsWith('/lock.json'))) return true;
     if (file.startsWith(`${project.featuresDir}/`) && file.endsWith('/report.json')) {
-      // a sign-off added or changed, or kept for another verified commit; a new fw verify drops them, needing no human
+      // a sign-off added or changed, or kept for another verified commit; a new acproof verify drops them, needing no
+      // human
       const before = reportAt(project, `${commit.sha}^`, file);
       const after = reportAt(project, commit.sha, file);
       const signoffs = Object.entries(after.signoffs ?? {});
@@ -486,7 +487,7 @@ function rerun(project, ids, locks, types) {
 
 /**
  * Why a feature this branch builds is not done for the code in the branch: its state, a report whose commit is not in
- * the branch (history rewritten after fw verify), or a file the branch changed after that commit.
+ * the branch (history rewritten after acproof verify), or a file the branch changed after that commit.
  * @returns {string[]} empty when it is done
  */
 function notDone(project, id, touched) {
@@ -496,28 +497,28 @@ function notDone(project, id, touched) {
   }
   const report = readReport(project, id);
   const { commit } = report;
-  // report.md is what the reviewer reads: it must say what report.json says, as fw writes both
+  // report.md is what the reviewer reads: it must say what report.json says, as acproof writes both
   const md = project.feature(id).reportMd;
   if (project.read(md) !== renderReport(report)) {
-    return [`${md} does not match report.json (fw writes both from the same run): run fw verify and the evaluator again`];
+    return [`${md} does not match report.json (acproof writes both from the same run): run acproof verify and the evaluator again`];
   }
   try {
     git(['merge-base', '--is-ancestor', commit, 'HEAD'], project.root);
   } catch {
-    return [`its report is for commit ${String(commit).slice(0, 12)}, which is not in this branch (history rewritten after fw verify?): run fw verify and the evaluator again`];
+    return [`its report is for commit ${String(commit).slice(0, 12)}, which is not in this branch (history rewritten after acproof verify?): run acproof verify and the evaluator again`];
   }
   const notes = new Set(noteFiles(project, id));
   const changed = changedSince(commit, project.root).filter((p) => touched.has(p) && !notes.has(p));
   if (changed.length) {
-    return [`the branch changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''} after its verified commit ${commit.slice(0, 12)}: run fw verify and the evaluator again`];
+    return [`the branch changed ${changed.slice(0, 5).join(', ')}${changed.length > 5 ? ` and ${changed.length - 5} more` : ''} after its verified commit ${commit.slice(0, 12)}: run acproof verify and the evaluator again`];
   }
   return [];
 }
 
 /**
- * Every evaluator run (fw judge) committed in the branch for `ids`, oldest first: one line each, with its verdicts.
- * Each commit's report is compared with its parent's: verdicts changed with no new evaluator run, or a new fw verify
- * that carries the evaluator's verdicts, were not written by fw (problems).
+ * Every evaluator run (acproof judge) committed in the branch for `ids`, oldest first: one line each, with its
+ * verdicts. Each commit's report is compared with its parent's: verdicts changed with no new evaluator run, or a new
+ * acproof verify that carries the evaluator's verdicts, were not written by acproof (problems).
  * @returns {{ runs: string[], problems: string[] }}
  */
 function evaluatorRuns(project, commits, ids) {
@@ -537,9 +538,9 @@ function evaluatorRuns(project, commits, ids) {
         runs.push(`${id}: committed in ${c.sha.slice(0, 12)}, for code ${String(r.commit).slice(0, 12)}: ${verdicts.join(', ')}`);
       } else if (r.createdAt !== before.createdAt) {
         const carried = (r.acs ?? []).filter((ac) => ac.verdict === 'pass' || ac.verdict === 'needs-human');
-        if (carried.length) problems.push(`${id}: ${at} is a new fw verify, but its report has the evaluator's verdicts (${carried.map((ac) => ac.id).join(', ')}) and no evaluator run: fw did not write it`);
+        if (carried.length) problems.push(`${id}: ${at} is a new acproof verify, but its report has the evaluator's verdicts (${carried.map((ac) => ac.id).join(', ')}) and no evaluator run: acproof did not write it`);
       } else if (verdictsOf(r) !== verdictsOf(before)) {
-        problems.push(`${id}: ${at} changed the evaluator's verdicts without an evaluator run (fw judge): fw did not write them`);
+        problems.push(`${id}: ${at} changed the evaluator's verdicts without an evaluator run (acproof judge): acproof did not write them`);
       }
     }
   }
@@ -621,7 +622,7 @@ function lockedIds(project) {
 
 /**
  * The features approved on the base that have no lock.json here, each with the commit that removed it: a reopen, or
- * a feature taken out of fw check's sight (its AC tests no longer run in CI).
+ * a feature taken out of acproof check's sight (its AC tests no longer run in CI).
  */
 function unapprovedInBranch(project, base, commits, locks) {
   let onBase;
@@ -646,7 +647,7 @@ function unapprovedInBranch(project, base, commits, locks) {
 function watchPaths(project, base) {
   const here = project.config.watchPaths;
   if (!Array.isArray(here) || here.some((p) => typeof p !== 'string' || !p.trim() || p.startsWith('/') || p.split('/').includes('..'))) {
-    throw new FwError(`"watchPaths" in ${CONFIG_FILE} lists folders (or files) in the repository that steer a gate or a Run, as paths from its root (such as ".cargo"); it is ${JSON.stringify(here)}.`);
+    throw new AcproofError(`"watchPaths" in ${CONFIG_FILE} lists folders (or files) in the repository that steer a gate or a Run, as paths from its root (such as ".cargo"); it is ${JSON.stringify(here)}.`);
   }
   const list = (v) => (Array.isArray(v) ? v : []).map((p) => String(p).trim().replace(/^\.\//, '').replace(/\/+$/, '')).filter(Boolean);
   let before = [];

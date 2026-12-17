@@ -39,7 +39,7 @@ tests/<module>.rs         the builder's tests (unit tests may also sit in `#[cfg
 acceptance/
   Cargo.toml              package `acceptance`, publish = false; depends on the app by path
   src/lib.rs              the AC tests' helpers: drive `app()` as an HTTP client would
-  tests/<feature>_<name>.rs   one AC test each (cargo finds only files directly in tests/); only fw runs them
+  tests/<feature>_<name>.rs   one AC test each (cargo finds only files directly in tests/); only acproof runs them
 .env.example              every variable config.rs reads, with a safe local value
 .gitignore                /target, .env
 ```
@@ -74,11 +74,11 @@ assertion; 101 for a test that does not build or a target that is missing; 4 whe
   test accounts listed; stop with Ctrl-C or SIGINT to the `cargo run` process (PostgreSQL: `docker compose down`).
 - Limits: third-party services with no local stand-in; ACs that need them are Type: manual. The root `Cargo.toml`,
   `.config/nextest.toml` and a `.cargo/config.toml` (target runner, env) are app-side files an AC run reads;
-  `fw check` lists a change to them (`watchPaths`).
+  `acproof check` lists a change to them (`watchPaths`).
 
 ## CI
 
-In `ci.fw.yml`: the runner's rustup installs the toolchain `rust-toolchain.toml` names on the first cargo command;
+In `ci.acproof.yml`: the runner's rustup installs the toolchain `rust-toolchain.toml` names on the first cargo command;
 `taiki-e/install-action` with `tool: cargo-nextest`. One job: the AC tests call the app in-process.
 
 Proven with Rust 1.100.0, axum 0.8.9, tokio 1.54, cargo-nextest 0.9.154 (2026-12-17), CI on GitHub Actions `ubuntu-latest`.

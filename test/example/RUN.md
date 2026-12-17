@@ -1,7 +1,7 @@
 # Example run: orders-api
 
 Written by `node test/example/build.mjs`: a small Node HTTP API built feature by feature with the workflow. Every
-fw output below is real. The script plays three roles, named above each command: the **agent** (its files are fixed
+acproof output below is real. The script plays three roles, named above each command: the **agent** (its files are fixed
 text in the script), the **human** (approve, sign-off, merge) and the **evaluator** (its verdicts are fixed text in
 the script; in Claude Code the evaluator agent writes them after driving the API). The finished project is in
 [orders-api/](orders-api/).
@@ -13,45 +13,45 @@ An empty Node project (package.json only). The agent sets the workflow up.
 _agent:_
 
 ```console
-$ fw init
+$ acproof init
 Created:
-  .feature-workflow/config.json
+  .acproof/config.json
   docs/features/PLAN.md
   docs/features/REFERENCES.md
-  .github/workflows/ci.fw.yml
+  .github/workflows/ci.acproof.yml
 
 Next:
-  1. Put your build, lint and unit test commands in "gates" in .feature-workflow/config.json, and the folders holding the tests in "testRoots".
-  2. Fill docs/features/REFERENCES.md (how to build and exercise the product). Screens, a design system: fw ext list.
-  3. Fill the TODO in .github/workflows/ci.fw.yml (what the gates and AC tests need), set --rerun and --regression to the AC types
+  1. Put your build, lint and unit test commands in "gates" in .acproof/config.json, and the folders holding the tests in "testRoots".
+  2. Fill docs/features/REFERENCES.md (how to build and exercise the product). Screens, a design system: acproof ext list.
+  3. Fill the TODO in .github/workflows/ci.acproof.yml (what the gates and AC tests need), set --rerun and --regression to the AC types
      CI can run, and make it a required check. With CI of your own, move its steps there instead:
-     fw check --rerun <types> --regression <types>, with the full git history (fetch-depth: 0);
-     install: npm install -g github:ahmetatar/feature-workflow, then what fw ext packages names.
+     acproof check --rerun <types> --regression <types>, with the full git history (fetch-depth: 0);
+     install: npm install -g acproof, then what acproof ext packages names.
 [exit 0]
 ```
 
-_agent writes:_ `.feature-workflow/config.json`
+_agent writes:_ `.acproof/config.json`
 
 _agent:_
 
 ```console
-$ git add -A && git commit -qm "Set up the feature workflow" && git log --oneline -1
-9a1806e Set up the feature workflow
+$ git add -A && git commit -qm "Set up acproof" && git log --oneline -1
+166ab8e Set up acproof
 ```
 
 ## 2. Plan
 
-The agent writes PLAN.md from what the human asked for; fw derives the build order.
+The agent writes PLAN.md from what the human asked for; acproof derives the build order.
 
 _agent writes:_ `docs/features/PLAN.md`
 
 _agent:_
 
 ```console
-$ fw plan
-#  FEATURE       STATE    DEPENDS ON
-1  orders        no-spec  —
-2  create-order  no-spec  orders
+$ acproof plan
+#  PHASE  FEATURE       STATE    DEPENDS ON
+1  0      orders        no-spec  —
+2  1      create-order  no-spec  orders
 [exit 0]
 ```
 
@@ -59,15 +59,15 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Plan: orders, create-order" && git log --oneline -1
-2b8de65 Plan: orders, create-order
+1364ba5 Plan: orders, create-order
 ```
 
 _agent:_
 
 ```console
-$ fw next
+$ acproof next
 FEATURE  STATE    NEXT
-orders   no-spec  write the spec: fw new orders, then the spec skill
+orders   no-spec  write the spec: acproof new orders, then the spec skill
 [exit 0]
 ```
 
@@ -78,10 +78,10 @@ On its own branch: the spec, with its ACs, and one test per AC, written before t
 _agent:_
 
 ```console
-$ fw new orders
+$ acproof new orders
 Created from the base and switched to feature/orders.
 Created docs/features/orders/spec.md, docs/features/orders/tasks.md and docs/features/orders/progress.md.
-Fill the spec (its format: fw card spec) and write the AC tests, then: fw lint orders
+Fill the spec (its format: acproof card spec) and write the AC tests, then: acproof lint orders
 [exit 0]
 ```
 
@@ -90,22 +90,22 @@ _agent writes:_ `docs/features/orders/spec.md`, `docs/features/orders/tasks.md`,
 _agent:_
 
 ```console
-$ fw lint orders
+$ acproof lint orders
 Clean (1 feature).
 [exit 0]
 ```
 
 ## orders: approve
 
-The human reads the spec and approves it. fw runs every AC test: each must fail before the code exists. Then the spec and tests are locked.
+The human reads the spec and approves it. acproof runs every AC test: each must fail before the code exists. Then the spec and tests are locked.
 
-_human (in Claude Code: /feature-workflow:approve):_
+_human (in Claude Code: /acproof:approve):_
 
 ```console
-$ fw approve orders
+$ acproof approve orders
 Running AC-01: node --test tests/acceptance/orders/find.test.js
     …
-    ✖ tests/acceptance/orders/find.test.js (49.889625ms)
+    ✖ tests/acceptance/orders/find.test.js (47.089333ms)
     ℹ tests 1
     ℹ suites 0
     ℹ pass 0
@@ -113,18 +113,18 @@ Running AC-01: node --test tests/acceptance/orders/find.test.js
     ℹ cancelled 0
     ℹ skipped 0
     ℹ todo 0
-    ℹ duration_ms 54.11575
+    ℹ duration_ms 51.459292
     
     ✖ failing tests:
     
     test at tests/acceptance/orders/find.test.js:1:1
-    ✖ tests/acceptance/orders/find.test.js (49.889625ms)
+    ✖ tests/acceptance/orders/find.test.js (47.089333ms)
       'test failed'
 → exit 1
 
 Running AC-02: node --test tests/acceptance/orders/not-found.test.js
     …
-    ✖ tests/acceptance/orders/not-found.test.js (47.569042ms)
+    ✖ tests/acceptance/orders/not-found.test.js (54.900459ms)
     ℹ tests 1
     ℹ suites 0
     ℹ pass 0
@@ -132,18 +132,18 @@ Running AC-02: node --test tests/acceptance/orders/not-found.test.js
     ℹ cancelled 0
     ℹ skipped 0
     ℹ todo 0
-    ℹ duration_ms 52.425708
+    ℹ duration_ms 59.430875
     
     ✖ failing tests:
     
     test at tests/acceptance/orders/not-found.test.js:1:1
-    ✖ tests/acceptance/orders/not-found.test.js (47.569042ms)
+    ✖ tests/acceptance/orders/not-found.test.js (54.900459ms)
       'test failed'
 → exit 1
 
   gate  ok    node --test "tests/*.test.js"
 Approved orders: 3 files locked in docs/features/orders/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in 3c33e6b9f5a2.
+Committed the spec, lock.json and the test roots as approved in fd2466f9548d.
 [exit 0]
 ```
 
@@ -154,10 +154,10 @@ The agent writes the code until the locked tests pass, then commits.
 _agent:_
 
 ```console
-$ fw start orders
+$ acproof start orders
 On feature/orders.
 orders: APPROVED
-Next: implement, then fw verify orders
+Next: implement, then acproof verify orders
 [exit 0]
 ```
 
@@ -167,13 +167,13 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: implement" && git log --oneline -1
-08c9f7c orders: implement
+c99096d orders: implement
 ```
 
 _agent:_
 
 ```console
-$ fw gates orders
+$ acproof gates orders
   gate  ok    node --test "tests/*.test.js"
   orders has no report yet: no AC tests to re-run.
 All passed.
@@ -182,13 +182,13 @@ All passed.
 
 ## orders: verify
 
-fw runs the gates and every AC test on this commit and writes the report. Exit 1: the evaluator has not judged yet.
+acproof runs the gates and every AC test on this commit and writes the report. Exit 1: the evaluator has not judged yet.
 
 _agent:_
 
 ```console
-$ fw verify orders
-Verifying orders at 08c9f7c5f118
+$ acproof verify orders
+Verifying orders at c99096d02ee9
   gate  ok    node --test "tests/*.test.js"
   test  ok    AC-01  node --test tests/acceptance/orders/find.test.js
   test  ok    AC-02  node --test tests/acceptance/orders/not-found.test.js
@@ -198,7 +198,7 @@ Verifying orders at 08c9f7c5f118
 orders: unevaluated
   - the tests pass; the evaluator has not judged the ACs yet
 Report: docs/features/orders/report.md.
-Next: start the feature-workflow:evaluator agent with "Evaluate orders". Do not judge it yourself.
+Next: start the acproof:evaluator agent with "Evaluate orders". Do not judge it yourself.
 Not done: unevaluated.
 [exit 1]
 ```
@@ -206,7 +206,7 @@ Not done: unevaluated.
 _evaluator (in Claude Code: the evaluator agent, after driving the API):_
 
 ```console
-$ fw judge orders <<'EOF'
+$ acproof judge orders <<'EOF'
 {
   "verdicts": [
     {
@@ -232,7 +232,7 @@ orders: done
 _agent:_
 
 ```console
-$ fw status orders
+$ acproof status orders
 orders: DONE
 [exit 0]
 ```
@@ -242,7 +242,7 @@ _agent writes:_ `docs/features/orders/tasks.md`, `docs/features/orders/progress.
 _agent:_
 
 ```console
-$ fw lint orders
+$ acproof lint orders
 Clean (1 feature).
 [exit 0]
 ```
@@ -251,23 +251,23 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: verified" && git log --oneline -1
-f5135de orders: verified
+0b9a9e2 orders: verified
 ```
 
 ## orders: CI and merge
 
-CI runs fw check on the PR; the human reviews and merges.
+CI runs acproof check on the PR; the human reviews and merges.
 
 _CI:_
 
 ```console
-$ fw check
+$ acproof check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - orders: docs/features/orders/lock.json changed in 3c33e6b9f5a2 "Approve orders" together with code
-fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
+  - orders: docs/features/orders/lock.json changed in fd2466f9548d "Approve orders" together with code
+acproof check: no .acproof/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - orders: committed in f5135de56cfe, for code 08c9f7c5f118: AC-01 pass, AC-02 pass
-fw check: 1 locked feature intact.
+  - orders: committed in 0b9a9e2a8e24, for code c99096d02ee9: AC-01 pass, AC-02 pass
+acproof check: 1 locked feature intact.
 [exit 0]
 ```
 
@@ -275,16 +275,16 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/orders -m "Merge feature/orders" && git log --oneline -1
-35fea29 Merge feature/orders
+0bfb298 Merge feature/orders
 ```
 
 _agent:_
 
 ```console
-$ fw plan
-#  FEATURE       STATE    DEPENDS ON
-1  orders        done     —
-2  create-order  no-spec  orders
+$ acproof plan
+#  PHASE  FEATURE       STATE    DEPENDS ON
+1  0      orders        done     —
+2  1      create-order  no-spec  orders
 [exit 0]
 ```
 
@@ -295,10 +295,10 @@ On its own branch: the spec, with its ACs, and one test per AC, written before t
 _agent:_
 
 ```console
-$ fw new create-order
+$ acproof new create-order
 Created from the base and switched to feature/create-order.
 Created docs/features/create-order/spec.md, docs/features/create-order/tasks.md and docs/features/create-order/progress.md.
-Fill the spec (its format: fw card spec) and write the AC tests, then: fw lint create-order
+Fill the spec (its format: acproof card spec) and write the AC tests, then: acproof lint create-order
 [exit 0]
 ```
 
@@ -307,19 +307,19 @@ _agent writes:_ `docs/features/create-order/spec.md`, `docs/features/create-orde
 _agent:_
 
 ```console
-$ fw lint create-order
+$ acproof lint create-order
 Clean (1 feature).
 [exit 0]
 ```
 
 ## create-order: approve
 
-The human reads the spec and approves it. fw runs every AC test: each must fail before the code exists. Then the spec and tests are locked.
+The human reads the spec and approves it. acproof runs every AC test: each must fail before the code exists. Then the spec and tests are locked.
 
-_human (in Claude Code: /feature-workflow:approve):_
+_human (in Claude Code: /acproof:approve):_
 
 ```console
-$ fw approve create-order
+$ acproof approve create-order
 Running AC-01: node --test tests/acceptance/create-order/create.test.js
     …
       AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
@@ -360,7 +360,7 @@ Running AC-02: node --test tests/acceptance/create-order/invalid.test.js
 
   gate  ok    node --test "tests/*.test.js"
 Approved create-order: 3 files locked in docs/features/create-order/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in 7d6ba5e74b22.
+Committed the spec, lock.json and the test roots as approved in ef7c6c624cad.
 [exit 0]
 ```
 
@@ -371,10 +371,10 @@ The agent writes the code until the locked tests pass, then commits.
 _agent:_
 
 ```console
-$ fw start create-order
+$ acproof start create-order
 On feature/create-order.
 create-order: APPROVED
-Next: implement, then fw verify create-order
+Next: implement, then acproof verify create-order
 [exit 0]
 ```
 
@@ -384,13 +384,13 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: implement" && git log --oneline -1
-9ea3b4e create-order: implement
+58dce35 create-order: implement
 ```
 
 _agent:_
 
 ```console
-$ fw gates create-order
+$ acproof gates create-order
   gate  ok    node --test "tests/*.test.js"
   create-order has no report yet: no AC tests to re-run.
   regr  ok    orders AC-01  node --test tests/acceptance/orders/find.test.js
@@ -401,13 +401,13 @@ All passed.
 
 ## create-order: verify
 
-fw runs the gates and every AC test on this commit and writes the report. Exit 1: the evaluator has not judged yet.
+acproof runs the gates and every AC test on this commit and writes the report. Exit 1: the evaluator has not judged yet.
 
 _agent:_
 
 ```console
-$ fw verify create-order
-Verifying create-order at 9ea3b4e6c7a9
+$ acproof verify create-order
+Verifying create-order at 58dce35d9790
   gate  ok    node --test "tests/*.test.js"
   test  ok    AC-01  node --test tests/acceptance/create-order/create.test.js
   test  ok    AC-02  node --test tests/acceptance/create-order/invalid.test.js
@@ -420,7 +420,7 @@ Verifying create-order at 9ea3b4e6c7a9
 create-order: unevaluated
   - the tests pass; the evaluator has not judged the ACs yet
 Report: docs/features/create-order/report.md.
-Next: start the feature-workflow:evaluator agent with "Evaluate create-order". Do not judge it yourself.
+Next: start the acproof:evaluator agent with "Evaluate create-order". Do not judge it yourself.
 Not done: unevaluated.
 [exit 1]
 ```
@@ -428,7 +428,7 @@ Not done: unevaluated.
 _evaluator (in Claude Code: the evaluator agent, after driving the API):_
 
 ```console
-$ fw judge create-order <<'EOF'
+$ acproof judge create-order <<'EOF'
 {
   "verdicts": [
     {
@@ -462,25 +462,25 @@ Not done: needs-human.
 _agent:_
 
 ```console
-$ fw status create-order
+$ acproof status create-order
 create-order: NEEDS-HUMAN
   - AC-03: The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.
-Next: human: check the listed ACs, then fw signoff create-order <AC>
+Next: human: check the listed ACs, then acproof signoff create-order <AC>
 [exit 2]
 ```
 
-_human (in Claude Code: /feature-workflow:signoff):_
+_human (in Claude Code: /acproof:signoff):_
 
 ```console
-$ fw signoff create-order AC-03 --note "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
-Signed off create-order AC-03 in 38857f633f9e. create-order: done
+$ acproof signoff create-order AC-03 --note "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
+Signed off create-order AC-03 in d4eba703ea90. create-order: done
 [exit 0]
 ```
 
 _agent:_
 
 ```console
-$ fw status create-order
+$ acproof status create-order
 create-order: DONE
 [exit 0]
 ```
@@ -490,7 +490,7 @@ _agent writes:_ `docs/features/create-order/tasks.md`, `docs/features/create-ord
 _agent:_
 
 ```console
-$ fw lint create-order
+$ acproof lint create-order
 Clean (1 feature).
 [exit 0]
 ```
@@ -499,23 +499,23 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: verified" && git log --oneline -1
-17f7ace create-order: verified
+c3f2894 create-order: verified
 ```
 
 ## create-order: CI and merge
 
-CI runs fw check on the PR; the human reviews and merges.
+CI runs acproof check on the PR; the human reviews and merges.
 
 _CI:_
 
 ```console
-$ fw check
+$ acproof check
 Approvals in this branch (confirm each was a human's; review them in the PR):
-  - create-order: docs/features/create-order/lock.json changed in 7d6ba5e74b22 "Approve create-order"
-fw check: no .feature-workflow/allowed_signers on main, so approvals are not checked for signatures.
+  - create-order: docs/features/create-order/lock.json changed in ef7c6c624cad "Approve create-order"
+acproof check: no .acproof/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - create-order: committed in 38857f633f9e, for code 9ea3b4e6c7a9: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
-fw check: 2 locked features intact.
+  - create-order: committed in d4eba703ea90, for code 58dce35d9790: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
+acproof check: 2 locked features intact.
 [exit 0]
 ```
 
@@ -523,16 +523,16 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/create-order -m "Merge feature/create-order" && git log --oneline -1
-206a19f Merge feature/create-order
+69b57f6 Merge feature/create-order
 ```
 
 _agent:_
 
 ```console
-$ fw plan
-#  FEATURE       STATE  DEPENDS ON
-1  orders        done   —
-2  create-order  done   orders
+$ acproof plan
+#  PHASE  FEATURE       STATE  DEPENDS ON
+1  0      orders        done   —
+2  1      create-order  done   orders
 [exit 0]
 ```
 

@@ -47,7 +47,7 @@ describe('plan', () => {
 });
 
 describe('spec', () => {
-  it('takes the ACs as fw uses them, and an AC that did not read as far as it read', () => {
+  it('takes the ACs as acproof uses them, and an AC that did not read as far as it read', () => {
     const spec = parseSpec('# T\n\n## Acceptance criteria\n\n### `AC-01` Finds it\n\n- **Type:** `unit`\n- **Tests:** `t/a.js`\n- **Run:** `node t/a.js`\n\n**Given** a\n\n**When** b\n\n**Then** c\n\n### `AC-02` Typo\n\n- **Type:** `unti`\n\n**Given** a\n\n**When** b\n\n**Then** c\n');
     assert.equal(spec.title, 'T');
     assert.deepEqual(spec.acs, [
@@ -64,8 +64,8 @@ describe('spec', () => {
       'missing a **When** step',
     ]);
     assert.deepEqual(acProblems({ Type: 'e2e', body: steps }), [
-      'a test fw runs needs **Tests:** with its test file(s) (or Type `manual`)',
-      "a test fw runs needs **Run:** with the command that runs only this AC's tests",
+      'a test acproof runs needs **Tests:** with its test file(s) (or Type `manual`)',
+      "a test acproof runs needs **Run:** with the command that runs only this AC's tests",
     ]);
     assert.deepEqual(acProblems({ Type: 'manual', body: [['When', 'b']] }), ['missing a **Given** step', 'missing a **Then** step']);
   });

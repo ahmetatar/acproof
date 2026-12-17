@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { EXIT, FwError, UsageError, bullets, print, renderTemplate } from '../lib/core.js';
+import { EXIT, AcproofError, UsageError, bullets, print, renderTemplate } from '../lib/core.js';
 import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature } from '../lib/git.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
 import { atRef, openPhaseRun, phaseArg, phaseStates } from '../lib/phase.js';
@@ -8,20 +8,20 @@ import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
 /**
  * Commands that set things up:
- *   fw init   the workflow in a repository
- *   fw new    a feature's branch and files
- *   fw start  a feature's branch, and what the feature needs next
+ *   acproof init   the workflow in a repository
+ *   acproof new    a feature's branch and files
+ *   acproof start  a feature's branch, and what the feature needs next
  */
 
-// ── fw init ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof init ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw init: creates config.json, PLAN.md, REFERENCES.md and the CI job; safe to run again. */
+/** acproof init: creates config.json, PLAN.md, REFERENCES.md and the CI job; safe to run again. */
 export const init = {
   name: 'init',
   summary: 'Set the workflow up in this repository',
-  usage: 'fw init [--base <branch>] [--features-dir <dir>]',
+  usage: 'acproof init [--base <branch>] [--features-dir <dir>]',
   description: [
-    `Creates ${CONFIG_FILE}, <features-dir>/PLAN.md, <features-dir>/REFERENCES.md and .github/workflows/ci.fw.yml (a GitHub Actions job running fw check).`,
+    `Creates ${CONFIG_FILE}, <features-dir>/PLAN.md, <features-dir>/REFERENCES.md and .github/workflows/ci.acproof.yml (a GitHub Actions job running acproof check).`,
     'Existing files are left alone, so it is safe to run again.',
     'Without --base the base is the checked-out branch (unless it is a feature branch), else main.',
     'In a repository with no commits yet it commits the files it created, so feature branches have a base to start from.',
@@ -32,7 +32,7 @@ export const init = {
   },
   run({ values, cwd }) {
     const root = repoRoot(cwd);
-    if (!root) throw new FwError('not inside a git repository.');
+    if (!root) throw new AcproofError('not inside a git repository.');
 
     const configAbs = join(root, CONFIG_FILE);
     let featuresDir = values['features-dir'] || DEFAULT_CONFIG.featuresDir;
@@ -64,9 +64,9 @@ export const init = {
       created.push(rel);
     }
 
-    const ci = '.github/workflows/ci.fw.yml';
+    const ci = '.github/workflows/ci.acproof.yml';
     if (!existsSync(join(root, ci))) {
-      write(join(root, ci), renderTemplate('ci.fw.yml'));
+      write(join(root, ci), renderTemplate('ci.acproof.yml'));
       created.push(ci);
     }
 
@@ -76,11 +76,11 @@ export const init = {
       '',
       'Next:',
       `  1. Put your build, lint and unit test commands in "gates" in ${CONFIG_FILE}, and the folders holding the tests in "testRoots".`,
-      `  2. Fill ${featuresDir}/REFERENCES.md (how to build and exercise the product). Screens, a design system: fw ext list.`,
+      `  2. Fill ${featuresDir}/REFERENCES.md (how to build and exercise the product). Screens, a design system: acproof ext list.`,
       `  3. Fill the TODO in ${ci} (what the gates and AC tests need), set --rerun and --regression to the AC types`,
       '     CI can run, and make it a required check. With CI of your own, move its steps there instead:',
-      '     fw check --rerun <types> --regression <types>, with the full git history (fetch-depth: 0);',
-      '     install: npm install -g github:ahmetatar/feature-workflow, then what fw ext packages names.',
+      '     acproof check --rerun <types> --regression <types>, with the full git history (fetch-depth: 0);',
+      '     install: npm install -g acproof, then what acproof ext packages names.',
     );
     return EXIT.OK;
   },
@@ -96,7 +96,7 @@ function defaultBase(root) {
 function firstCommit(root, files) {
   try {
     git(['add', '--', ...files], root);
-    git(['commit', '-q', '-m', 'Set up the feature workflow', '--', ...files], root);
+    git(['commit', '-q', '-m', 'Set up acproof', '--', ...files], root);
     print(`Committed them as the first commit on ${currentBranch(root)}.`);
   } catch (e) {
     print(`No commits yet and the first commit failed (${e.message}). Commit these files yourself before starting a feature.`);
@@ -109,21 +109,21 @@ function write(abs, content) {
   writeFileSync(abs, content);
 }
 
-/** --ignore-deps of fw new and fw start (baseCheck). */
+/** --ignore-deps of acproof new and acproof start (baseCheck). */
 const IGNORE_DEPS = { type: 'boolean', description: 'create the branch even though a feature it depends on is not done on the base (the human\'s call)' };
 
-// ── fw new ───────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof new ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw new <id>: switches to the feature's branch and creates spec.md, tasks.md and progress.md from the templates. */
+/** acproof new <id>: switches to the feature's branch and creates spec.md, tasks.md and progress.md from the templates. */
 export const newFeature = {
   name: 'new',
   summary: 'Switch to the feature branch and create spec.md, tasks.md and progress.md',
-  usage: 'fw new <id> [--title <title>] [--ignore-deps]',
+  usage: 'acproof new <id> [--title <title>] [--ignore-deps]',
   description: [
     'With a PLAN.md, the id must be a feature in it; the title comes from the plan.',
-    'First switches to the feature\'s branch, feature/<id>, creating it from the base (as fw start):',
+    'First switches to the feature\'s branch, feature/<id>, creating it from the base (as acproof start):',
     'the spec, the build and the PR share that branch.',
-    'It is not created while a feature it depends on is not done on the base (exit 2): see fw start.',
+    'It is not created while a feature it depends on is not done on the base (exit 2): see acproof start.',
   ],
   options: {
     title: { type: 'string', description: 'feature title (default: from the plan, else the id)' },
@@ -135,16 +135,16 @@ export const newFeature = {
 
     const plan = loadPlan(project);
     const planned = plan?.features.find((f) => f.id === id);
-    if (plan && !planned) throw new FwError(`${id} is not in ${project.planPath}. Add it to the plan first.`);
+    if (plan && !planned) throw new AcproofError(`${id} is not in ${project.planPath}. Add it to the plan first.`);
 
     const f = project.feature(id);
-    if (project.exists(f.spec)) throw new FwError(`${f.spec} already exists.`);
+    if (project.exists(f.spec)) throw new AcproofError(`${f.spec} already exists.`);
 
     const base = baseCheck(project, plan, id, values['ignore-deps']);
     if (base.blocked) return EXIT.NEEDS_HUMAN;
     const { branch, action } = switchToFeature(project, id);
     print(`${BRANCH_ACTION[action]} ${branch}.`);
-    if (project.exists(f.spec)) throw new FwError(`${f.spec} already exists on ${branch}.`);
+    if (project.exists(f.spec)) throw new AcproofError(`${f.spec} already exists on ${branch}.`);
 
     // The scope goes into a comment in the template: a `-->` in it would end the comment early.
     const vars = { id, title: values.title || planned?.title || id, scope: (planned?.scope || '').replaceAll('-->', '-- >') };
@@ -154,7 +154,7 @@ export const newFeature = {
       if (!project.exists(rel)) writeFileSync(project.abs(rel), renderTemplate(`feature/${name}`, vars));
     }
 
-    print(`Created ${f.spec}, ${f.tasks} and ${f.progress}.`, `Fill the spec (its format: fw card spec) and write the AC tests, then: fw lint ${id}`);
+    print(`Created ${f.spec}, ${f.tasks} and ${f.progress}.`, `Fill the spec (its format: acproof card spec) and write the AC tests, then: acproof lint ${id}`);
     print(...dependencyNote(project, plan, id), ...base.notes);
     return EXIT.OK;
   },
@@ -162,7 +162,7 @@ export const newFeature = {
 
 /**
  * A note when the plan says `id` depends on features that are not done: nothing stops working on it, but the plan's
- * order is the human's, and fw next lists what is ready.
+ * order is the human's, and acproof next lists what is ready.
  * @returns {string[]} empty when every dependency is done
  */
 function dependencyNote(project, plan, id) {
@@ -171,7 +171,7 @@ function dependencyNote(project, plan, id) {
   if (!open.length) return [];
   return [
     `Note: ${id} depends on ${open.map(([d, state]) => `${d} (${state})`).join(', ')}, not done yet (${project.planPath}).`,
-    'Build those first (fw next lists what is ready), unless the human asked for this one now.',
+    'Build those first (acproof next lists what is ready), unless the human asked for this one now.',
   ];
 }
 
@@ -201,13 +201,13 @@ function baseCheck(project, plan, id, ignoreDeps) {
 
   print(
     `${id} depends on ${open.map(([d, state]) => `${d} (${state} on ${base})`).join(', ')}: ${branch} would start from ${base} without ${open.length === 1 ? 'it' : 'them'}, so it is not created.`,
-    pull ?? `Merge ${open.length === 1 ? 'its PR' : 'their PRs'} into ${base} and update the local ${base} (git pull on ${base}), or build ${open.length === 1 ? 'it' : 'them'} first (fw next lists what is ready).`,
+    pull ?? `Merge ${open.length === 1 ? 'its PR' : 'their PRs'} into ${base} and update the local ${base} (git pull on ${base}), or build ${open.length === 1 ? 'it' : 'them'} first (acproof next lists what is ready).`,
     `Then run this again. To create it anyway (the human's call): --ignore-deps.`,
   );
   return { blocked: true, notes: [] };
 }
 
-/** fw start --phase <n>: opens the phase run and switches to its first feature the agent can move on. */
+/** acproof start --phase <n>: opens the phase run and switches to its first feature the agent can move on. */
 function startPhase(project, n) {
   const rows = phaseStates(project, n);
   const next = rows.find((r) => exitCodeFor(r.state) === EXIT.NOT_DONE);
@@ -230,22 +230,22 @@ function startPhase(project, n) {
   return EXIT.OK;
 }
 
-// ── fw start ─────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof start ────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw start <id>: switches to the feature's branch (creating it from the base) and prints its state. */
+/** acproof start <id>: switches to the feature's branch (creating it from the base) and prints its state. */
 export const start = {
   name: 'start',
   summary: "Switch to a feature's branch (creating it from the base) and say what it needs; --phase: build a phase",
-  usage: 'fw start <id> [--ignore-deps] | fw start --phase <n>',
+  usage: 'acproof start <id> [--ignore-deps] | acproof start --phase <n>',
   description: [
     'One feature is built on one branch, feature/<id> (featureBranch in config.json): the spec, the',
     'build and the PR share it, and the Stop hook keeps the agent working only there.',
-    'Switches to it, or creates it from the base branch. fw new does the same for a new feature.',
+    'Switches to it, or creates it from the base branch. acproof new does the same for a new feature.',
     'Uncommitted changes come along, as with git switch; git refuses when they would be overwritten.',
     'A missing branch is not created while a feature it depends on (PLAN.md) is not done on the base:',
     'the new branch would not have it. Exits 2 then: merge its PR and pull the base, or --ignore-deps.',
     'With --phase <n>: starts a phase run. Switches to the first feature of the phase the agent can',
-    'move on (fw status --phase <n>); once a feature lets the agent stop, the Stop hook sends it on to',
+    'move on (acproof status --phase <n>); once a feature lets the agent stop, the Stop hook sends it on to',
     'the next, until none is left, nothing changed since the last move, or maxIterations moves.',
     'Exits 2 when no feature of the phase can be moved on by the agent (each is done or waits on a human).',
   ],
@@ -262,7 +262,7 @@ export const start = {
     }
     const id = requireFeatureId(positionals, this.usage);
     const planned = loadPlan(project)?.features.some((f) => f.id === id);
-    if (!planned && !project.featureIds().includes(id)) throw new FwError(`${id} is neither in ${project.planPath} nor a feature with a spec.`);
+    if (!planned && !project.featureIds().includes(id)) throw new AcproofError(`${id} is neither in ${project.planPath} nor a feature with a spec.`);
 
     const base = baseCheck(project, loadPlan(project), id, values['ignore-deps']);
     if (base.blocked) return EXIT.NEEDS_HUMAN;

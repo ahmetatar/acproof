@@ -1,6 +1,6 @@
 {
-  "name": "feature-workflow",
-  "version": "6.4.0",
+  "name": "acproof",
+  "version": "1.0.0",
   "description": "Plan, spec, implement and verify features with an AI agent that never grades its own work.",
   "keywords": [
     "claude-code",
@@ -10,18 +10,17 @@
     "spec-driven-development",
     "testing"
   ],
-  "homepage": "https://github.com/ahmetatar/feature-workflow#readme",
-  "bugs": "https://github.com/ahmetatar/feature-workflow/issues",
+  "homepage": "https://github.com/ahmetatar/acproof#readme",
+  "bugs": "https://github.com/ahmetatar/acproof/issues",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/ahmetatar/feature-workflow.git"
+    "url": "git+https://github.com/ahmetatar/acproof.git"
   },
   "license": "MIT",
   "author": "Ahmet Atar",
   "type": "module",
   "bin": {
-    "fw": "bin/fw.js",
-    "feature-workflow": "bin/fw.js"
+    "acproof": "bin/acproof.js"
   },
   "files": [
     "bin",
@@ -35,5 +34,7 @@
   "engines": {
     "node": ">=20"
   },
-  "private": true
+  "publishConfig": {
+    "access": "public"
+  }
 }

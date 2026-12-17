@@ -1,0 +1,41 @@
+# acproof check, written by `acproof init`. Make "acproof check" a required check on the base branch.
+# A project with its own CI can move these steps into it and delete this file. When the done features' AC tests
+# take too long for one job, split them: acproof's docs/reference.md, "Parallel CI parts".
+name: acproof check
+
+on:
+  pull_request:
+
+# a new push to the pull request cancels the run for the commit before it: only the head commit's result counts
+concurrency:
+  group: acproof-check-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  acproof-check:
+    name: acproof check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # acproof check reads the approvals in the branch's history
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install the acproof CLI
+        run: npm install -g acproof
+
+      # the extensions config.json turns on, each at its version, next to acproof (acproof ext packages); none: nothing to install
+      - name: Install the acproof extensions
+        run: specs=$(acproof ext packages) && if [ -n "$specs" ]; then npm install -g $specs; fi
+
+      # TODO: install what the gates and AC tests need (toolchain, dependencies),
+      # the same as your normal CI: e.g. `npm ci`, `pip install -r requirements.txt`.
+      - name: Install what the gates and AC tests need
+        run: echo "Fill in the install steps in .github/workflows/ci.acproof.yml" && exit 1
+
+      # Keep the types CI can run: `all`, or e.g. `integration,unit` when CI cannot drive the app.
+      - name: acproof check
+        run: acproof check --base "origin/${{ github.base_ref }}" --rerun all --regression all

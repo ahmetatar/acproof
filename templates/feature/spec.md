@@ -1,6 +1,6 @@
 # {{title}}
 
-<!-- The format: fw card spec. Once approved (fw approve), this file and every AC test are locked. -->
+<!-- The format: acproof card spec. Once approved (acproof approve), this file and every AC test are locked. -->
 
 ## Goal
 

@@ -40,7 +40,7 @@ tests/
   conftest.py             fixtures shared by both kinds of test (the TestClient); fails a run with a skipped test
   helpers/                helpers and fixtures
   unit/test_<module>.py   the builder's tests
-  acceptance/<feature>/test_<name>.py   one AC test each; only fw runs them
+  acceptance/<feature>/test_<name>.py   one AC test each; only acproof runs them
 pyproject.toml            the app, its dependencies, `[tool.mypy] strict = true`
 .python-version
 .env.example              every variable config.py reads, with a safe local value
@@ -107,7 +107,7 @@ file holds no test.
 
 ## CI
 
-In `ci.fw.yml`: `astral-sh/setup-uv`, then `uv sync --locked` (uv installs the Python `.python-version` names). One
+In `ci.acproof.yml`: `astral-sh/setup-uv`, then `uv sync --locked` (uv installs the Python `.python-version` names). One
 job: the AC tests call the app in-process.
 
 Proven with Python 3.14.0, uv 0.9.11, FastAPI 0.168, pytest 9.2, ruff 0.17, mypy 2.5 (2026-12-17), CI on GitHub Actions `ubuntu-latest`.

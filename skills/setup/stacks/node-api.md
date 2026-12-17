@@ -38,9 +38,9 @@ src/
   shared/                 error handler, helpers used by more than one module
 test/
   <name>.test.ts          the builder's tests for one module (imports src/app.ts, never a test helper from src/)
-  acceptance/<feature>/   the feature's AC tests, one file per AC; only fw runs them, never `npm test`
+  acceptance/<feature>/   the feature's AC tests, one file per AC; only acproof runs them, never `npm test`
   helpers/                test helpers and fixtures, shared by both
-  run-ac.ts               runs AC test files (below); fw's Run calls it
+  run-ac.ts               runs AC test files (below); acproof's Run calls it
 package.json
 tsconfig.json             "exclude": ["test/acceptance"]: an AC test may use code the feature has not built yet
 eslint.config.js
@@ -70,7 +70,7 @@ a test that does not load, a missing file, a file with no test, and a skipped or
 
 ```ts
 // Runs AC test files and exits 0 only when each one ran a test and every test in it passed (none skipped or todo).
-// `node --test` exits 0 for a file with no test in it; fw needs an honest exit code.
+// `node --test` exits 0 for a file with no test in it; acproof needs an honest exit code.
 import { resolve } from 'node:path';
 import { run } from 'node:test';
 import { spec } from 'node:test/reporters';
@@ -94,7 +94,7 @@ stream.on('end', () => {
 stream.compose(spec).pipe(process.stdout);
 ```
 
-The Run calls `node` directly, never through npm, so no `package.json` script or `.npmrc` stands in for it. `npm test` never reaches `test/acceptance/`: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`fw approve` refuses such a gate). fw runs them instead: `fw verify` the feature's own, and with `regression` the integration and unit AC tests of the done features it depends on in `PLAN.md`. Every other done feature's run in CI: `ci.fw.yml` as `fw init` writes it, one job (the tests run in-process, curl against the started app, so they are fast).
+The Run calls `node` directly, never through npm, so no `package.json` script or `.npmrc` stands in for it. `npm test` never reaches `test/acceptance/`: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`acproof approve` refuses such a gate). acproof runs them instead: `acproof verify` the feature's own, and with `regression` the integration and unit AC tests of the done features it depends on in `PLAN.md`. Every other done feature's run in CI: `ci.acproof.yml` as `acproof init` writes it, one job (the tests run in-process, curl against the started app, so they are fast).
 
 ## REFERENCES.md
 
@@ -104,7 +104,7 @@ The Run calls `node` directly, never through npm, so no `package.json` script or
 
 ## CI
 
-In `ci.fw.yml`: `actions/setup-node` with `node-version-file: package.json` (it reads `engines.node`), then `npm ci`.
-One job.
+In `ci.acproof.yml`: `actions/setup-node` with `node-version-file: package.json` (it reads `engines.node`), then
+`npm ci`. One job.
 
 Proven with Node 26.13, TypeScript 6.0, Express 5.3, zod 4.6, ESLint 10.17 (2026-12-17), CI on GitHub Actions `ubuntu-latest`.

@@ -1,43 +1,43 @@
 {
-  "name": "feature-workflow",
-  "description": "The feature-workflow plugin and its extensions.",
+  "name": "acproof",
+  "description": "The acproof plugin and its extensions.",
   "owner": {
     "name": "Ahmet Atar",
     "url": "https://github.com/ahmetatar"
   },
   "plugins": [
     {
-      "name": "feature-workflow",
+      "name": "acproof",
       "description": "Plan, spec, build and independently verify features; the agent never grades its own work.",
       "source": "./",
-      "version": "6.4.0"
-    },
-    {
-      "name": "fw-ui",
-      "description": "Extension: the evaluator starts the app and drives its screens (simulator, browser). In the project: fw ext add ui.",
-      "source": {
-        "source": "github",
-        "repo": "ahmetatar/fw-ui"
-      },
       "version": "1.0.0"
     },
     {
-      "name": "fw-design",
-      "description": "Extension: a design system the human locks, code generated from its tokens, raw values refused. In the project: fw ext add design.",
+      "name": "acproof-ui",
+      "description": "Extension: the evaluator starts the app and drives its screens (simulator, browser). In the project: acproof ext add ui.",
       "source": {
         "source": "github",
-        "repo": "ahmetatar/fw-design"
+        "repo": "ahmetatar/acproof-ui"
       },
-      "version": "1.0.1"
+      "version": "2.0.0"
     },
     {
-      "name": "fw-pr",
-      "description": "Extension: after the push, the agent waits for CI on its pull request, fixes what fails and pushes again, at most a set number of times, then hands it to the human. In the project: fw ext add pr.",
+      "name": "acproof-design",
+      "description": "Extension: a design system the human locks, code generated from its tokens, raw values refused. In the project: acproof ext add design.",
       "source": {
         "source": "github",
-        "repo": "ahmetatar/fw-pr"
+        "repo": "ahmetatar/acproof-design"
       },
-      "version": "1.1.0"
+      "version": "2.0.0"
+    },
+    {
+      "name": "acproof-pr",
+      "description": "Extension: after the push, the agent waits for CI on its pull request, fixes what fails and pushes again, at most a set number of times, then hands it to the human. In the project: acproof ext add pr.",
+      "source": {
+        "source": "github",
+        "repo": "ahmetatar/acproof-pr"
+      },
+      "version": "2.0.0"
     }
   ]
 }

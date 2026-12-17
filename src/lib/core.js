@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 
 /**
  * What every other module uses:
- *   errors     exit codes and the errors fw ends with
+ *   errors     exit codes and the errors acproof ends with
  *   output     console output: stdout for results, stderr for problems
  *   shell      running a command and trimming its output
  *   templates  the plugin's templates/ folder
@@ -23,20 +23,20 @@ export const EXIT = Object.freeze({
 });
 
 /** An error with a message meant for the user, and the exit code to end with. */
-export class FwError extends Error {
+export class AcproofError extends Error {
   /**
    * @param {string} message what went wrong, written for the user
    * @param {number} [code] the exit code (EXIT); NOT_DONE by default
    */
   constructor(message, code = EXIT.NOT_DONE) {
     super(message);
-    this.name = 'FwError';
+    this.name = 'AcproofError';
     this.code = code;
   }
 }
 
 /** A command called the wrong way: ends with EXIT.USAGE. */
-export class UsageError extends FwError {
+export class UsageError extends AcproofError {
   /** @param {string} message what is wrong with the call */
   constructor(message) {
     super(message, EXIT.USAGE);
@@ -97,8 +97,8 @@ const MAX_BUFFER = 64 * 1024 * 1024;
 
 /*
  * A test that starts a server in the background and exits leaves the server holding the output pipe, and spawnSync
- * waits for the pipe: fw would hang until the server stops, which may be never. So the command runs in its own process
- * group under a small runner that ends when `sh` exits, and ends the rest of the group then.
+ * waits for the pipe: acproof would hang until the server stops, which may be never. So the command runs in its own
+ * process group under a small runner that ends when `sh` exits, and ends the rest of the group then.
  */
 const GROUP_RUNNER = `
 const { spawn } = require('node:child_process');

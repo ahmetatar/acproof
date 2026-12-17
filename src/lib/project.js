@@ -1,25 +1,25 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
-import { FwError, UsageError, runShell } from './core.js';
+import { AcproofError, UsageError, runShell } from './core.js';
 import { RUN_TARGET_FIELDS, isUnwritten, lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
 import { enabledExtensions, withHook } from './extensions.js';
 import { repoRoot } from './git.js';
 import { ID_PATTERN, tmd, tmdConfig } from './schemas.js';
 
 /**
- * The project fw works on:
- *   config   .feature-workflow/config.json and its defaults
+ * The project acproof works on:
+ *   config   .acproof/config.json and its defaults
  *   project  the repository root, the feature folders and their files
- *   loading  the plan and a feature's spec, read and checked, with the errors fw stops on
+ *   loading  the plan and a feature's spec, read and checked, with the errors acproof stops on
  */
 
 // ── config ───────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /** The workflow's settings file, relative to the repository root. Its presence means the workflow is set up. */
-export const CONFIG_FILE = '.feature-workflow/config.json';
+export const CONFIG_FILE = '.acproof/config.json';
 
-/** The verdicts a human found wrong, which every later evaluator reads (calibration.js). Only fw overrule writes it. */
-export const CALIBRATION = '.feature-workflow/calibration.json';
+/** The verdicts a human found wrong, which every later evaluator reads (calibration.js). Only acproof overrule writes it. */
+export const CALIBRATION = '.acproof/calibration.json';
 
 /** Every setting config.json can have, with the value it has when config.json leaves it out. */
 export const DEFAULT_CONFIG = Object.freeze({
@@ -27,23 +27,23 @@ export const DEFAULT_CONFIG = Object.freeze({
   featuresDir: 'docs/features',
   /** Project-wide commands every verification runs first (build, lint, unit tests). */
   gates: [],
-  /** Folders (or files) holding the tests and what they rely on: helpers, fixtures, runner config. fw approve records them; fw verify runs the AC tests with them as approved. */
+  /** Folders (or files) holding the tests and what they rely on: helpers, fixtures, runner config. acproof approve records them; acproof verify runs the AC tests with them as approved. */
   testRoots: [],
-  /** The AC types of every done feature that fw verify and fw gates <id> run again, so a feature cannot break an earlier one. [] (default): CI does it, with fw check --regression. */
+  /** The AC types of every done feature that acproof verify and acproof gates <id> run again, so a feature cannot break an earlier one. [] (default): CI does it, with acproof check --regression. */
   regression: [],
-  /** How an AC's Run names each of its test files: `{path}`, `{name}` (the file name), `{stem}` (the file name without its last extension), in the stack's own words (cargo: `--test {stem}`). fw lint holds every Run to it. */
+  /** How an AC's Run names each of its test files: `{path}`, `{name}` (the file name), `{stem}` (the file name without its last extension), in the stack's own words (cargo: `--test {stem}`). acproof lint holds every Run to it. */
   runTarget: '{path}',
-  /** Folders (or files) below the repository root that steer a gate or a Run, such as a runner's config folder (`.cargo`). fw check lists each change to them, as it does the root's files. */
+  /** Folders (or files) below the repository root that steer a gate or a Run, such as a runner's config folder (`.cargo`). acproof check lists each change to them, as it does the root's files. */
   watchPaths: [],
   /** Seconds each gate and AC test may run before it is stopped and counts as failed (exit 124), so a test that hangs cannot hold up an unattended run. 0: no limit. */
   commandTimeout: 600,
   /** One feature per run, on the branch `<featureBranch><id>`. */
   featureBranch: 'feature/',
-  /** Stop hook: on a feature branch the agent may not end its turn while the feature is unfinished. FW_LOOP=0 turns it off for one session. */
+  /** Stop hook: on a feature branch the agent may not end its turn while the feature is unfinished. ACPROOF_LOOP=0 turns it off for one session. */
   loop: true,
   /** The run's cap: how many times the Stop hook sends the agent back on one feature in one session. */
   maxIterations: 10,
-  /** The extensions the project uses (fw ext add), each with its settings: { "<name>": { ... } }. */
+  /** The extensions the project uses (acproof ext add), each with its settings: { "<name>": { ... } }. */
   extensions: {},
 });
 
@@ -53,7 +53,7 @@ function readConfig(root) {
   try {
     raw = JSON.parse(readFileSync(join(root, CONFIG_FILE), 'utf8'));
   } catch (e) {
-    throw new FwError(`${CONFIG_FILE} is not valid JSON: ${e.message}`);
+    throw new AcproofError(`${CONFIG_FILE} is not valid JSON: ${e.message}`);
   }
   return {
     ...DEFAULT_CONFIG,
@@ -82,7 +82,7 @@ export function featurePaths(featuresDir, id) {
   };
 }
 
-/** A repository that uses the workflow: its root, its config and the paths fw reads and writes. */
+/** A repository that uses the workflow: its root, its config and the paths acproof reads and writes. */
 export class Project {
   /**
    * @param {string} root the repository root, real path
@@ -120,7 +120,7 @@ export class Project {
     const value = this.config.extensions;
     const isMap = (v) => v && typeof v === 'object' && !Array.isArray(v);
     if (!isMap(value) || !Object.values(value).every(isMap)) {
-      throw new FwError(`"extensions" in ${CONFIG_FILE} maps each extension's name to its settings, such as { "ui": { "version": "1.0.0" } }; it is ${JSON.stringify(value)}.`);
+      throw new AcproofError(`"extensions" in ${CONFIG_FILE} maps each extension's name to its settings, such as { "ui": { "version": "1.0.0" } }; it is ${JSON.stringify(value)}.`);
     }
     return value;
   }
@@ -141,7 +141,7 @@ export class Project {
   run(command) {
     const seconds = this.config.commandTimeout;
     if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
-      throw new FwError(`"commandTimeout" in ${CONFIG_FILE} is the seconds a gate or AC test may run (0: no limit); it is ${JSON.stringify(seconds)}.`);
+      throw new AcproofError(`"commandTimeout" in ${CONFIG_FILE} is the seconds a gate or AC test may run (0: no limit); it is ${JSON.stringify(seconds)}.`);
     }
     return runShell(command, { cwd: this.root, timeoutMs: seconds * 1000 });
   }
@@ -224,8 +224,8 @@ export function findProject(cwd = process.cwd()) {
 export function loadProject(cwd = process.cwd()) {
   const project = findProject(cwd);
   if (project) return project;
-  if (!repoRoot(cwd)) throw new FwError('not inside a git repository.');
-  throw new FwError(`the workflow is not set up here (no ${CONFIG_FILE}). Run: fw init`);
+  if (!repoRoot(cwd)) throw new AcproofError('not inside a git repository.');
+  throw new AcproofError(`the workflow is not set up here (no ${CONFIG_FILE}). Run: acproof init`);
 }
 
 /** The real path, also of a file that does not exist yet. */
@@ -252,7 +252,7 @@ export function loadPlan(project) {
   const plan = parsePlan(text);
   if (isUnwritten(plan)) return null;
   const errors = validatePlan(plan);
-  if (errors.length) throw new FwError(`${project.planPath} is invalid (fw plan shows why):\n${errors.map((e) => `  - ${e}`).join('\n')}`);
+  if (errors.length) throw new AcproofError(`${project.planPath} is invalid (acproof plan shows why):\n${errors.map((e) => `  - ${e}`).join('\n')}`);
   return plan;
 }
 
@@ -265,7 +265,7 @@ export function loadPlan(project) {
 export function loadSpec(project, id) {
   const rel = project.feature(id).spec;
   const text = project.read(rel);
-  if (text == null) throw new FwError(`no spec for ${id} (${rel}). Create it with: fw new ${id}`);
+  if (text == null) throw new AcproofError(`no spec for ${id} (${rel}). Create it with: acproof new ${id}`);
   return { text, spec: parseSpec(text) };
 }
 
@@ -279,7 +279,7 @@ export function loadSpec(project, id) {
 export function specErrors(project, id, spec) {
   const { runTarget } = project.config;
   if (typeof runTarget !== 'string' || !RUN_TARGET_FIELDS.some((f) => runTarget.includes(f))) {
-    throw new FwError(`"runTarget" in ${CONFIG_FILE} is how a Run names each of its test files, with ${RUN_TARGET_FIELDS.join(', ')} in it (default "{path}"); it is ${JSON.stringify(runTarget)}.`);
+    throw new AcproofError(`"runTarget" in ${CONFIG_FILE} is how a Run names each of its test files, with ${RUN_TARGET_FIELDS.join(', ')} in it (default "{path}"); it is ${JSON.stringify(runTarget)}.`);
   }
   const errors = lintSpec(spec, { hasReferences: project.exists(project.referencesPath), runTarget });
   const text = project.read(project.feature(id).spec) ?? '';
@@ -296,13 +296,13 @@ export function specErrors(project, id, spec) {
 export function requireCleanSpec(project, id, spec) {
   const errors = specErrors(project, id, spec);
   if (errors.length) {
-    throw new FwError(`${project.feature(id).spec} has problems:\n${errors.map((e) => `  - ${e}`).join('\n')}`);
+    throw new AcproofError(`${project.feature(id).spec} has problems:\n${errors.map((e) => `  - ${e}`).join('\n')}`);
   }
 }
 
 /**
- * What fw finds wrong in one of the workflow's documents, as fw lint reports it: the plan, a spec, a task list, a
- * progress log, or a document of an extension the project uses (`documents` in its extension.js).
+ * What acproof finds wrong in one of the workflow's documents, as acproof lint reports it: the plan, a spec, a task
+ * list, a progress log, or a document of an extension the project uses (`documents` in its extension.js).
  * @param {Project} project
  * @param {string} rel repo-relative path
  * @returns {{ kind: string, problems: string[] } | null} null for a file that is none of them, or does not exist;
@@ -355,13 +355,13 @@ export function requireFeatureId(positionals, usage) {
 }
 
 /**
- * A feature id given to a command, as fw new makes it (its folder's name); throws a usage error for anything else.
+ * A feature id given to a command, as acproof new makes it (its folder's name); throws a usage error for anything else.
  * Another spelling of a folder (`search/`, `./search`, `Search` on a case-insensitive disk) would reach the same files
- * under paths the hook does not know as fw's.
+ * under paths the hook does not know as acproof's.
  * @param {string} id
  * @returns {string}
  */
 export function featureIdArg(id) {
-  if (!ID_PATTERN.test(id)) throw new UsageError(`"${id}" is not a feature id: lowercase letters, digits and dashes, as fw new made it.`);
+  if (!ID_PATTERN.test(id)) throw new UsageError(`"${id}" is not a feature id: lowercase letters, digits and dashes, as acproof new made it.`);
   return id;
 }

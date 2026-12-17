@@ -8,28 +8,28 @@ import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
 /**
  * Commands that only read and report:
- *   fw status  is a feature (or every feature) done
- *   fw next    the features that can be worked on now
- *   fw plan    PLAN.md checked, in build order
- *   fw lint    PLAN.md and the specs checked for structure
- *   fw card    the format of one kind of document, for the agent to read before it writes one
+ *   acproof status  is a feature (or every feature) done
+ *   acproof next    the features that can be worked on now
+ *   acproof plan    PLAN.md checked, in build order
+ *   acproof lint    PLAN.md and the specs checked for structure
+ *   acproof card    the format of one kind of document, for the agent to read before it writes one
  */
 
-// ── fw status ────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof status ───────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw status [<id>]: a feature's state, or every feature's; exit 0 only when done. */
+/** acproof status [<id>]: a feature's state, or every feature's; exit 0 only when done. */
 export const status = {
   name: 'status',
   summary: 'Is the feature done? Exit 0 only when it is: use it as a /goal condition',
-  usage: 'fw status [<id> | --phase <n>] [--json]',
+  usage: 'acproof status [<id> | --phase <n>] [--json]',
   description: [
     'With an id: done only when every AC passed in a report for exactly the code in the',
     'working tree (only report files may differ), made against the current approval.',
-    'With --phase: every feature of that phase of the plan (fw plan), each read on its own',
-    'branch as fw status <id> reads it there (the checked-out branch with its uncommitted',
+    'With --phase: every feature of that phase of the plan (acproof plan), each read on its own',
+    'branch as acproof status <id> reads it there (the checked-out branch with its uncommitted',
     'changes, any other at its last commit; the base once the branch is gone).',
     'Without either: every feature in the plan (or every spec) on this branch and whether all',
-    'are done, and the state of each extension that has one (fw ext list).',
+    'are done, and the state of each extension that has one (acproof ext list).',
     '',
     'Exit codes (for several features: 0 when all are done, 1 when the agent can move one on, else 2):',
     '  0  done',
@@ -56,7 +56,7 @@ function overallCode(rows) {
   return rows.some((r) => exitCodeFor(r.state) === EXIT.NOT_DONE) ? EXIT.NOT_DONE : EXIT.NEEDS_HUMAN;
 }
 
-/** fw status --phase <n>: each feature of the phase, on its branch. */
+/** acproof status --phase <n>: each feature of the phase, on its branch. */
 function phaseStatus(project, n, json) {
   const rows = phaseStates(project, n);
   const code = overallCode(rows);
@@ -74,7 +74,7 @@ function phaseStatus(project, n, json) {
   return code;
 }
 
-/** fw status <id>: one feature's state, reasons and next step. */
+/** acproof status <id>: one feature's state, reasons and next step. */
 function one(project, id, json) {
   const { state, reasons } = featureState(project, id, { strict: true });
   const code = exitCodeFor(state);
@@ -87,7 +87,7 @@ function one(project, id, json) {
   return code;
 }
 
-/** fw status: every feature in build order (or every spec), and the extensions' states. */
+/** acproof status: every feature in build order (or every spec), and the extensions' states. */
 function all(project, json) {
   const plan = loadPlan(project);
   const ids = plan ? buildOrder(plan).map((f) => f.id) : project.featureIds();
@@ -110,7 +110,7 @@ function all(project, json) {
   return code;
 }
 
-// ── fw next ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof next ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
  * Features that can be worked on now: not done, with every dependency done.
@@ -126,11 +126,11 @@ export function nextFeatures(project) {
     .map((f) => ({ id: f.id, title: f.title, state: states.get(f.id), action: NEXT_ACTION[states.get(f.id)].replaceAll('<id>', f.id) }));
 }
 
-/** fw next: the features whose dependencies are done, and what each needs. */
+/** acproof next: the features whose dependencies are done, and what each needs. */
 export const next = {
   name: 'next',
   summary: 'List the features that can be worked on now, and what each needs',
-  usage: 'fw next [--json]',
+  usage: 'acproof next [--json]',
   description: [
     'A feature is ready when every feature it depends on is done.',
     'Features listed together do not depend on each other and can be built in parallel.',
@@ -159,18 +159,18 @@ export const next = {
   },
 };
 
-// ── fw plan ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof plan ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw plan: checks PLAN.md and lists its features in build order with their state. */
+/** acproof plan: checks PLAN.md and lists its features in build order with their state. */
 export const plan = {
   name: 'plan',
   summary: 'Check PLAN.md and show the build order with each feature\'s phase and state',
-  usage: 'fw plan [--json]',
+  usage: 'acproof plan [--json]',
   description: [
     'Checks ids, dependencies and cycles, then lists the features dependencies first.',
     'A feature\'s phase is 0 when it depends on nothing, else one more than the highest phase it',
-    'depends on: the features of one phase can be built side by side (fw status --phase <n>).',
-    'The state is the one on this branch (fw status --phase reads each feature on its own).',
+    'depends on: the features of one phase can be built side by side (acproof status --phase <n>).',
+    'The state is the one on this branch (acproof status --phase reads each feature on its own).',
     'Exits 1 when the plan has problems.',
   ],
   options: {
@@ -180,7 +180,7 @@ export const plan = {
     const project = loadProject(cwd);
     const text = project.read(project.planPath);
     if (text == null) {
-      warn(`no ${project.planPath}. Run: fw init`);
+      warn(`no ${project.planPath}. Run: acproof init`);
       return EXIT.NOT_DONE;
     }
     const plan = parsePlan(text);
@@ -196,7 +196,7 @@ export const plan = {
       return EXIT.OK;
     }
     if (rows.length === 0) {
-      print(`${project.planPath} lists no features yet (the format: fw card plan).`);
+      print(`${project.planPath} lists no features yet (the format: acproof card plan).`);
       return EXIT.OK;
     }
     print(...table([
@@ -207,24 +207,24 @@ export const plan = {
   },
 };
 
-// ── fw card ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof card ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw card <kind>: the format card of a kind of document. */
+/** acproof card <kind>: the format card of a kind of document. */
 export const card = {
   name: 'card',
   summary: 'Print the format of a document kind (structure, rules, an example): read it before writing one',
-  usage: `fw card <${KINDS.join('|')}|an extension's kind>`,
+  usage: `acproof card <${KINDS.join('|')}|an extension's kind>`,
   description: [
-    'The card comes from the same schema fw reads the document with, so it cannot drift from the checks.',
+    'The card comes from the same schema acproof reads the document with, so it cannot drift from the checks.',
     'Kinds: plan (PLAN.md), spec, tasks and progress (in each feature folder), and in a project the kinds',
-    'of the extensions it uses (fw ext list).',
+    'of the extensions it uses (acproof ext list).',
   ],
   options: {},
   run({ positionals, cwd }) {
     const project = findProject(cwd);
     const extra = Object.fromEntries((project?.extensions ?? []).flatMap((e) => Object.entries(e.documents).map(([k, d]) => [k, d.schema])));
     const kinds = [...KINDS, ...Object.keys(extra)];
-    const usage = `fw card <${kinds.join('|')}>`;
+    const usage = `acproof card <${kinds.join('|')}>`;
     const kind = positionals[0];
     if (!kind) throw new UsageError(`a kind is needed. Usage: ${usage}`);
     if (positionals.length > 1) throw new UsageError(`one kind at a time. Usage: ${usage}`);
@@ -234,17 +234,17 @@ export const card = {
   },
 };
 
-// ── fw lint ──────────────────────────────────────────────────────────────────────────────────────────────────────────
+// ── acproof lint ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** fw lint [<id>...]: structure problems of PLAN.md and the features' spec.md, tasks.md and progress.md. */
+/** acproof lint [<id>...]: structure problems of PLAN.md and the features' spec.md, tasks.md and progress.md. */
 export const lint = {
   name: 'lint',
   summary: 'Check the structure of PLAN.md and each feature\'s spec.md, tasks.md and progress.md',
-  usage: 'fw lint [<id>...]',
+  usage: 'acproof lint [<id>...]',
   description: [
     'Without ids: PLAN.md and every feature that has a spec.md. A task\'s Covers must name an AC of its spec.',
-    'Only the spec is needed for fw approve and fw verify; tasks.md and progress.md are the agent\'s notes.',
-    'Checks structure only, against the format fw card prints (sections, fields, Given/When/Then, test paths),',
+    'Only the spec is needed for acproof approve and acproof verify; tasks.md and progress.md are the agent\'s notes.',
+    'Checks structure only, against the format acproof card prints (sections, fields, Given/When/Then, test paths),',
     'each problem with its line and column. Whether the criteria are good is a review job.',
   ],
   options: {},
@@ -261,7 +261,7 @@ export const lint = {
     for (const id of ids) {
       const f = project.feature(id);
       if (!project.exists(f.spec)) {
-        problems.push(`${id}: no spec for ${id} (${f.spec}). Create it with: fw new ${id}`);
+        problems.push(`${id}: no spec for ${id} (${f.spec}). Create it with: acproof new ${id}`);
         continue;
       }
       add(f.spec, id);

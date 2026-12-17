@@ -1,5 +1,5 @@
 {
-  "description": "Blocks the agent from editing locked specs, AC tests, files an extension locks, lock files, reports, Claude Code settings (beyond permissions) and the plugin itself, and from running the human-only fw commands (the core's and the extensions'). After an edit of one of the workflow's documents (PLAN.md, spec.md, tasks.md, progress.md, an extension's) it shows the agent what fw lint finds wrong in it. After each Bash command it puts back any of those files the command changed to content fw did not write. Only an evaluator started with \"Evaluate <id>\" can run fw judge (SubagentStart records it). The Stop hook keeps the agent working while a feature it can move on is unfinished, and asks for a progress.md entry when a session committed work without one, or for earlier entries back when it rewrote them (SessionStart records where the session began). The turn of a human slash command (/feature-workflow:approve ...) ends when it has reported. Does nothing in repos without .feature-workflow/config.json.",
+  "description": "Blocks the agent from editing locked specs, AC tests, files an extension locks, lock files, reports, Claude Code settings (beyond permissions) and the plugin itself, and from running the human-only acproof commands (the core's and the extensions'). After an edit of one of the workflow's documents (PLAN.md, spec.md, tasks.md, progress.md, an extension's) it shows the agent what acproof lint finds wrong in it. After each Bash command it puts back any of those files the command changed to content acproof did not write. Only an evaluator started with \"Evaluate <id>\" can run acproof judge (SubagentStart records it). The Stop hook keeps the agent working while a feature it can move on is unfinished, and asks for a progress.md entry when a session committed work without one, or for earlier entries back when it rewrote them (SessionStart records where the session began). The turn of a human slash command (/acproof:approve ...) ends when it has reported. Does nothing in repos without .acproof/config.json.",
   "hooks": {
     "PreToolUse": [
       {
@@ -7,7 +7,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/acproof.js\" hook"
           }
         ]
       }
@@ -18,7 +18,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/acproof.js\" hook"
           }
         ]
       },
@@ -27,7 +27,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/acproof.js\" hook"
           }
         ]
       }
@@ -38,7 +38,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/acproof.js\" hook"
           }
         ]
       }
@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/acproof.js\" hook"
           }
         ]
       }
@@ -58,18 +58,18 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/acproof.js\" hook"
           }
         ]
       }
     ],
     "SubagentStart": [
       {
-        "matcher": "feature-workflow:evaluator",
+        "matcher": "acproof:evaluator",
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/acproof.js\" hook"
           }
         ]
       }
@@ -79,7 +79,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/fw.js\" hook"
+            "command": "node \"${CLAUDE_PLUGIN_ROOT}/bin/acproof.js\" hook"
           }
         ]
       }

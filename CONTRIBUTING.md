@@ -1,7 +1,7 @@
 # Contributing
 
 Thanks for your interest. Read the [README](README.md), [docs/guarantees.md](docs/guarantees.md) and
-[docs/architecture.md](docs/architecture.md) before a larger change: every check in fw exists to close a way an
+[docs/architecture.md](docs/architecture.md) before a larger change: every check in acproof exists to close a way an
 agent could pass its own work, and the known limits are listed there.
 
 By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
@@ -9,7 +9,7 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 ## Before you start
 
 - **Bugs:** open an issue with the smallest project or command sequence that shows it, what you expected, and what
-  `fw` printed (with its exit code).
+  `acproof` printed (with its exit code).
 - **A way past a check** (the agent changes a locked file, forges a verdict, or gets a feature called done that is
   not): this is a security issue. Don't open a public issue; see [SECURITY.md](SECURITY.md).
 - **Changes to the workflow** (a new command, state, check or document field, or a change to what a human or the
@@ -20,54 +20,54 @@ By taking part you agree to the [Code of Conduct](CODE_OF_CONDUCT.md).
 
 ## Setup
 
-Node 20 or later and git. fw has no dependencies, so there is nothing to install.
+Node 20 or later and git. acproof has no dependencies, so there is nothing to install.
 
 ```sh
 npm test                 # Node's test runner; each CLI test builds a throwaway git repository
 ```
 
-Tests play the evaluator by piping `{"verdicts": [...]}` into `fw judge`. The signed-approval tests need
+Tests play the evaluator by piping `{"verdicts": [...]}` into `acproof judge`. The signed-approval tests need
 `ssh-keygen`, and are skipped without it.
 
-- `node test/example/build.mjs` runs the whole workflow on a small Node API and writes every fw output it printed to
-  [test/example/RUN.md](test/example/RUN.md), and the finished project to `test/example/orders-api/`. Run it again
-  when a change alters what fw prints or writes there.
-- `node test/bench/hook-latency.mjs [features] [extraFiles] [runs]` times `fw hook` for each Claude Code event on
+- `node test/example/build.mjs` runs the whole workflow on a small Node API and writes every acproof output it printed
+  to [test/example/RUN.md](test/example/RUN.md), and the finished project to `test/example/orders-api/`. Run it again
+  when a change alters what acproof prints or writes there.
+- `node test/bench/hook-latency.mjs [features] [extraFiles] [runs]` times `acproof hook` for each Claude Code event on
   that project grown to `features` features. Every hook runs on every tool call, so none should grow with the plan:
   run it when a change touches the hooks.
 - `vendor/typed-markdown/` is a bundled copy of typed-markdown. Don't edit it by hand; its README says how to update
   it.
-- The extensions ([fw-ui](https://github.com/ahmetatar/fw-ui), [fw-design](https://github.com/ahmetatar/fw-design),
-  [fw-pr](https://github.com/ahmetatar/fw-pr)) use fw only through `src/sdk.js` and the extension API in
-  `src/lib/extensions.js`. Their tests run against a checkout of fw next to them (`FW_ROOT`): run them when you
-  change either file.
+- The extensions ([acproof-ui](https://github.com/ahmetatar/acproof-ui),
+  [acproof-design](https://github.com/ahmetatar/acproof-design), [acproof-pr](https://github.com/ahmetatar/acproof-pr))
+  use acproof only through `src/sdk.js` and the extension API in `src/lib/extensions.js`. Their tests run against a
+  checkout of acproof next to them (`ACPROOF_ROOT`): run them when you change either file.
 
 ## Layout
 
 ```
-bin/fw.js                 entry point (npm)
-bin/fw                    entry point on the agent's PATH (plugin bin/)
+bin/acproof.js                 entry point (npm)
+bin/acproof                    entry point on the agent's PATH (plugin bin/)
 src/cli.js                argument parsing, dispatch, help
-src/commands/setup.js     fw init, new, start
-src/commands/info.js      fw status, next, plan, card, lint
-src/commands/approval.js  fw approve, reopen, signoff, overrule (human only)
-src/commands/verify.js    fw gates, verify, judge, check
-src/commands/ext.js       fw ext, notes
-src/commands/hook.js      fw hook (Claude Code's hooks)
+src/commands/setup.js     acproof init, new, start
+src/commands/info.js      acproof status, next, plan, card, lint
+src/commands/approval.js  acproof approve, reopen, signoff, overrule (human only)
+src/commands/verify.js    acproof gates, verify, judge, check
+src/commands/ext.js       acproof ext, notes
+src/commands/hook.js      acproof hook (Claude Code's hooks)
 src/lib/core.js           exit codes and errors, console output, shell commands, templates
 src/lib/project.js        config.json, the project and its feature paths, loading the plan and specs
 src/lib/schemas.js        the documents' typed-markdown schemas, the AC rules
 src/lib/docs.js           spec.md and PLAN.md: read, lint, build order
 src/lib/approval.js       lock.json, signed human commits, the report, the evaluator's verdicts
-src/lib/calibration.js    calibration.json: the overrules, what the evaluator is shown, fw check's append-only rule
+src/lib/calibration.js    calibration.json: the overrules, what the evaluator is shown, acproof check's append-only rule
 src/lib/state.js          a feature's state, and the gates
 src/lib/guard.js          the Bash guard, and the record of evaluators started the allowed way
 src/lib/git.js            git, feature branches, blobs
 src/lib/harness.js        Claude Code's settings and the plugin's files
 src/lib/testroots.js      the approved test roots
 src/lib/extensions.js     the extension API: finding, loading and checking the installed extensions
-src/sdk.js                what fw gives an extension
-templates/                PLAN.md, REFERENCES.md, feature/*, ci.fw.yml
+src/sdk.js                what acproof gives an extension
+templates/                PLAN.md, REFERENCES.md, feature/*, ci.acproof.yml
 skills/                   setup, plan, spec, implement, verify
 skills/setup/stacks/      stack contracts: tools, layout, gates and REFERENCES per project type (CONTRACT.md: what each
                           settles; node-api, dotnet-api, python-api, rust-api)
@@ -81,7 +81,7 @@ vendor/typed-markdown/    typed-markdown, bundled (its README says how to update
 
 - **The core names no extension.** What only some projects need belongs in an extension, not behind a check for its
   name.
-- **Fail closed.** When fw cannot tell whether something holds (a file it cannot read, an extension that does not
+- **Fail closed.** When acproof cannot tell whether something holds (a file it cannot read, an extension that does not
   load, a base it cannot find), it refuses; it never passes by default.
 - **A check comes with its test.** A new check has a test that shows the way past it failing; a known way past it
   that stays open goes into docs/guarantees.md, "Known limits".
@@ -91,10 +91,22 @@ vendor/typed-markdown/    typed-markdown, bundled (its README says how to update
 
 ## Pull requests
 
-- Keep a pull request to one change. Update `CHANGELOG.md` under "Unreleased" for anything a user of fw notices.
+- Keep a pull request to one change. Update `CHANGELOG.md` under "Unreleased" for anything a user of acproof notices.
 - Update the docs, skills and agents that describe what you changed, in the same pull request.
 - `npm test` must pass, and CI runs it.
 - Write commit messages in the imperative ("Fail an AC run with a skipped test"), with the reason in the body when it
   is not obvious.
+
+## Releases
+
+A release is cut when "Unreleased" in `CHANGELOG.md` holds something a user notices and `npm test` passes; commits
+alone do not bump the version. Minor for what changes `acproof init`'s output, `config.json` or what a gate or AC run
+decides; major when an existing project breaks; patch for a fix of a wrong result, released at once. Docs-only
+changes wait for the next release.
+
+1. Set the version in `package.json`, `.claude-plugin/plugin.json` and acproof's entry in
+   `.claude-plugin/marketplace.json`, and rename "Unreleased" to `## [<version>] - <date>`.
+2. Commit, then push the tag `v<version>`. `.github/workflows/release.yml` checks that they agree, runs the tests,
+   publishes to npm (trusted publishing) and creates the GitHub release from the changelog.
 
 By contributing you agree that your contribution is licensed under the [MIT License](LICENSE).

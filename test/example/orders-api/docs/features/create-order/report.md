@@ -1,10 +1,10 @@
 # Verification report — create-order
 
-<!-- Written by fw verify. Do not edit. -->
+<!-- Written by acproof verify. Do not edit. -->
 
-- Commit: `9ea3b4e6c7a9281d0390ed33b1d7d1c2b9757ec1`
-- Created: 2026-12-14T07:30:10.542Z
-- Evaluator: ran 2026-12-14T07:30:10.758Z
+- Commit: `58dce35d97909831b011ad4b50200534a4efc98c`
+- Created: 2026-12-17T16:34:21.874Z
+- Evaluator: ran 2026-12-17T16:34:22.099Z
 
 ## Gates
 
@@ -40,7 +40,7 @@
 `node --test tests/acceptance/create-order/create.test.js` → exit 0
 
 ```
-✔ AC-01: a valid order is created and can be read back (19.571791ms)
+✔ AC-01: a valid order is created and can be read back (19.728541ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -48,7 +48,7 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 116.015625
+ℹ duration_ms 120.726875
 ```
 
 ### AC-02: An invalid total is refused
@@ -58,7 +58,7 @@
 `node --test tests/acceptance/create-order/invalid.test.js` → exit 0
 
 ```
-✔ AC-02: an invalid total is refused (20.82725ms)
+✔ AC-02: an invalid total is refused (21.815791ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -66,11 +66,11 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 123.669291
+ℹ duration_ms 116.307625
 ```
 
 ### AC-03: The on-call engineer can follow requests in the log
 
 **Verdict:** needs-human — The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.
 
-**Signed off** by Example Human on 2026-12-14T07:30:11.121Z: Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200.
+**Signed off** by Example Human on 2026-12-17T16:34:22.451Z: Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200.

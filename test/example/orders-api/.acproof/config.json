@@ -7,6 +7,8 @@
   "testRoots": [
     "tests"
   ],
+  "runTarget": "{path}",
+  "watchPaths": [],
   "featureBranch": "feature/",
   "loop": true,
   "maxIterations": 10,

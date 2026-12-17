@@ -60,7 +60,7 @@ representative at an online or offline event.
 
 Instances of abusive, harassing, or otherwise unacceptable behavior may be
 reported to the community leaders responsible for enforcement at
-the maintainer, [Ahmet Atar](https://github.com/ahmetatar). For a private report, open a [private vulnerability report](https://github.com/ahmetatar/feature-workflow/security/advisories/new) and say it concerns the Code of Conduct.
+the maintainer, [Ahmet Atar](https://github.com/ahmetatar). For a private report, open a [private vulnerability report](https://github.com/ahmetatar/acproof/security/advisories/new) and say it concerns the Code of Conduct.
 All complaints will be reviewed and investigated promptly and fairly.
 
 All community leaders are obligated to respect the privacy and security of the
