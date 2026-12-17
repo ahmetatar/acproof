@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-12-17
+
 ### Changed
 
 - The README says how the `acproof-pr` extension keeps the loop on the pull request: it waits for CI, fixes
