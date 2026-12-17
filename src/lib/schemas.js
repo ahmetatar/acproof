@@ -41,7 +41,6 @@ export function acProblems(ac) {
   if (ac.Type === 'manual') return problems;
   if (!ac.Tests) problems.push('a test fw runs needs **Tests:** with its test file(s) (or Type `manual`)');
   if (!ac.Run) problems.push('a test fw runs needs **Run:** with the command that runs only this AC\'s tests');
-  else for (const t of ac.Tests ?? []) if (!ac.Run.includes(t)) problems.push(`**Run:** must name its test file \`${t}\``);
   return problems;
 }
 

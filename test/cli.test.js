@@ -624,7 +624,7 @@ describe('lint', () => {
     assert.equal(r.code, 1);
     assert.deepEqual(r.err.split('\n').filter((l) => l.startsWith('  - ')), [
       '  - docs/features/search/spec.md:26:1 missing a **Given** step (check-failed)',
-      '  - docs/features/search/spec.md:26:1 **Run:** must name its test file `tests/search.sh` (check-failed)',
+      '  - search: AC-01: **Run:** must name its test file `tests/search.sh`',
     ]);
     repo.write('docs/features/search/spec.md', spec.replace('- **Tests:** `tests/search.sh`\n- **Run:** `sh tests/search.sh`\n', ''));
     r = repo.fw(['lint', 'search']);
@@ -634,6 +634,23 @@ describe('lint', () => {
     ]);
     repo.write('docs/features/search/spec.md', spec.replace('- **Tests:** `tests/search.sh`\n- **Run:** `sh tests/search.sh`\n', '').replace('`integration`', '`manual`'));
     assert.equal(repo.fw(['lint', 'search']).code, 0, 'a manual AC has no test');
+  });
+
+  it('holds a Run to runTarget in config.json, and refuses a runTarget that names no test file', () => {
+    addFeature(repo, 'search');
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    const setTarget = (runTarget) => repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, runTarget }));
+    setTarget('--test {stem}');
+    let r = repo.fw(['lint', 'search']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /^  - search: AC-01: \*\*Run:\*\* must name its test file `tests\/search\.sh` as runTarget in config\.json says: `--test search`$/m);
+    const spec = repo.read('docs/features/search/spec.md');
+    repo.write('docs/features/search/spec.md', spec.replace('`sh tests/search.sh`', '`sh tests/search.sh --test search`'));
+    assert.equal(repo.fw(['lint', 'search']).code, 0);
+    setTarget('--test');
+    r = repo.fw(['lint', 'search']);
+    assert.notEqual(r.code, 0);
+    assert.match(r.err, /"runTarget" in \.feature-workflow\/config\.json is how a Run names each of its test files, with \{path\}, \{name\}, \{stem\} in it/);
   });
 
   it('checks tasks.md (each Covers names an AC of the spec next to it) and progress.md', () => {
@@ -1364,6 +1381,31 @@ describe('fw check: the features a branch builds', () => {
       assert.match(out, new RegExp(`CI workflows, root config[\\s\\S]*${f.replace(/\./g, '\\.')} changed in 1 commit, last [0-9a-f]{12} "around"`), f);
     }
     assert.doesNotMatch(out, /src\/deep\/file\.js changed/);
+  });
+
+  it('lists the changes to watchPaths, also when the branch drops them from the list, and refuses a bad list', () => {
+    const config = JSON.parse(repo.read('.feature-workflow/config.json'));
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, watchPaths: ['./.cargo/', '.config/nextest.toml'] }));
+    repo.commit('watch the runner config');
+    build();
+    repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, watchPaths: [] }));
+    repo.write('.cargo/config.toml', '[alias]\nnextest = "version"\n');
+    repo.write('.config/nextest.toml', '[profile.default]\n');
+    repo.write('.config/other.toml', 'x = 1\n');
+    repo.commit('around');
+    const out = repo.fw(['check']).out;
+    for (const f of ['.cargo/config.toml', '.config/nextest.toml']) {
+      assert.match(out, new RegExp(`watchPaths and REFERENCES\\.md changed[\\s\\S]*${f.replace(/\./g, '\\.')} changed in 1 commit, last [0-9a-f]{12} "around"`), f);
+    }
+    assert.doesNotMatch(out, /\.config\/other\.toml changed/);
+    assert.match(out, /"watchPaths" was \["\.\/\.cargo\/","\.config\/nextest\.toml"\] on main, is \[\] here/);
+
+    for (const bad of ['.cargo', ['../outside'], ['/etc'], [7]]) {
+      repo.write('.feature-workflow/config.json', JSON.stringify({ ...config, watchPaths: bad }));
+      const r = repo.fw(['check']);
+      assert.notEqual(r.code, 0, JSON.stringify(bad));
+      assert.match(r.err, /"watchPaths" in \.feature-workflow\/config\.json lists folders \(or files\) in the repository/, JSON.stringify(bad));
+    }
   });
 });
 

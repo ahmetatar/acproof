@@ -11,7 +11,8 @@ import { schemas, tmd } from './schemas.js';
 /**
  * spec.md, read with typed-markdown against the spec schema (`fw card spec`): the `#` title, the named sections and
  * one `###` entry per acceptance criterion with **Type:**, **Tests:**, **Run:** and Given / When / Then steps.
- * The schema's own check holds the rules within one AC (a non-manual AC has Tests and a Run that names them).
+ * The schema's own check holds the rules within one AC (a non-manual AC has Tests and a Run); that the Run names its
+ * tests needs the project's runTarget, so lintSpec checks it.
  * @param {string} text
  * @returns {{
  *   title: string,
@@ -51,15 +52,55 @@ export function automatedAcs(spec) {
   return spec.acs.filter((ac) => ac.type !== 'manual');
 }
 
+/** The placeholders of runTarget: a test file's path, its file name, and its file name without the last extension. */
+export const RUN_TARGET_FIELDS = Object.freeze(['{path}', '{name}', '{stem}']);
+
+/**
+ * What a Run must contain to name one test file, by the project's runTarget (`{path}`: the path itself;
+ * `--test {stem}`: cargo's target, `--test orders_find` for `acceptance/tests/orders_find.rs`).
+ * @param {string} runTarget
+ * @param {string} file repo-relative path, as in **Tests:**
+ * @returns {string}
+ */
+export function runTargetOf(runTarget, file) {
+  const name = file.slice(file.lastIndexOf('/') + 1);
+  const dot = name.lastIndexOf('.');
+  const stem = dot > 0 ? name.slice(0, dot) : name;
+  return runTarget.replaceAll('{path}', file).replaceAll('{name}', name).replaceAll('{stem}', stem);
+}
+
+/**
+ * Whether a Run names a test file's target: it contains it, and no letter, digit or `_` follows (so `--test orders`
+ * does not name `orders_find`, nor `t/a.js` name `t/a.jsx`).
+ * @param {string} run
+ * @param {string} target
+ */
+function namesTarget(run, target) {
+  for (let i = run.indexOf(target); i !== -1; i = run.indexOf(target, i + 1)) {
+    if (!/\w/.test(run[i + target.length] ?? '')) return true;
+  }
+  return false;
+}
+
 /**
  * Problems of a spec: what typed-markdown reports, then the rules that need the project (the extensions' are added by
  * specErrors in project.js).
  * @param {ReturnType<typeof parseSpec>} spec
- * @param {{ hasReferences: boolean }} options hasReferences: whether the project has REFERENCES.md (e2e needs it)
+ * @param {{ hasReferences: boolean, runTarget: string }} options hasReferences: whether the project has REFERENCES.md
+ *   (e2e needs it); runTarget: how a Run names each of its test files (config.json)
  * @returns {string[]} `line:column message`, or `AC-NN: message`; empty when the spec is clean
  */
-export function lintSpec(spec, { hasReferences }) {
+export function lintSpec(spec, { hasReferences, runTarget }) {
   const errors = spec.errors.map((e) => `${e.line}:${e.column} ${e.message} (${e.code})`);
+  for (const ac of spec.acs) {
+    if (ac.type === 'manual' || !ac.run) continue;
+    for (const t of ac.tests) {
+      const target = runTargetOf(runTarget, t);
+      if (!namesTarget(ac.run, target)) {
+        errors.push(`${ac.id}: **Run:** must name its test file \`${t}\`${target === t ? '' : ` as runTarget in config.json says: \`${target}\``}`);
+      }
+    }
+  }
   if (!hasReferences) {
     for (const ac of spec.acs) if (ac.type === 'e2e') errors.push(`${ac.id}: an e2e AC needs REFERENCES.md (how to build and exercise the product)`);
   }

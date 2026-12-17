@@ -13,7 +13,7 @@ import { CALIBRATION, CONFIG_FILE, DEFAULT_CONFIG, featureIdArg, loadProject, lo
 import {
   exitCodeFor, featureState, noteFiles, regressionProblem, regressionScope, regressionTypes, runGates, runRegressions, tampered,
 } from '../lib/state.js';
-import { approvedTests, missingObjects, restoreTests, withApprovedTests } from '../lib/testroots.js';
+import { approvedTests, inRoots, missingObjects, restoreTests, withApprovedTests } from '../lib/testroots.js';
 
 /**
  * Commands that run the checks and record what they found:
@@ -248,7 +248,8 @@ export const check = {
     'Lists every setting in config.json that differs from the base (gates, loop, extensions ...), every',
     'commit that changes .claude/settings.json or .claude/settings.local.json, and every file the CI job,',
     'the gates, the Run commands or the evaluator rely on that the branch changed: .github/workflows,',
-    'files at the repository root (manifests, runner config, CLAUDE.md), an .xcodeproj and REFERENCES.md.',
+    'files at the repository root (manifests, runner config, CLAUDE.md), an .xcodeproj, REFERENCES.md and',
+    'the folders and files "watchPaths" in config.json lists (here or on the base).',
     '',
     'Fails when a feature this branch builds (its folder changed here) is not done: its state (fw status),',
     'a report whose commit is not in the branch, or a file the branch changed after that commit. Lists',
@@ -341,9 +342,9 @@ export const check = {
       if (settings.length) print(`Settings changed in this branch (review them in the PR):`, ...bullets(settings));
       const harness = commits.flatMap((c) => c.files.filter((f) => PROJECT_SETTINGS.includes(f)).map((f) => `${f} changed in ${c.sha.slice(0, 12)} "${c.subject}"`));
       if (harness.length) print('Claude Code settings changed in this branch (they can turn the hooks off; review them in the PR):', ...bullets(harness));
-      const relied = reliedOnChanges(project, commits);
+      const relied = reliedOnChanges(project, commits, watchPaths(project, base));
       if (relied.length) {
-        print('CI workflows, root config (manifests, runner config, CLAUDE.md) and REFERENCES.md changed in this branch (the CI job, the gates, the AC tests\' Run commands and the evaluator rely on them; review them in the PR):', ...bullets(relied));
+        print('CI workflows, root config (manifests, runner config, CLAUDE.md), watchPaths and REFERENCES.md changed in this branch (the CI job, the gates, the AC tests\' Run commands and the evaluator rely on them; review them in the PR):', ...bullets(relied));
       }
 
       // the features this branch builds: each must be done, for code in this branch
@@ -547,11 +548,13 @@ function evaluatorRuns(project, commits, ids) {
 
 /**
  * Files the CI job, the gates, the AC tests' Run commands or the evaluator rely on, changed in the branch: CI workflows,
- * files at the repository root (manifests, runner config, CLAUDE.md), Xcode projects and REFERENCES.md. One line per file.
+ * files at the repository root (manifests, runner config, CLAUDE.md), Xcode projects, REFERENCES.md and the watchPaths
+ * (`watched`). One line per file.
  */
-function reliedOnChanges(project, commits) {
+function reliedOnChanges(project, commits, watched) {
   const references = `${project.featuresDir}/REFERENCES.md`;
-  const relied = (f) => f.startsWith('.github/workflows/') || !f.includes('/') || /^[^/]+\.xcodeproj\//.test(f) || f === references;
+  const relied = (f) => f.startsWith('.github/workflows/') || !f.includes('/') || /^[^/]+\.xcodeproj\//.test(f) || f === references
+    || inRoots(f, watched);
   const last = new Map();
   for (const c of commits) for (const f of c.files.filter(relied)) last.set(f, { c, n: (last.get(f)?.n ?? 0) + 1 });
   return [...last].sort(([a], [b]) => a.localeCompare(b))
@@ -634,6 +637,25 @@ function unapprovedInBranch(project, base, commits, locks) {
     const c = [...commits].reverse().find((x) => x.files.includes(file));
     return `${id}: ${file} ${c ? `removed in ${c.sha.slice(0, 12)} "${c.subject}"` : 'is gone'}`;
   });
+}
+
+/**
+ * The watchPaths in config.json here and on the base, normalised: a branch that drops one from the list still has
+ * its changes to it listed (and the list's change is a setting change).
+ */
+function watchPaths(project, base) {
+  const here = project.config.watchPaths;
+  if (!Array.isArray(here) || here.some((p) => typeof p !== 'string' || !p.trim() || p.startsWith('/') || p.split('/').includes('..'))) {
+    throw new FwError(`"watchPaths" in ${CONFIG_FILE} lists folders (or files) in the repository that steer a gate or a Run, as paths from its root (such as ".cargo"); it is ${JSON.stringify(here)}.`);
+  }
+  const list = (v) => (Array.isArray(v) ? v : []).map((p) => String(p).trim().replace(/^\.\//, '').replace(/\/+$/, '')).filter(Boolean);
+  let before = [];
+  try {
+    before = list(JSON.parse(git(['show', `${base}:${CONFIG_FILE}`], project.root)).watchPaths);
+  } catch {
+    // no config.json on the base
+  }
+  return [...new Set([...before, ...list(project.config.watchPaths)])];
 }
 
 /** Each setting in config.json that differs from the base's (a removed gate, the loop switched off, an extension turned off). */

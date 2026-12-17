@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { lostLines } from '../src/commands/hook.js';
 import { parseVerdicts } from '../src/lib/approval.js';
-import { buildOrder, isUnwritten, parsePlan, parseSpec, validatePlan } from '../src/lib/docs.js';
+import { buildOrder, isUnwritten, lintSpec, parsePlan, parseSpec, runTargetOf, validatePlan } from '../src/lib/docs.js';
 import { acProblems } from '../src/lib/schemas.js';
 
 describe('plan', () => {
@@ -57,18 +57,51 @@ describe('spec', () => {
     assert.ok(spec.errors.some((e) => e.code === 'invalid-choice' && e.line === 19));
   });
 
-  it('within an AC: Given, When and Then each once at least; Tests and a Run naming them unless manual', () => {
+  it('within an AC: Given, When and Then each once at least; Tests and a Run unless manual', () => {
     const steps = [['Given', 'a'], ['When', 'b'], ['Then', 'c']];
     assert.deepEqual(acProblems({ Type: 'unit', Tests: ['t/a.js', 't/b.js'], Run: 'node --test t/a.js t/b.js', body: steps }), []);
     assert.deepEqual(acProblems({ Type: 'unit', Tests: ['t/a.js', 't/b.js'], Run: 'node --test t/a.js', body: [['Given', 'a'], ['And', 'x'], ['Then', 'c']] }), [
       'missing a **When** step',
-      '**Run:** must name its test file `t/b.js`',
     ]);
     assert.deepEqual(acProblems({ Type: 'e2e', body: steps }), [
       'a test fw runs needs **Tests:** with its test file(s) (or Type `manual`)',
       "a test fw runs needs **Run:** with the command that runs only this AC's tests",
     ]);
     assert.deepEqual(acProblems({ Type: 'manual', body: [['When', 'b']] }), ['missing a **Given** step', 'missing a **Then** step']);
+  });
+});
+
+describe('runTarget', () => {
+  const ac = (run, tests, type = 'integration') => ({ errors: [], acs: [{ id: 'AC-01', title: 'x', type, tests, run }] });
+  const lint = (spec, runTarget = '{path}') => lintSpec(spec, { hasReferences: true, runTarget });
+
+  it('turns a test file into what a Run must contain', () => {
+    assert.equal(runTargetOf('{path}', 'acceptance/tests/orders_find.rs'), 'acceptance/tests/orders_find.rs');
+    assert.equal(runTargetOf('--test {stem}', 'acceptance/tests/orders_find.rs'), '--test orders_find');
+    assert.equal(runTargetOf('{name}', 'tests/a/find.test.js'), 'find.test.js');
+    assert.equal(runTargetOf('{stem}', 'tests/a/find.test.js'), 'find.test');
+    assert.equal(runTargetOf('{stem}', 'tests/.hidden'), '.hidden');
+  });
+
+  it('by default a Run names each test file by its path', () => {
+    assert.deepEqual(lint(ac('node --test t/a.js t/b.js', ['t/a.js', 't/b.js'])), []);
+    assert.deepEqual(lint(ac('node --test t/a.js', ['t/a.js', 't/b.js'])), ['AC-01: **Run:** must name its test file `t/b.js`']);
+    assert.deepEqual(lint(ac('pytest tests/x/test_a.py::test_one', ['tests/x/test_a.py'])), []);
+  });
+
+  it('a Run names it the way runTarget says, and only as a whole name', () => {
+    const run = 'cargo test -p acceptance --test orders_find';
+    assert.deepEqual(lint(ac(run, ['acceptance/tests/orders_find.rs']), '--test {stem}'), []);
+    assert.deepEqual(lint(ac(run, ['acceptance/tests/orders.rs']), '--test {stem}'), [
+      'AC-01: **Run:** must name its test file `acceptance/tests/orders.rs` as runTarget in config.json says: `--test orders`',
+    ]);
+    assert.deepEqual(lint(ac(`${run} acceptance/tests/orders_find.rs`, ['acceptance/tests/orders_find.rs']), '--test {stem}').length, 0);
+    assert.deepEqual(lint(ac('node --test t/a.jsx', ['t/a.js'])), ['AC-01: **Run:** must name its test file `t/a.js`']);
+  });
+
+  it('a manual AC, or one with no Run (the schema reports it), is not held to it', () => {
+    assert.deepEqual(lint(ac(null, ['t/a.js'], 'manual')), []);
+    assert.deepEqual(lint(ac(null, ['t/a.js'])), []);
   });
 });
 

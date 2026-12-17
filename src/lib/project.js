@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, readdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, relative, sep } from 'node:path';
 import { FwError, UsageError, runShell } from './core.js';
-import { isUnwritten, lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
+import { RUN_TARGET_FIELDS, isUnwritten, lintSpec, parsePlan, parseSpec, validatePlan } from './docs.js';
 import { enabledExtensions, withHook } from './extensions.js';
 import { repoRoot } from './git.js';
 import { ID_PATTERN, tmd, tmdConfig } from './schemas.js';
@@ -31,6 +31,10 @@ export const DEFAULT_CONFIG = Object.freeze({
   testRoots: [],
   /** The AC types of every done feature that fw verify and fw gates <id> run again, so a feature cannot break an earlier one. [] (default): CI does it, with fw check --regression. */
   regression: [],
+  /** How an AC's Run names each of its test files: `{path}`, `{name}` (the file name), `{stem}` (the file name without its last extension), in the stack's own words (cargo: `--test {stem}`). fw lint holds every Run to it. */
+  runTarget: '{path}',
+  /** Folders (or files) below the repository root that steer a gate or a Run, such as a runner's config folder (`.cargo`). fw check lists each change to them, as it does the root's files. */
+  watchPaths: [],
   /** Seconds each gate and AC test may run before it is stopped and counts as failed (exit 124), so a test that hangs cannot hold up an unattended run. 0: no limit. */
   commandTimeout: 600,
   /** One feature per run, on the branch `<featureBranch><id>`. */
@@ -273,7 +277,11 @@ export function loadSpec(project, id) {
  * @returns {string[]}
  */
 export function specErrors(project, id, spec) {
-  const errors = lintSpec(spec, { hasReferences: project.exists(project.referencesPath) });
+  const { runTarget } = project.config;
+  if (typeof runTarget !== 'string' || !RUN_TARGET_FIELDS.some((f) => runTarget.includes(f))) {
+    throw new FwError(`"runTarget" in ${CONFIG_FILE} is how a Run names each of its test files, with ${RUN_TARGET_FIELDS.join(', ')} in it (default "{path}"); it is ${JSON.stringify(runTarget)}.`);
+  }
+  const errors = lintSpec(spec, { hasReferences: project.exists(project.referencesPath), runTarget });
   const text = project.read(project.feature(id).spec) ?? '';
   for (const e of withHook(project, 'specProblems')) errors.push(...e.specProblems(project, spec, text));
   return errors;

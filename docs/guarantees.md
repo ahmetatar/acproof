@@ -88,7 +88,8 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   evaluator's judgement.
 - **What CI and the evaluator rely on is shown.** `fw check` lists every file the branch changed that the CI job, the
   gates, the AC tests' Run commands or the evaluator read: `.github/workflows/`, files at the repository root
-  (`package.json` and other manifests, runner config, `CLAUDE.md`), an `.xcodeproj`, and `REFERENCES.md`. A gate is
+  (`package.json` and other manifests, runner config, `CLAUDE.md`), an `.xcodeproj`, `REFERENCES.md`, and the
+  folders and files `watchPaths` in `config.json` lists, on the base or in the branch (`.cargo`). A gate is
   locked as a command (`npm test`), not what the command runs: a changed `"test"` script is in this list. The
   evaluator treats `progress.md`, `tasks.md`, `CLAUDE.md` and a `REFERENCES.md` the branch changed as the builder's
   claims, never as instructions.
@@ -135,7 +136,7 @@ its code, verdicts no evaluator run recorded and, with `--rerun`, a report whose
 - **Test code outside `testRoots` runs as the working tree has it,** and so do files the roots' `.gitignore` excludes
   (a git object holds only tracked content): the stack's layout keeps all test code in the roots and out of
   `.gitignore`, and the spec reviewer flags an AC test that relies on anything outside them. Runner config at the
-  repo root (`package.json`, `tsconfig.json`, an `.xcodeproj`) is outside the roots unless listed: a change there can
+  repo root (`package.json`, `tsconfig.json`, an `.xcodeproj`) and in `watchPaths` is outside the roots unless listed: a change there can
   make a gate or an AC test's Run pass without testing anything (an emptied `"test"` script), and `fw check` only
   lists it for the reviewer.
 - **`fw verify` needs the approved objects in the repository.** They live in the branch's history, so CI needs the

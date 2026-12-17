@@ -1,6 +1,7 @@
 # Stack contract: Node HTTP API
 
 Applies when the app is an HTTP API on Node with no UI of its own. Everything here is settled; ask only the Ask list.
+What each section must settle: `CONTRACT.md` next to this file.
 
 ## Ask
 
@@ -12,7 +13,7 @@ Project name, data store (none, SQLite, or PostgreSQL).
 |---|---|
 | Runtime | Node, the current LTS installed here; `engines.node` in `package.json` |
 | Language | TypeScript, run directly by Node (type stripping): no build step |
-| Type check | `tsc --noEmit` with `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions` |
+| Type check | `tsc --noEmit` with `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions`; `tsconfig.json` excludes `test/acceptance` |
 | HTTP | Express 5 |
 | Validation | zod, at the route boundary |
 | Tests | `node:test` and `node:assert`; API tests start the app on port 0 and call it with `fetch` |
@@ -39,8 +40,9 @@ test/
   <name>.test.ts          the builder's tests for one module (imports src/app.ts, never a test helper from src/)
   acceptance/<feature>/   the feature's AC tests, one file per AC; only fw runs them, never `npm test`
   helpers/                test helpers and fixtures, shared by both
+  run-ac.ts               runs AC test files (below); fw's Run calls it
 package.json
-tsconfig.json
+tsconfig.json             "exclude": ["test/acceptance"]: an AC test may use code the feature has not built yet
 eslint.config.js
 .env.example              every variable config.ts reads, with a safe local value
 .gitignore                node_modules/, .env
@@ -48,7 +50,7 @@ eslint.config.js
 
 `GET /health` answers 200 once the app can serve requests.
 
-## Scripts and gates
+## Gates and AC tests
 
 `package.json` scripts: `start` (`node src/server.ts`), `dev` (`node --watch src/server.ts`), `typecheck`, `lint`, `test` (`node --test "test/*.test.ts"`: the module tests only).
 
@@ -58,12 +60,51 @@ npm run lint
 npm test
 ```
 
-`testRoots`: `["test"]`. `regression`: `["integration", "unit"]`.
+`testRoots`: `["test"]`. `runTarget`: `"{path}"`. `watchPaths`: `[]` (what steers a run sits at the root).
+`regression`: `["integration", "unit"]`.
 
-An AC's Run is `node --test test/acceptance/<feature>/<file>.test.ts`. `npm test` never reaches `test/acceptance/`: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`fw approve` refuses such a gate). fw runs them instead: `fw verify` the feature's own, and with `regression` the integration and unit AC tests of the done features it depends on in `PLAN.md`. Every other done feature's run in CI: `ci.fw.yml` as `fw init` writes it, one job (the tests run in-process, curl against the started app, so they are fast).
+An AC's Run is `node test/run-ac.ts test/acceptance/<feature>/<file>.test.ts`. `node --test` exits 0 for a file
+with no test in it, or one that ends its process before a test finishes; `test/run-ac.ts` runs the files with
+`node:test` and exits 0 only when each one ran a test and every test in it passed. Exit 1 for a failing assertion,
+a test that does not load, a missing file, a file with no test, and a skipped or todo test. Write it as is:
+
+```ts
+// Runs AC test files and exits 0 only when each one ran a test and every test in it passed (none skipped or todo).
+// `node --test` exits 0 for a file with no test in it; fw needs an honest exit code.
+import { resolve } from 'node:path';
+import { run } from 'node:test';
+import { spec } from 'node:test/reporters';
+
+const files = process.argv.slice(2).map((f) => resolve(f));
+if (files.length === 0) {
+  console.error('usage: node test/run-ac.ts <test file>...');
+  process.exit(1);
+}
+
+const passed = new Set<string>();
+const stream = run({ files });
+stream.on('test:summary', ({ file, counts }) => {
+  if (file && counts.tests > 0 && counts.passed === counts.tests) passed.add(file);
+});
+stream.on('end', () => {
+  const bad = files.filter((f) => !passed.has(f));
+  for (const f of bad) console.error(`run-ac: ${f}: no test ran, or not every test passed`);
+  process.exitCode = bad.length ? 1 : 0;
+});
+stream.compose(spec).pipe(process.stdout);
+```
+
+The Run calls `node` directly, never through npm, so no `package.json` script or `.npmrc` stands in for it. `npm test` never reaches `test/acceptance/`: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`fw approve` refuses such a gate). fw runs them instead: `fw verify` the feature's own, and with `regression` the integration and unit AC tests of the done features it depends on in `PLAN.md`. Every other done feature's run in CI: `ci.fw.yml` as `fw init` writes it, one job (the tests run in-process, curl against the started app, so they are fast).
 
 ## REFERENCES.md
 
 - Build: `npm ci`
 - Exercise: `npm start` (PostgreSQL: `docker compose up -d` first), ready when `curl -fsS localhost:$PORT/health` returns 200; then `curl` against `http://localhost:$PORT`, with the seed data and test accounts listed; stop with Ctrl-C or SIGTERM to the `npm start` process (PostgreSQL: `docker compose down`).
 - Limits: third-party services with no local stand-in; ACs that need them are Type: manual.
+
+## CI
+
+In `ci.fw.yml`: `actions/setup-node` with `node-version-file: package.json` (it reads `engines.node`), then `npm ci`.
+One job.
+
+Proven with Node 26.13, TypeScript 6.0, Express 5.3, zod 4.6, ESLint 10.17 (2026-12-17), CI on GitHub Actions `ubuntu-latest`.

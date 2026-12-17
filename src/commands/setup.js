@@ -43,6 +43,8 @@ export const init = {
         featuresDir,
         gates: [],
         testRoots: [],
+        runTarget: DEFAULT_CONFIG.runTarget,
+        watchPaths: DEFAULT_CONFIG.watchPaths,
         featureBranch: DEFAULT_CONFIG.featureBranch,
         loop: DEFAULT_CONFIG.loop,
         maxIterations: DEFAULT_CONFIG.maxIterations,

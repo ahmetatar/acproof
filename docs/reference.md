@@ -6,8 +6,8 @@ Why each check exists and what it cannot stop: [guarantees.md](guarantees.md).
 ## Files
 
 ```
-.feature-workflow/config.json   base branch, features dir, gates, testRoots, regression, featureBranch, loop, maxIterations,
-                                commandTimeout, extensions
+.feature-workflow/config.json   base branch, features dir, gates, testRoots, runTarget, watchPaths, regression,
+                                featureBranch, loop, maxIterations, commandTimeout, extensions
 .feature-workflow/allowed_signers  optional: the keys that may sign approvals and sign-offs (git's SSH format)
 .feature-workflow/calibration.json  the evaluator verdicts a human overruled; every later evaluator reads them
                                 (written by fw overrule; records are only added)
@@ -42,8 +42,15 @@ problem with its line and column. The hook does the same right after the agent w
 **Then** the row for order 1001 is shown with status "Shipped"
 ```
 
-Type is `e2e`, `integration`, `unit` or `manual`; every AC but a manual one names its tests, and its Run includes
-each of them.
+Type is `e2e`, `integration`, `unit` or `manual`; every AC but a manual one names its tests, and its Run names each of
+them as `runTarget` in `config.json` says: `{path}` (the default: the path itself), `{name}` (the file name) or `{stem}`
+(the file name without its last extension), in the runner's own words. A runner that picks a test by its path keeps the
+default; cargo picks it by target, so a Rust project sets `"--test {stem}"`, and the Run of
+`acceptance/tests/orders_find.rs` must hold `--test orders_find`. The stack contract (setup) says which.
+
+`fw check` lists every file a branch changes that a gate or a Run reads besides the test roots: the files at the
+repository root, and the folders and files `watchPaths` in `config.json` lists, here or on the base (a Rust project
+watches `.cargo` and `.config`). The stack contract says which.
 
 `manual` ACs (real device, real payment) are never passed by the evaluator: a human checks them and
 types `/feature-workflow:signoff <id> <AC> --note "..."`.
@@ -291,7 +298,8 @@ src/lib/extensions.js     the extension API: finding, loading and checking the i
 src/sdk.js                what fw gives an extension
 templates/                PLAN.md, REFERENCES.md, feature/*, ci.fw.yml
 skills/                   setup, plan, spec, implement, verify
-skills/setup/stacks/      stack contracts: tools, layout, gates and REFERENCES per project type (node-api)
+skills/setup/stacks/      stack contracts: tools, layout, gates and REFERENCES per project type (CONTRACT.md: what each
+                          settles; node-api, dotnet-api, python-api, rust-api)
 test/fixtures/extensions/  test extensions (the real ones are their own repositories)
 agents/                   spec-reviewer.md, evaluator.md
 hooks/hooks.json
