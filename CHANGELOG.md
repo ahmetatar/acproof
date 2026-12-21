@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.2.0] - 2026-12-21
+
 ### Changed
 
 - Pull requests merge with a merge commit, as the README, the reference and guarantees.md now say: a squash or rebase
