@@ -15,6 +15,23 @@ A [Claude Code](https://claude.com/claude-code) plugin and a CLI, `acproof`, for
 time. You agree on what "done" means before any code is written; the agent then builds until a separate evaluator agent
 says it is done; you review the result.
 
+## Try the Orders API demo without Claude Code
+
+Prerequisites: Node.js 20+ and Git. Use a disposable clone: the script regenerates the example and its transcript.
+
+```bash
+git clone --depth 1 --branch v1.2.0 https://github.com/ahmetatar/acproof.git acproof-demo
+cd acproof-demo
+node test/example/build.mjs
+```
+
+Open [`test/example/RUN.md`](test/example/RUN.md) in your clone. For the `orders` feature:
+
+- `acproof verify orders` exits `1` and reports `unevaluated`, even though the gate and acceptance tests pass.
+- After the script submits the evaluator verdicts, `acproof status orders` exits `0` and reports `DONE`.
+
+This is a real CLI run with scripted agent, evaluator, and human inputs. It does not install or call Claude Code.
+
 ## Why
 
 A coding agent left alone decides for itself when it has finished. It writes the code and the tests, and it can
