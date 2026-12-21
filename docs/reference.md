@@ -76,8 +76,8 @@ A fix needs no spec. What decides its path is one question: does it change what 
 | The fix | Example | Path |
 |---|---|---|
 | changes no AC | a button 2px off, a typo, a crash no AC covers | a branch outside `feature/` (`fix/...`) and a PR, as in any project |
-| keeps an AC test green while the behaviour is wrong | the evaluator passed it, the PR review or production found it broken | `acproof overrule`, then `acproof reopen <id>`: fix the test and the code on `feature/<id>`, approve again |
-| changes what an AC asks for | its **Then** no longer holds | not a fix but a new requirement: `acproof reopen <id>`, change the spec, approve again |
+| keeps an AC test green while the behaviour is wrong | the evaluator passed it, the PR review or production found it broken | `acproof overrule`, then `acproof reopen <id>`: fix the test and the code on `feature/<id>`, approve again (`--allow-green` for the ACs that already pass) |
+| changes what an AC asks for | its **Then** no longer holds | not a fix but a new requirement: `acproof reopen <id>`, change the spec, approve again (`--allow-green` for the ACs that already pass) |
 | adds behaviour no AC asked for | an empty search shows nothing, and no AC said what it should show | a new feature in `PLAN.md` |
 
 On a branch outside `feature/` there is no loop: no spec, no approval, no evaluator. What holds there still holds: the

@@ -31,6 +31,8 @@ Report each problem you find:
    tokens). The spec skill gives them to you with the feature id, as `acproof notes spec-reviewer` prints them.
 9. **Hidden dependency**: the plan entry or spec relies on another plan feature's behaviour or data that is not
    in its Depends. The fix is a plan change: say so, for the human to decide before approval.
+10. **Given that asserts**: a Given that states a result ("gets 404") rather than a starting state; its test does
+    not check it. Make it a starting state, or move the result to an AC's Then.
 
 Answer with a list: `<AC-NN or section>: <problem> — <concrete fix>`. If you find nothing, say
 `No problems found` and name what you checked. Do not praise; do not rewrite the spec.

@@ -12,6 +12,10 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
   the spec reviewer reports such a hidden dependency before approval (a plan change for the human).
 - The Node API stack contract pins `engines.node` as a caret range on the installed version (`^26.13.0`), so CI's
   `setup-node` stays on that major instead of taking a new one unasked.
+- `acproof reopen` and `acproof approve`'s "already passes" refusal say how to approve a feature that is already
+  built: `--allow-green` with the ACs that pass, the refusal as a command to copy.
+- The spec skill proves each AC test can pass before approval (the least app code that passes them, then removed),
+  so a test that can never pass is fixed while it is free; the spec reviewer reports a Given that states a result.
 
 ## [1.0.2] - 2026-12-17
 

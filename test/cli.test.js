@@ -693,6 +693,7 @@ describe('approve', () => {
     const r = repo.acproof(['approve', 'search']);
     assert.equal(r.code, 1);
     assert.match(r.err, /AC-01 already passes/);
+    assert.match(r.err, /\n {2}acproof approve search --allow-green AC-01\n/);
     assert.equal(repo.acproof(['approve', 'search', '--allow-green', 'AC-01']).code, 0);
   });
 

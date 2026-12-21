@@ -155,7 +155,8 @@ function approveFeature(project, id, allowGreenArg) {
     warn(
       `Not approved: ${unexpectedGreen.join(', ')} already pass${unexpectedGreen.length === 1 ? 'es' : ''}.`,
       'A test that passes before the feature exists does not prove the feature.',
-      'Fix the test, or pass --allow-green if the behaviour already exists on purpose.',
+      'Fix the test, or, if the behaviour already exists on purpose (after a reopen, the feature is built), approve with:',
+      `  acproof approve ${id} --allow-green ${unexpectedGreen.join(',')}`,
     );
     return EXIT.NOT_DONE;
   }
@@ -248,7 +249,10 @@ export const reopen = {
     for (const rel of [f.lock, f.report, f.reportMd]) rmSync(project.abs(rel), { force: true });
     recordWrites(project, [f.lock, f.report, f.reportMd], 'human');
     commitHuman(project, [f.lock, f.report, f.reportMd], `Reopen ${id}`);
-    print(`Reopened ${id}: it is a draft again. Change the spec, then: acproof approve ${id}`);
+    print(
+      `Reopened ${id}: it is a draft again. Change the spec or its tests, then: acproof approve ${id}`,
+      `(when ${id} is already built, its AC tests may pass: add --allow-green with the ACs that pass).`,
+    );
     return EXIT.OK;
   },
 };
