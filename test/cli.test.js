@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -753,6 +753,44 @@ describe('approve', () => {
     assert.throws(() => repo.read('docs/features/search/lock.json'));
     repo.write('tests/search.sh', 'cat feature.txt 2>/dev/null | grep -q on\n');
     assert.equal(repo.acproof(['approve', 'search']).code, 0, 'an assertion failure is still red');
+  });
+});
+
+describe('the human\'s slash commands', () => {
+  const dir = new URL('../commands/', import.meta.url).pathname;
+  const commands = readdirSync(dir).filter((f) => f.endsWith('.md')).map((f) => {
+    const text = readFileSync(join(dir, f), 'utf8');
+    return { f, text, allowed: text.match(/^allowed-tools: (.+)$/m)?.[1], line: text.match(/^!`(.+)`$/m)?.[1] };
+  });
+  /** The command's `!` line run as Claude Code runs it: by the shell, $ARGUMENTS replaced, acproof on PATH. */
+  const runLine = (line, args) => {
+    const r = spawnSync('sh', ['-c', line.replace('$ARGUMENTS', args)], {
+      cwd: repo.dir,
+      encoding: 'utf8',
+      env: { ...process.env, ACPROOF_LOOP: '', CLAUDE_CONFIG_DIR: repo.claudeConfig, PATH: `${new URL('../bin', import.meta.url).pathname}:${process.env.PATH}` },
+    });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+
+  it('exit 0 with the output and acproof\'s exit code, so a refusal reaches the agent instead of aborting the command', () => {
+    assert.deepEqual(commands.map((c) => c.f).sort(), ['approve.md', 'overrule.md', 'reopen.md', 'signoff.md']);
+    for (const { f, allowed, line } of commands) {
+      const m = line?.match(/^(acproof [a-z]+) \$ARGUMENTS 2>&1; echo "exit \$\?"$/);
+      assert.ok(m, `${f}: ${line}`);
+      assert.equal(allowed, `Bash(${m[1]}:*), Bash(echo:*)`, f);
+      const r = runLine(line, 'nope');
+      assert.equal(r.code, 0, f);
+      assert.equal(r.err, '', f);
+      assert.match(r.out, /^acproof [a-z]+: [\s\S]+\nexit [1-9]\d*\n$/, f);
+    }
+  });
+
+  it('/acproof:approve shows the "already passes" refusal and its exit code', () => {
+    addFeature(repo, 'search');
+    repo.write('feature.txt', 'on\n');
+    const r = runLine(commands.find((c) => c.f === 'approve.md').line, 'search');
+    assert.equal(r.code, 0);
+    assert.match(r.out, /Not approved: AC-01 already passes[\s\S]*--allow-green AC-01\nexit 1\n$/);
   });
 });
 

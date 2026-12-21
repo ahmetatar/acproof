@@ -17,6 +17,12 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 - The spec skill proves each AC test can pass before approval (the least app code that passes them, then removed),
   so a test that can never pass is fixed while it is free; the spec reviewer reports a Given that states a result.
 
+### Fixed
+
+- A refusal from a human slash command (`/acproof:approve`, `reopen`, `signoff`, `overrule`) reaches the human: the
+  command passes acproof's output and exit code to the agent, which says why and what to do, where Claude Code used to
+  abort it with a bare "Shell command failed". A sign-off that leaves the feature not done no longer aborts either.
+
 ## [1.0.2] - 2026-12-17
 
 ### Changed
