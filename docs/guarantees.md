@@ -143,7 +143,10 @@ its code, verdicts no evaluator run recorded and, with `--rerun`, a report whose
   lists it for the reviewer.
 - **`acproof verify` needs the approved objects in the repository.** They live in the branch's history, so CI needs the
   full history (`fetch-depth: 0`): `acproof check` fails a branch whose new approval records roots it does not contain,
-  and `acproof verify` asks a human (exit 2). A deleted, squash-merged branch cannot re-verify an old approval.
+  and `acproof verify` asks a human (exit 2). Pull requests are merged with a merge commit: a squash or rebase merge
+  keeps only the merged tree, so an approved test root that two features of a phase share (`tests/` without the other's
+  test) is in no commit of the base, and `acproof check --regression` exits 2 on the base and every later branch until
+  the feature is re-approved. Setup turns the other merge methods off on GitHub.
 - **What must stay unchanged is held only by tests.** Behaviour no AC test or gate covers, and properties nothing here
   measures (speed, memory, compatibility with a client no test plays), are not checked. The spec skill and the spec
   reviewer ask for an AC for existing behaviour a feature touches; the rest is for the PR reviewer.

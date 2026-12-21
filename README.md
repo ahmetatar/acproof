@@ -40,7 +40,9 @@ You are there at the start and at the end, not in between.
    and the tests in `lock.json`.
 4. The agent builds the feature on its own branch, `feature/<id>`. Claude Code's Stop hook keeps it working until
    the locked tests pass and the evaluator has passed every AC, or until only a human can move it on.
-5. **You review** the pull request (spec, tests, `lock.json`, code and the evaluator's report) and merge it.
+5. **You review** the pull request (spec, tests, `lock.json`, code and the evaluator's report) and merge it with a
+   merge commit. A squash or rebase merge drops the commits that hold the approved tests, and CI's regression run
+   then fails on every later pull request. `git log --first-parent` shows one line per pull request.
 
 The steps that are yours are slash commands the agent cannot run.
 

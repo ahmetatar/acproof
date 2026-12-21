@@ -90,7 +90,7 @@ export function withApprovedTests(project, id, lock, fn) {
   const missing = missingObjects(project, pick(approved, swapped));
   if (missing.length) {
     throw new AcproofError(
-      `${id}: the approved ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not in this repository: the roots were not committed as approved, or the history is missing. A human fetches the full history, or re-approves (acproof reopen ${id}, acproof approve ${id}).`,
+      `${id}: the approved ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not in this repository: the roots were not committed as approved, the history is missing, or a squash or rebase merge dropped the commits that held them (merge pull requests with a merge commit). A human fetches the full history, or re-approves (acproof reopen ${id}, acproof approve ${id}).`,
       EXIT.NEEDS_HUMAN,
     );
   }

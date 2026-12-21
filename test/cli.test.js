@@ -288,6 +288,40 @@ describe('phases', () => {
     assert.equal(r.code, 0);
   });
 
+  // a and b share the test root tests/: b's approved tests/ (without a's test) is only in feature/b's own commits.
+  for (const [how, merge, code] of [
+    ['a merge commit keeps', (id) => repo.git('merge', '-q', '--no-ff', '-m', `Merge ${id}`, `feature/${id}`), 0],
+    ['a squash merge loses', (id) => {
+      repo.git('merge', '-q', '--squash', `feature/${id}`);
+      repo.git('commit', '-q', '-m', `${id} (squashed)`);
+    }, 2],
+  ]) {
+    it(`${how} the approved test roots two features of a phase share`, () => {
+      draft('a');
+      draft('b');
+      repo.git('switch', '-q', 'main');
+      assert.equal(repo.acproof(['approve', '--phase', '0']).code, 0);
+      for (const id of ['a', 'b']) {
+        repo.git('switch', '-q', `feature/${id}`);
+        repo.write('feature.txt', 'on\n');
+        repo.commit('build');
+        assert.equal(verifyAndPass(repo, id).code, 0);
+        repo.commit('report');
+      }
+      repo.git('switch', '-q', 'main');
+      for (const id of ['a', 'b']) {
+        merge(id);
+        repo.git('branch', '-q', '-D', `feature/${id}`);
+      }
+      repo.git('reflog', 'expire', '--expire=now', '--all');
+      repo.git('gc', '-q', '--prune=now');
+      const r = repo.acproof(['check', '--regression', 'all']);
+      assert.equal(r.code, code, r.err);
+      if (code) assert.match(r.err, /b: the approved tests \([0-9a-f]{12}\) is not in this repository: .*a squash or rebase merge dropped the commits that held them \(merge pull requests with a merge commit\)/);
+      else assert.match(r.out, /regr {2}ok {4}a AC-01[\s\S]*regr {2}ok {4}b AC-01/);
+    });
+  }
+
   it('acproof approve --phase reports a feature that is not approved and goes on with the others', () => {
     draft('a');
     repo.write('feature.txt', 'on\n');

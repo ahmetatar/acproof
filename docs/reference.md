@@ -160,7 +160,8 @@ each on its own branch, with the human there once before and once after:
    sends it on to the next one it can move on (`acproof status --phase 0` reads each feature on its own branch). While
    an extension waits on something that wakes the agent, such as `acproof pr wait` on the PR's CI, the run does not move
    on: the agent ends its turn, and once the wait ends (green, fixed, or handed to the human) the run goes on.
-4. The human reviews and merges the PRs and pulls the base; then phase 1. A feature's branch has only what the base has,
+4. The human reviews and merges the PRs with merge commits (a squash or rebase merge loses the approved tests:
+   [guarantees.md](guarantees.md)) and pulls the base; then phase 1. A feature's branch has only what the base has,
    so `acproof new` and `acproof start` do not create one while a feature it depends on is not done on the local base
    (exit 2, saying when the base is behind `origin`); `--ignore-deps` is the human's call.
 

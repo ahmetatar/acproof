@@ -6,6 +6,13 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Changed
+
+- Pull requests merge with a merge commit, as the README, the reference and guarantees.md now say: a squash or rebase
+  merge loses the approved test roots two features of a phase share, and `acproof check --regression` then fails on
+  the base and every later branch. The setup skill turns the squash and rebase merge methods off on GitHub (asking the
+  human first), and the "not in this repository" error names a squash or rebase merge as a cause.
+
 ## [1.1.0] - 2026-12-21
 
 ### Changed
