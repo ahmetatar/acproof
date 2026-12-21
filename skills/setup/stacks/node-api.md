@@ -11,7 +11,7 @@ Project name, data store (none, SQLite, or PostgreSQL).
 
 | Job | Tool |
 |---|---|
-| Runtime | Node, the current LTS installed here; `engines.node` in `package.json` |
+| Runtime | Node, the current LTS installed here; `engines.node` in `package.json` as a caret range on that version (`^26.13.0`), so CI stays on its major |
 | Language | TypeScript, run directly by Node (type stripping): no build step |
 | Type check | `tsc --noEmit` with `erasableSyntaxOnly`, `verbatimModuleSyntax`, `allowImportingTsExtensions`; `tsconfig.json` excludes `test/acceptance` |
 | HTTP | Express 5 |

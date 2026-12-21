@@ -10,6 +10,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 - The plan skill says a feature whose scope relies on another feature's behaviour or data lists it in Depends, and
   the spec reviewer reports such a hidden dependency before approval (a plan change for the human).
+- The Node API stack contract pins `engines.node` as a caret range on the installed version (`^26.13.0`), so CI's
+  `setup-node` stays on that major instead of taking a new one unasked.
 
 ## [1.0.2] - 2026-12-17
 
