@@ -29,6 +29,8 @@ Report each problem you find:
    fixture) that is not under a `testRoots` entry in `.acproof/config.json`.
 8. **Extensions**: what the notes of the extensions this project uses ask for (its screens, its design
    tokens). The spec skill gives them to you with the feature id, as `acproof notes spec-reviewer` prints them.
+9. **Hidden dependency**: the plan entry or spec relies on another plan feature's behaviour or data that is not
+   in its Depends. The fix is a plan change: say so, for the human to decide before approval.
 
 Answer with a list: `<AC-NN or section>: <problem> — <concrete fix>`. If you find nothing, say
 `No problems found` and name what you checked. Do not praise; do not rewrite the spec.
