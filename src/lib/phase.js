@@ -59,21 +59,41 @@ export function featureRef(project, id) {
 }
 
 /**
- * The state of each feature of phase `n`, each read on its own branch as acproof status <id> reads it there (strict).
- * The checked-out branch is read from the working tree, uncommitted changes and all; any other branch from its last
- * commit, in a throwaway worktree.
+ * The state of each feature, each read on its own branch as acproof status <id> reads it there (strict): the answer is
+ * the same whatever branch is checked out. A feature read on the base (merged, its branch gone) is not strict: other
+ * features merged after it change files too, and CI's regression run holds it done. The checked-out branch is read from
+ * the working tree, uncommitted changes and all; any other from its last commit, in one throwaway worktree per branch.
+ * @param {Project} project
+ * @param {string[]} ids
+ * @returns {Array<{ id: string, ref: string | null, state: string, reasons: string[] }>} in the order of `ids`
+ */
+export function featureStates(project, ids) {
+  const byRef = new Map();
+  for (const id of ids) {
+    const ref = featureRef(project, id);
+    byRef.set(ref, [...(byRef.get(ref) ?? []), id]);
+  }
+  const states = new Map();
+  for (const [ref, group] of byRef) {
+    const read = (p) => group.map((id) => [id, featureState(p, id, { strict: ref !== project.config.base })]);
+    const rows = ref ? readAt(project, ref, read) : group.map((id) => [id, { state: 'no-spec', reasons: [`no branch ${project.config.featureBranch}${id} yet`] }]);
+    for (const [id, state] of rows) states.set(id, { id, ref, ...state });
+  }
+  return ids.map((id) => states.get(id));
+}
+
+/**
+ * The state of each feature of phase `n` (featureStates), in build order.
  * @param {Project} project
  * @param {number} n
- * @returns {Array<{ id: string, ref: string | null, state: string, reasons: string[] }>} in build order
  */
 export function phaseStates(project, n) {
-  const here = currentBranch(project.root);
-  return phaseFeatures(project, n).map((id) => {
-    const ref = featureRef(project, id);
-    if (!ref) return { id, ref, state: 'no-spec', reasons: [`no branch ${project.config.featureBranch}${id} yet`] };
-    const read = (p) => featureState(p, id, { strict: true });
-    return { id, ref, ...(ref === here ? read(project) : atRef(project, ref, read)) };
-  });
+  return featureStates(project, phaseFeatures(project, n));
+}
+
+/** `fn` on the project at `ref`: the working tree when it is checked out, else atRef. */
+export function readAt(project, ref, fn) {
+  return ref === currentBranch(project.root) ? fn(project) : atRef(project, ref, fn);
 }
 
 /**

@@ -1,7 +1,8 @@
 import { EXIT, UsageError, bullets, print, printJson, table, warn } from '../lib/core.js';
 import { buildOrder, isUnwritten, parsePlan, phases, validatePlan } from '../lib/docs.js';
 import { extensionStates } from '../lib/extensions.js';
-import { phaseArg, phaseStates } from '../lib/phase.js';
+import { featureStates, phaseArg, phaseStates, readAt } from '../lib/phase.js';
+import { refExists } from '../lib/git.js';
 import { documentProblems, featureIdArg, findProject, loadPlan, loadProject } from '../lib/project.js';
 import { KINDS, formatCard } from '../lib/schemas.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
@@ -113,17 +114,26 @@ function all(project, json) {
 // ── acproof next ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Features that can be worked on now: not done, with every dependency done.
+ * Features that can be worked on now: not done on their own branch, with every dependency done on the base, which is
+ * what acproof new and acproof start ask for.
  * @param {import('../lib/project.js').Project} project
- * @returns {Array<{ id: string, title: string, state: string, action: string }>} in build order; empty without a plan
+ * @returns {{ next: Array<{ id: string, title: string, state: string, action: string }>, unmerged: string[] }} in build
+ *   order, both empty without a plan; unmerged: the features done on their branch and not on the base yet
  */
 export function nextFeatures(project) {
   const plan = loadPlan(project);
-  if (!plan) return [];
-  const states = new Map(plan.features.map((f) => [f.id, featureState(project, f.id).state]));
-  return buildOrder(plan)
-    .filter((f) => states.get(f.id) !== 'done' && f.dependsOn.every((d) => states.get(d) === 'done'))
-    .map((f) => ({ id: f.id, title: f.title, state: states.get(f.id), action: NEXT_ACTION[states.get(f.id)].replaceAll('<id>', f.id) }));
+  if (!plan) return { next: [], unmerged: [] };
+  const order = buildOrder(plan);
+  const { base } = project.config;
+  const states = new Map(featureStates(project, order.map((f) => f.id)).map((r) => [r.id, r.state]));
+  const doneIn = (p) => new Set(order.filter((f) => featureState(p, f.id).state === 'done').map((f) => f.id));
+  const merged = refExists(`refs/heads/${base}`, project.root) ? readAt(project, base, doneIn) : doneIn(project);
+  return {
+    next: order
+      .filter((f) => states.get(f.id) !== 'done' && f.dependsOn.every((d) => merged.has(d)))
+      .map((f) => ({ id: f.id, title: f.title, state: states.get(f.id), action: NEXT_ACTION[states.get(f.id)].replaceAll('<id>', f.id) })),
+    unmerged: order.filter((f) => states.get(f.id) === 'done' && !merged.has(f.id)).map((f) => f.id),
+  };
 }
 
 /** acproof next: the features whose dependencies are done, and what each needs. */
@@ -132,7 +142,8 @@ export const next = {
   summary: 'List the features that can be worked on now, and what each needs',
   usage: 'acproof next [--json]',
   description: [
-    'A feature is ready when every feature it depends on is done.',
+    'A feature is ready when every feature it depends on is done on the base, that is merged; its own',
+    'state is read on its branch. Features done and not merged yet are named below the list.',
     'Features listed together do not depend on each other and can be built in parallel.',
     'With an extension that is not ready yet (one a human approves), it says so first: features wait for it.',
   ],
@@ -141,7 +152,7 @@ export const next = {
   },
   run({ values, cwd }) {
     const project = loadProject(cwd);
-    const next = nextFeatures(project);
+    const { next, unmerged } = nextFeatures(project);
     const waiting = extensionStates(project).filter((e) => !e.ready);
     if (values.json) {
       printJson(next);
@@ -150,11 +161,13 @@ export const next = {
     for (const e of waiting) {
       print(`${e.label}: ${e.state}. ${e.next}`, ...bullets(e.reasons), `Features are approved only once it is ready.`, '');
     }
+    const merge = unmerged.length ? `Done, not merged into the local ${project.config.base} yet: ${unmerged.join(', ')}.` : null;
     if (next.length === 0) {
-      print(loadPlan(project) ? 'Nothing to do: every feature in the plan is done.' : `No features in ${project.planPath} yet.`);
+      print(merge ?? (loadPlan(project) ? 'Nothing to do: every feature in the plan is done.' : `No features in ${project.planPath} yet.`));
       return EXIT.OK;
     }
     print(...table([['FEATURE', 'STATE', 'NEXT'], ...next.map((f) => [f.id, f.state, f.action])]));
+    if (merge) print('', merge);
     return EXIT.OK;
   },
 };
@@ -170,7 +183,8 @@ export const plan = {
     'Checks ids, dependencies and cycles, then lists the features dependencies first.',
     'A feature\'s phase is 0 when it depends on nothing, else one more than the highest phase it',
     'depends on: the features of one phase can be built side by side (acproof status --phase <n>).',
-    'The state is the one on this branch (acproof status --phase reads each feature on its own).',
+    'Each feature\'s state is read on its own branch (the checked-out one with its uncommitted changes),',
+    'or on the base when it has none, so it is the same whatever branch is checked out.',
     'Exits 1 when the plan has problems.',
   ],
   options: {
@@ -190,7 +204,9 @@ export const plan = {
       return EXIT.NOT_DONE;
     }
     const phase = phases(plan);
-    const rows = buildOrder(plan).map((f) => ({ ...f, phase: phase.get(f.id), state: featureState(project, f.id).state }));
+    const order = buildOrder(plan);
+    const states = featureStates(project, order.map((f) => f.id));
+    const rows = order.map((f, i) => ({ ...f, phase: phase.get(f.id), state: states[i].state, ref: states[i].ref }));
     if (values.json) {
       printJson(rows);
       return EXIT.OK;
@@ -200,8 +216,8 @@ export const plan = {
       return EXIT.OK;
     }
     print(...table([
-      ['#', 'PHASE', 'FEATURE', 'STATE', 'DEPENDS ON'],
-      ...rows.map((f, i) => [i + 1, f.phase, f.id, f.state, f.dependsOn.join(', ') || '—']),
+      ['#', 'PHASE', 'FEATURE', 'STATE', 'READ ON', 'DEPENDS ON'],
+      ...rows.map((f, i) => [i + 1, f.phase, f.id, f.state, f.ref ?? '—', f.dependsOn.join(', ') || '—']),
     ]));
     return EXIT.OK;
   },

@@ -43,7 +43,7 @@ export const NEXT_ACTION = {
   stale: 'acproof verify <id>',
   failing: 'fix what failed, commit, then acproof verify <id>',
   unevaluated: 'start the acproof:evaluator agent with "Evaluate <id>"',
-  'needs-human': 'human: check the listed ACs, then acproof signoff <id> <AC>',
+  'needs-human': 'human: check the listed ACs, then acproof signoff <id> <AC>; acproof reopen <id> when an AC test must change',
   done: '—',
 };
 

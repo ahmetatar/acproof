@@ -72,7 +72,7 @@ export function guardedPaths(project) {
  * @param {'acproof' | 'judge' | 'human'} [by] which command wrote it, and so who may:
  *   acproof  acproof verify, acproof ext add, an extension's build steps: anyone; the hook accepts the change
  *   judge    acproof judge: accepted only in a Bash call of an evaluator started the allowed way
- *            (see isStartedEvaluator)
+ *            (see isStartedEvaluator), or in one that ran while such an evaluator's acproof judge did
  *   human    acproof approve, signoff, reopen and the extensions' human commands: never accepted in a Bash call of
  *            the agent
  */
@@ -140,6 +140,7 @@ export function snapshotBash(project, input) {
       head: revParse(project, 'HEAD'),
       refs: refs(project),
       byEvaluator: isStartedEvaluator(project, input),
+      at: Date.now(),
       files: blobs(project, guardedPaths(project), true),
       harness: blobs(project, harnessPaths(project), true),
     };
@@ -162,8 +163,9 @@ export function checkBash(input) {
   rmSync(file, { force: true });
   const project = findProject(snap.root);
   if (!project) return null;
+  endJudging(project, input);
   try {
-    return problems(project, snap);
+    return problems(project, { ...snap, judged: judgedDuring(project, snap.at) });
   } catch (e) {
     return [
       `acproof could not check what this command changed (${e?.message ?? e}), so a file only acproof or the`,
@@ -284,7 +286,7 @@ function voucher(project, snap) {
     if ((snap.files[p] ?? null) === blob) return true;
     if (isFlagged(p, blob)) return false;
     if (ledger.acproof?.[p]?.includes(blob)) return true;
-    if (snap.byEvaluator && ledger.judge?.[p]?.includes(blob)) return true;
+    if ((snap.byEvaluator || snap.judged) && ledger.judge?.[p]?.includes(blob)) return true;
     if (blob && locked().has(p) && sha() === locked().get(p)) return true;
     if (!blob) return false; // an absence is vouched for only by the snapshot, acproof or HEAD
     if (!history.has(p)) history.set(p, historyBlobs(project, snap, p));
@@ -396,6 +398,8 @@ const EVALUATORS_FILE = 'acproof-evaluators.json';
 const SPAWN_KEYS = new Set(['description', 'prompt', 'subagent_type', 'run_in_background']);
 const HOUR = 60 * 60;
 const KEEP_EVALUATORS = 50;
+/** How long an acproof judge call whose end no hook reported counts as running (ms). */
+const JUDGING_MAX = 60 * 1000;
 
 /**
  * Why this Agent call may not start the evaluator.
@@ -441,6 +445,32 @@ export function recordStart(project, input) {
 }
 
 /**
+ * PreToolUse: a started evaluator's Bash call that runs acproof judge begins. Until endJudging, its writes may also show
+ * up in the check of another Bash call that runs meanwhile (the builder's git status), which accepts them.
+ * @param {Project} project
+ * @param {object} input the PreToolUse hook's JSON
+ */
+export function recordJudging(project, input) {
+  updateEvaluators(project, (state) => {
+    state.judging.push({ call: snapshotFile(input), from: Date.now(), to: null });
+  });
+}
+
+/** PostToolUse: the Bash call recordJudging recorded, if it is this one, is over. */
+function endJudging(project, input) {
+  const call = snapshotFile(input);
+  if (!readEvaluators(project).judging.some((j) => j.call === call)) return;
+  updateEvaluators(project, (state) => {
+    for (const j of state.judging) if (j.call === call) j.to = Date.now();
+  });
+}
+
+/** Whether a started evaluator's acproof judge ran at some time since `at` (ms). */
+function judgedDuring(project, at) {
+  return Number.isFinite(at) && readEvaluators(project).judging.some((j) => (j.to ?? j.from + JUDGING_MAX) >= at);
+}
+
+/**
  * True for a tool call made inside an evaluator that was started the verify skill's way.
  * @param {Project} project
  * @param {{ agent_type?: string, agent_id?: string }} input the hook's JSON
@@ -471,13 +501,13 @@ function nowSeconds() {
   return Math.floor(Date.now() / 1000);
 }
 
-/** The record: spawns waiting for their SubagentStart, and the evaluators kept. */
+/** The record: spawns waiting for their SubagentStart, the evaluators kept, and their acproof judge calls. */
 function readEvaluators(project) {
   try {
     const state = JSON.parse(readFileSync(gitPath(EVALUATORS_FILE, project.root), 'utf8'));
-    return { pending: Array.isArray(state.pending) ? state.pending : [], agents: Array.isArray(state.agents) ? state.agents : [] };
+    return { pending: Array.isArray(state.pending) ? state.pending : [], agents: Array.isArray(state.agents) ? state.agents : [], judging: Array.isArray(state.judging) ? state.judging : [] };
   } catch {
-    return { pending: [], agents: [] };
+    return { pending: [], agents: [], judging: [] };
   }
 }
 
@@ -488,6 +518,7 @@ function updateEvaluators(project, change) {
     change(state);
     state.pending = state.pending.filter((p) => nowSeconds() - p.at < HOUR);
     state.agents = state.agents.slice(-KEEP_EVALUATORS);
+    state.judging = state.judging.slice(-KEEP_EVALUATORS);
     writeFileSync(gitPath(EVALUATORS_FILE, project.root), `${JSON.stringify(state)}\n`);
   } catch {
     // without the record the evaluator cannot judge; acproof judge's block message says why

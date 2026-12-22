@@ -14,4 +14,4 @@ description: 'Turn what the user wants to build into PLAN.md: the intent, the fe
 3. Add no feature the intent does not ask for. Anything you think is missing is a question for the human, not a feature.
 4. Run `acproof plan` until it is clean. Show the human the order and ask the open questions; their answers go into the
    plan.
-5. What next: `acproof next`. Features listed together do not depend on each other and can be built in parallel. `acproof plan` also prints each feature's phase (its dependency level): the human can take a whole phase at once: its specs (spec skill), `/acproof:approve --phase <n>`, then "build phase <n>" (implement skill).
+5. What next: `acproof next` (each feature read on its own branch; a dependency counts once it is merged into the local base). Features listed together do not depend on each other and can be built in parallel. `acproof plan` also prints each feature's phase (its dependency level): the human can take a whole phase at once: its specs (spec skill), `/acproof:approve --phase <n>`, then "build phase <n>" (implement skill).

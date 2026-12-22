@@ -6,7 +6,7 @@ import { EXIT, AcproofError, readJson, warn } from '../lib/core.js';
 import { humanCommands, withHook } from '../lib/extensions.js';
 import { git, gitPath } from '../lib/git.js';
 import {
-  EVALUATOR, checkBash, isEvaluatorAddress, isStartedEvaluator, recordSpawn, recordStart, snapshotBash, spawnProblem,
+  EVALUATOR, checkBash, isEvaluatorAddress, isStartedEvaluator, recordJudging, recordSpawn, recordStart, snapshotBash, spawnProblem,
 } from '../lib/guard.js';
 import { harnessEditProblem } from '../lib/harness.js';
 import { CALIBRATION, CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
@@ -30,7 +30,11 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const DOC_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 /** The core's commands only a human runs; the extensions add theirs (humanCommands in extension.js). */
 const CORE_HUMAN = ['approve', 'reopen', 'signoff', 'overrule'];
+const RUNS_CHECKS = /\bacproof(?:\.js)?\s+(?:verify|gates)\b/;
 const RUNS_VERIFY = /\b(?:acproof|acproof|acproof\.js)\s+verify\b/;
+/** A heredoc's start, `<<'EOF'`; and one whose text only goes into a Markdown file (quoted, so nothing in it runs). */
+const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_]\w*)\1/;
+const TO_MARKDOWN = /(?:^|[;&]|\s)cat\s*>>?\s*(['"]?)[^\s'"|;&<>()$`]+\.md\1\s*<<-?\s*(['"])\w+\2\s*(?:&&[^|]*)?$/;
 const RUNS_JUDGE = /\b(?:acproof|acproof|acproof\.js)\s+judge\b/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 /** The hook events that are not a PreToolUse: every other input is a tool call to allow or block. */
@@ -80,6 +84,7 @@ export const hook = {
     '(and PostToolUseFailure) puts back any the command changed to content acproof did not write, and',
     'reports a commit it made with such content. The same goes for Claude Code\'s settings (all but',
     '"permissions", which Claude Code writes when the human allows a command) and the plugin\'s files.',
+    'Text a heredoc only writes into a Markdown file (cat > spec.md <<\'EOF\') is not read as a command.',
     'Only an evaluator started with exactly "Evaluate <id>" runs acproof judge: PreToolUse (Agent) checks',
     'the call and SubagentStart records the agent; nobody may SendMessage to it.',
     'Does nothing outside a project that uses the workflow.',
@@ -87,7 +92,8 @@ export const hook = {
     '',
     'After an Edit, Write or MultiEdit of one of the workflow\'s documents (PLAN.md, spec.md, tasks.md,',
     'progress.md, an extension\'s), shows the agent what acproof lint finds wrong in it, with line and column.',
-    'As the Stop hook (the loop): on a feature branch (feature/<id>), blocks the agent from ending',
+    'As the Stop hook (the loop): lets the agent stop while a subagent (the evaluator) or acproof verify or',
+    'gates it started still runs in the background, since that wakes it when it ends. Else, on a feature branch (feature/<id>), blocks the agent from ending',
     'its turn while acproof status <id> exits 1, and tells it what is left. It lets the agent stop when',
     'nothing changed since the last block, or after maxIterations blocks for one feature in one session.',
     'In a phase run (acproof start --phase), it then sends the agent on to the next feature of the phase it',
@@ -230,7 +236,7 @@ export function blockReason(project, input, cwd) {
   }
 
   if (tool === 'Bash') {
-    const command = String(args.command || '');
+    const command = withoutMarkdownText(String(args.command || ''));
     const { commands, only, slash } = humanPatterns();
     const byWords = only.exec(command);
     const bySlash = !byWords && slash.exec(command);
@@ -246,8 +252,31 @@ export function blockReason(project, input, cwd) {
         ? 'this evaluator was not started with only "Evaluate <id>": it cannot judge. Start a new one that way.'
         : `acproof judge is for the ${EVALUATOR} agent. Start it with "Evaluate <id>"; do not judge your own work.`;
     }
+    if (RUNS_JUDGE.test(command)) recordJudging(project, input);
   }
   return null;
+}
+
+/**
+ * A Bash command without the text its heredocs only write into Markdown files: a spec or a progress entry that names a
+ * human's command is not a call of it. Every other heredoc is kept (its text may run), and so is one that never ends.
+ * @param {string} command
+ * @returns {string}
+ */
+export function withoutMarkdownText(command) {
+  const lines = command.split('\n');
+  const out = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    out.push(lines[i]);
+    const start = HEREDOC.exec(lines[i]);
+    if (!start) continue;
+    const end = lines.findIndex((l, j) => j > i && l.replace(/^\t+/, '') === start[2]);
+    if (end === -1) continue;
+    if (!TO_MARKDOWN.test(lines[i])) out.push(...lines.slice(i + 1, end));
+    out.push(lines[end]);
+    i = end;
+  }
+  return out.join('\n');
 }
 
 /**
@@ -306,7 +335,7 @@ export function branchFeature(project, branch) {
  * The loop (one feature per run, on its branch): what is left before the agent may end its turn
  * (the feature, a progress entry, the push, then what the extensions ask). Never throws: a broken repository must not trap the agent.
  * @param {Project} project
- * @param {{ session_id?: string }} input the Stop hook's JSON
+ * @param {{ session_id?: string, background_tasks?: any[] }} input the Stop hook's JSON
  * @returns {string | null} null when it may stop
  */
 export function stopReason(project, input) {
@@ -314,6 +343,7 @@ export function stopReason(project, input) {
   try {
     const prompt = readJson(gitPath('acproof-prompt', project.root));
     if (prompt?.session === (input.session_id ?? '') && prompt.human) return null;
+    if (wakesLater(project, input)) return null;
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
     if (!id) return phaseReason(project, input, null);
     return loopReason(project, input, id) ?? progressReason(project, input, id) ?? pushReason(project, input, id)
@@ -324,9 +354,24 @@ export function stopReason(project, input) {
 }
 
 /**
+ * True while something the agent started still runs and wakes it when it ends: a subagent (the evaluator), or acproof
+ * verify or gates in a background shell. The loop then asks nothing: this hook runs again after the wake. Another
+ * background shell does not count: a dev server never ends.
+ * @param {Project} project
+ * @param {{ background_tasks?: Array<{ type?: string, status?: string, command?: string }> }} input
+ * @returns {boolean}
+ */
+function wakesLater(project, input) {
+  const running = (Array.isArray(input.background_tasks) ? input.background_tasks : []).filter((t) => t?.status === 'running');
+  if (running.some((t) => t.type === 'subagent')) return true;
+  return running.some((t) => t.type === 'shell' && RUNS_CHECKS.test(String(t.command ?? ''))) && Boolean(runningAcproof(project));
+}
+
+/**
  * A phase run (acproof start --phase): once the branch's feature lets the agent stop, the next feature of the phase it
  * can move on. While an extension waits on something (its waiting hook, such as CI on a pull request), it lets the
- * agent stop and keeps the run as it is: the wait wakes the agent, and the run goes on from there. Ends the run, and
+ * agent stop and keeps the run as it is: the wait wakes the agent, and the run goes on from there. Before it moves on,
+ * the extensions say what a done feature of the phase still owes on its own branch (its pull request's CI). Ends the run, and
  * lets the agent stop, when no other feature of the phase is left to move on, when nothing changed since the last move
  * (no branch got a commit, the working tree is the same), or after maxIterations moves.
  * @param {Project} project
@@ -339,6 +384,13 @@ function phaseReason(project, input, id) {
   if (!run) return null;
   if (withHook(project, 'waiting').some((e) => e.waiting(project))) return null; // it wakes the agent when it ends: the run goes on then
   const rows = phaseStates(project, run.phase);
+  for (const r of rows) {
+    if (r.id === id || r.state !== 'done' || r.ref === project.config.base) continue;
+    for (const ext of withHook(project, 'phaseStop')) {
+      const reason = ext.phaseStop(project, { id: r.id, branch: r.ref, session: input.session_id ?? '' });
+      if (reason) return reason;
+    }
+  }
   const left = rows.filter((r) => r.id !== id && exitCodeFor(r.state) === EXIT.NOT_DONE);
   const heads = git(['for-each-ref', '--format=%(refname) %(objectname)', 'refs/heads'], project.root);
   const fingerprint = createHash('sha256').update([heads, git(['status', '--porcelain'], project.root)].join('\0')).digest('hex');

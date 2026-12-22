@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path';
 import { EXIT, AcproofError, UsageError, bullets, print, renderTemplate } from '../lib/core.js';
 import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature } from '../lib/git.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
-import { atRef, openPhaseRun, phaseArg, phaseStates } from '../lib/phase.js';
+import { openPhaseRun, phaseArg, phaseStates, readAt } from '../lib/phase.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
 /**
@@ -196,7 +196,7 @@ function baseCheck(project, plan, id, ignoreDeps) {
 
   const deps = plan?.features.find((f) => f.id === id)?.dependsOn ?? [];
   const read = (p) => deps.map((d) => [d, featureState(p, d).state]).filter(([, state]) => state !== 'done');
-  const open = !deps.length ? [] : currentBranch(project.root) === base ? read(project) : atRef(project, base, read);
+  const open = !deps.length ? [] : readAt(project, base, read);
   if (!open.length || ignoreDeps) return { blocked: false, notes: behind ? [`Note: ${branch} starts from the local ${base}, ${behindText}: what was merged there since is not in it.`] : [] };
 
   print(

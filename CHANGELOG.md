@@ -6,6 +6,28 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Added
+
+- An extension's `phaseStop` hook: in a phase run, what a done feature still owes on its own branch.
+- `test/bench/evaluator.mjs` measures the evaluator on projects with known defects.
+
+### Changed
+
+- A weak locked test is no longer the builder's failure. The evaluator judges the product: when it does the AC and only
+  the test falls short, the verdict is `needs-human` (sign off, or reopen to fix the test). It no longer runs the AC
+  tests again.
+- The spec reviewer says which findings block approval and which are the human's to decide.
+- `acproof plan` and `acproof next` read each feature on its own branch, so they say the same on every branch. A
+  dependency counts in `acproof next` once it is merged into the local base.
+
+### Fixed
+
+- The Stop hook no longer sends the agent back, or on to the next feature of a phase, while the evaluator or a
+  background `acproof verify` is still running.
+- The evaluator's verdicts are no longer put back when another command runs while it records them.
+- A command that writes a Markdown file with a heredoc is no longer blocked because the text names `acproof approve`.
+- `acproof status --phase` no longer calls a merged feature stale once another pull request is merged.
+
 ## [1.3.0] - 2026-12-22
 
 ### Changed

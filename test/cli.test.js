@@ -226,6 +226,34 @@ describe('phases', () => {
     assert.match(repo.acproof(['plan']).out, /^#\s+PHASE\s+FEATURE/);
   });
 
+  it('acproof plan and next say the same whatever branch is checked out, and next waits for the merge', () => {
+    draft('a');
+    draft('b');
+    repo.git('switch', '-q', 'main');
+    assert.equal(repo.acproof(['approve', '--phase', '0']).code, 0);
+    repo.git('switch', '-q', 'feature/a');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    assert.equal(verifyAndPass(repo, 'a').code, 0);
+    repo.commit('report');
+    const plan = () => JSON.parse(repo.acproof(['plan', '--json']).out).map((f) => [f.id, f.state, f.ref]);
+    const next = () => JSON.parse(repo.acproof(['next', '--json']).out).map((f) => f.id);
+    for (const on of ['feature/a', 'feature/b', 'main']) {
+      repo.git('switch', '-q', on);
+      assert.deepEqual(plan(), [['a', 'done', 'feature/a'], ['c', 'no-spec', 'main'], ['b', 'approved', 'feature/b']], on);
+      assert.deepEqual(next(), ['b'], `${on}: c depends on a, which is not on main yet`);
+      assert.match(repo.acproof(['next']).out, /^Done, not merged into the local main yet: a\.$/m);
+    }
+    assert.equal(repo.git('worktree', 'list').split('\n').length, 1, 'the worktrees are removed');
+    repo.git('merge', '-q', '--no-ff', '-m', 'Merge a', 'feature/a');
+    assert.deepEqual(next(), ['c', 'b']);
+    repo.git('branch', '-q', '-D', 'feature/a');
+    repo.write('src/later.js', 'x\n');
+    repo.commit('another pull request, merged later');
+    assert.deepEqual(plan()[0], ['a', 'done', 'main'], 'a merged feature stays done when the base moves on');
+    assert.equal(JSON.parse(phase0().out).features[0].state, 'done');
+  });
+
   it('acproof status --phase reads each feature on its own branch, and falls back to the base once it is gone', () => {
     let r = phase0();
     assert.equal(r.code, 2, 'no specs: a human writes them with the agent');
@@ -398,6 +426,26 @@ describe('phases', () => {
       const r = stop();
       assert.equal(r.code, 2, 'the wait ended: on to b');
       assert.match(r.err, /PHASE 0 NOT FINISHED: b \(approved\)[^]*\(move 1 of /);
+    });
+
+    it('asks for what a done feature still owes on its own branch before it moves on or ends', () => {
+      installExtensions(repo, { alpha: null });
+      assert.equal(repo.acproof(['ext', 'add', 'alpha']).code, 0);
+      repo.commit('alpha');
+      approved();
+      repo.acproof(['start', '--phase', '0']);
+      build('a');
+      repo.acproof(['start', 'b']); // the agent went on by itself, past what a owes
+      build('b');
+      const owes = join(repo.dir, '.git/alpha-owes-a');
+      writeFileSync(owes, '');
+      const r = stop();
+      assert.equal(r.code, 2);
+      assert.match(r.err, /^ALPHA OWES a on feature\/a$/m);
+      rmSync(owes);
+      assert.equal(stop().code, 0, 'nothing owed, nothing left: the run ends');
+      writeFileSync(owes, '');
+      assert.equal(stop().code, 0, 'only in a phase run');
     });
 
     it('moves on from a feature the feature loop gave up on, and ends when nothing changed since the last move', () => {
@@ -2179,6 +2227,66 @@ describe('hook', () => {
     assert.equal(hook('Bash', { command: 'acproof verify search' }).code, 0);
   });
 
+  it('does not read text a heredoc writes into a Markdown file as a command, and still reads everything else', () => {
+    approvedFeature(repo);
+    const template = readFileSync(new URL('../templates/feature/spec.md', import.meta.url), 'utf8');
+    assert.match(template, /acproof approve/, 'the spec template names the command');
+    const code = (command) => hook('Bash', { command }).code;
+    assert.equal(code(`cat > docs/features/other/spec.md <<'EOF'\n${template}\nEOF`), 0);
+    assert.equal(code(`git add -A && cat >> "docs/progress.md" <<'EOF' && git add docs\nBlocked on: acproof approve other\nEOF\ngit commit -qm x`), 0);
+    for (const command of [
+      "cat > a.md <<'EOF'\ntext\nEOF\nacproof approve search",
+      "cat > a.md <<'EOF' && acproof approve search\ntext\nEOF",
+      "cat > a.md <<'EOF' | sh\nacproof approve search\nEOF",
+      "sh <<'EOF'\nacproof approve search\nEOF",
+      "cat > a.sh <<'EOF'\nacproof approve search\nEOF",
+      'cat > a.md <<EOF\n$(acproof approve search)\nEOF',
+      "cat > a.md <<'EOF'\nacproof approve search",
+      "sh <<'A'\ncat > a.md <<'EOF'\nA\nacproof approve search\nEOF",
+      "cat > >(sh) a.md <<'EOF'\nacproof approve search\nEOF",
+    ]) assert.equal(code(command), 2, command);
+  });
+
+  it('keeps the verdicts a real evaluator records while another command runs, and still puts back forged ones', () => {
+    approvedFeature(repo);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    repo.acproof(['verify', 'search']);
+    repo.commit('report');
+    const path = 'docs/features/search/report.json';
+    const pending = repo.read(path);
+    const ids = { session_id: 'so', prompt_id: 'po' };
+    const ev = { ...ids, agent_type: 'acproof:evaluator', agent_id: 'a-ov' };
+    repo.acproof(['hook'], { input: hookInput(repo, 'Agent', { description: 'e', subagent_type: 'acproof:evaluator', prompt: 'Evaluate search' }, ids) });
+    repo.acproof(['hook'], { input: JSON.stringify({ cwd: repo.dir, hook_event_name: 'SubagentStart', agent_type: 'acproof:evaluator', agent_id: 'a-ov', ...ids }) });
+
+    const forged = bashThroughHook(repo, () => judge(repo), ids);
+    assert.equal(forged.post.code, 2, 'the builder judges while the evaluator runs but does not judge');
+    assert.equal(repo.read(path), pending);
+
+    // the evaluator says something else than the forgery, whose content stays flagged
+    const verdicts = [{ ac: 'AC-01', verdict: 'pass', reason: 'I ran it and saw it on' }];
+    const call = (event, id) => repo.acproof(['hook'], { input: hookInput(repo, 'Bash', { command: 'acproof judge search' }, { hook_event_name: event, tool_use_id: id, ...ev }) });
+    const poll = bashThroughHook(repo, () => {
+      assert.equal(call('PreToolUse', 'toolu_judge').code, 0);
+      assert.equal(judge(repo, 'search', verdicts).code, 0);
+    }, ids);
+    assert.equal(poll.post.code, 0, `the builder's status loop, over before the evaluator's call: ${poll.post.err}`);
+    assert.equal(call('PostToolUse', 'toolu_judge').code, 0);
+    assert.match(repo.read(path), /I ran it and saw it on/);
+    assert.equal(repo.acproof(['status', 'search']).code, 0);
+
+    repo.commit('verdicts');
+    const late = bashThroughHook(repo, () => repo.write(path, repo.read(path).replace('saw it on', 'saw it off')), ids);
+    assert.equal(late.post.code, 2, 'a forgery after it is put back');
+    repo.write('src/x.js', 'x\n');
+    repo.commit('more code');
+    repo.acproof(['verify', 'search']);
+    repo.commit('report');
+    const again = bashThroughHook(repo, () => judge(repo, 'search', [{ ac: 'AC-01', verdict: 'pass', reason: 'forged' }]), ids);
+    assert.equal(again.post.code, 2, 'once the evaluator\'s call is over, a verdict is not vouched for');
+  });
+
   it('puts back a locked file a shell command changed, however the command names it', () => {
     approvedFeature(repo);
     const test = repo.read('tests/search.sh');
@@ -2520,6 +2628,29 @@ describe('stop hook (the loop)', () => {
     assert.match(r.err, /NOT FINISHED: search is approved\./);
     assert.match(r.err, /Next: implement, then acproof verify search/);
     assert.match(r.err, /iteration 1 of 10/);
+  });
+
+  it('asks nothing while what wakes the agent still runs: a subagent, or acproof verify in the background', () => {
+    approvedFeature(repo);
+    onBranch();
+    const at = (background) => repo.acproof(['hook'], { input: stopInput(repo, 's1', background) }).code;
+    const evaluator = { id: 'a1', type: 'subagent', status: 'running', description: 'Evaluate search', agent_type: 'acproof:evaluator' };
+    const shell = (command) => ({ id: 'b1', type: 'shell', status: 'running', description: 'x', command });
+    for (let i = 0; i < 3; i += 1) assert.equal(at([evaluator]), 0);
+    assert.equal(at([shell('acproof verify search')]), 2, 'no acproof run holds the lock: it is over');
+    writeFileSync(join(repo.dir, '.git/acproof-run'), JSON.stringify({ pid: process.pid, what: 'acproof verify search' }));
+    repo.write('src/a.js', 'x\n');
+    repo.commit('work');
+    assert.equal(at([shell('acproof verify search 2>&1 | tail -5')]), 0);
+    assert.equal(at([shell('npm run dev')]), 2, 'a dev server never ends: it does not hold the loop off');
+    rmSync(join(repo.dir, '.git/acproof-run'));
+    repo.write('src/a.js', 'y\n');
+    repo.commit('more work');
+    assert.equal(at([{ ...evaluator, status: 'completed' }]), 2);
+    repo.write('src/a.js', 'z\n');
+    repo.commit('still more');
+    const r = repo.acproof(['hook'], { input: stopInput(repo) });
+    assert.match(r.err, /iteration 4 of 10/, 'the waits did not use up iterations');
   });
 
   it('lets the turn of a human slash command end; the next prompt is a normal turn again', () => {

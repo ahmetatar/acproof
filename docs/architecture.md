@@ -22,13 +22,13 @@ between: the `acproof` CLI, the plugin's hooks, skills and agents, and the exten
 | Hook | `SubagentStart` → `acproof hook` | records an evaluator started the allowed way; only it may run `acproof judge` |
 | Hook | `SessionStart` → `acproof hook` | records the session's starting HEAD and time (`.git/acproof-session`) |
 | Hook | `UserPromptSubmit` → `acproof hook` | records whether the prompt is a human slash command (`.git/acproof-prompt`); the Stop hook lets that turn end |
-| Hook | `Stop` → `acproof hook` | the loop: sends the agent back while `acproof status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back; for the push; then what the extensions' `stop` hooks ask |
+| Hook | `Stop` → `acproof hook` | the loop: asks nothing while a subagent or a background `acproof verify` still runs; else sends the agent back while `acproof status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back; for the push; then what the extensions' `stop` hooks ask |
 | Skill | `setup`, `plan` | once per project, before any feature |
 | Extension | `ui`, `design`, `pr`: repositories `acproof-<name>`, each a plugin and an npm package `@acproof/<name>` (`/plugin install acproof-<name>@acproof`, then `acproof ext add <name>` with its version) | acproof commands, gates, locked files, checks and document kinds a project adds to the core; notes for the skills and agents (`acproof notes`); their skills and human slash commands (`acproof-ui`: ui skill; `acproof-design`: design skill, `/acproof-design:design-approve`; `acproof-pr`: pr-repair skill) |
 | Skill | `spec` | spec and AC tests, before code |
 | Skill | `implement` | builds the feature on `feature/<id>` |
 | Skill | `verify` | `acproof verify`, then the evaluator |
-| Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs, and tests that can never pass, before approval |
+| Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs, tests that do not prove their AC and tests that can never pass, before approval; says which block it |
 | Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `acproof judge`; gets the verdicts a human overruled (`acproof overrule`) as examples |
 | CI | `acproof check [--rerun <types>] [--regression <types> [--shard k/n]]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), each feature the branch builds done for its code, the gates, reported tests and every done feature's tests pass here; every approval, evaluator run, changed setting and changed file CI, the gates or the evaluator rely on listed; `--shard k/n` splits the regression over parallel jobs where a stack needs it |
 
@@ -172,9 +172,10 @@ stateDiagram-v2
     approved --> unevaluated: acproof verify, all pass
     failing --> unevaluated: fix, commit, acproof verify
     unevaluated --> failing: acproof judge, a fail
-    unevaluated --> needs_human: acproof judge, manual AC or question
+    unevaluated --> needs_human: acproof judge, manual AC, question or weak test
     unevaluated --> done: acproof judge, all pass
     needs_human --> done: HUMAN acproof signoff
+    needs_human --> draft: HUMAN acproof reopen (fix the test)
     done --> stale: code changed after the verified commit
     stale --> unevaluated: acproof verify
     approved --> lock_broken: locked file or gate changed

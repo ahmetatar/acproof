@@ -32,9 +32,12 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   or `acproof gates` puts the roots back, unless they changed since, in which case it stops (exit 2) and prints how to
   recover the pre-run roots. Until then the Stop hook tells the agent to run `acproof gates`.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
-  records its verdicts with `acproof judge`. Its instructions carry worked examples of a fail, a pass and a needs-human. It fails tests that mock the behaviour or assert less than the AC, tries
-  inputs other than the test's, and reads the Shortcuts the builder must list in `progress.md`. `acproof judge`
+  records its verdicts with `acproof judge`. Its instructions carry worked examples of a fail, a pass and a needs-human. It looks for what a locked test leaves open (a mock, an assertion weaker than the AC), checks that in the
+  product, tries inputs other than the test's, and reads the Shortcuts the builder must list in `progress.md`. `acproof judge`
   refuses a working tree that changed since `acproof verify`, or a verdict for an AC the spec does not have.
+- **A weak test is the human's.** The builder cannot change a locked test, so a test that does not prove its AC is not
+  its failure: when the product does it, the evaluator says `needs-human`, and the human signs off or reopens the spec.
+  Whether a test proves its AC is asked before approval, by the spec reviewer.
 - **A real evaluator, with its own instructions.** Only the plugin's agent judges: Claude Code names it
   `acproof:evaluator`, a name a project agent cannot take. The hook lets the builder start it only with the
   prompt `Evaluate <id>` (no other words, model or option), records it when it starts (SubagentStart), lets only an
@@ -57,7 +60,8 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   every commit that changes the project's settings.
 - **Only acproof writes them.** A Bash command is not read for what it might write. Before it runs, the hook records
   those files (as git objects); after it, any that changed to content nothing vouches for is put back, and a commit the
-  command made with such content is reported. Content is vouched for when acproof wrote it (acproof keeps a ledger in
+  command made with such content is reported. Verdicts a started evaluator's `acproof judge` writes while another command
+  runs are the evaluator's. Content is vouched for when acproof wrote it (acproof keeps a ledger in
   `.git/acproof-written.json`), when it matches its `lock.json` hash, when it is in the file's history on a ref that
   existed before the command (`git switch`, `git checkout --`, a rebase), or when it is what HEAD has. Content put back
   is flagged in the ledger, and nothing vouches for it after that, not HEAD or the history: checking a commit's forged
@@ -108,7 +112,8 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   branch that changes or drops a record the base has, and (with `allowed_signers`) an unsigned commit that changes the
   file. It lists each overrule the branch adds for the reviewer. An overrule changes no verdict.
 - **Notes are not code.** `progress.md`, `tasks.md` and `calibration.json` may change after `acproof verify` without making the report stale.
-- **The loop** (Stop hook) sends the agent back while `acproof status` exits 1; it lets an agent that is stuck (nothing
+- **The loop** (Stop hook) sends the agent back while `acproof status` exits 1, unless a subagent or `acproof verify` it
+  started still runs and will wake it; it lets an agent that is stuck (nothing
   changed since the last block) or at `maxIterations` stop, so stopping early is possible, being done early is not:
   `acproof check` fails the PR of a feature that is not done.
 
@@ -119,7 +124,7 @@ The hooks are a brake, not a wall.
 - **They run as the agent's user.** Their records in `.git` (`acproof-written.json`, `acproof-evaluators.json`), the
   snapshot each Bash call is compared with (under `$TMPDIR/acproof-bash`) and the remote branches (whose commits a
   `git pull` brings in as the remote's) can be written by a determined command.
-- **They read `acproof` commands as text.** A human-only command run another way gets past them (also a project skill
+- **They read `acproof` commands as text** (but not what a quoted heredoc writes into a Markdown file). A human-only command run another way gets past them (also a project skill
   the agent writes with a `` !`…` `` line, which Claude Code runs without a Bash tool call). A background command is
   checked when it starts.
 

@@ -140,8 +140,9 @@ export function hookInput(repo, tool, toolInput, extra = {}) {
   return JSON.stringify({ cwd: repo.dir, tool_name: tool, tool_input: toolInput, ...extra });
 }
 
-export function stopInput(repo, session = 's1') {
-  return JSON.stringify({ cwd: repo.dir, hook_event_name: 'Stop', session_id: session, stop_hook_active: false });
+/** The Stop hook's input. background: the background_tasks Claude Code lists. */
+export function stopInput(repo, session = 's1', background = []) {
+  return JSON.stringify({ cwd: repo.dir, hook_event_name: 'Stop', session_id: session, stop_hook_active: false, background_tasks: background, session_crons: [] });
 }
 
 export function sessionStartInput(repo, session = 's1') {

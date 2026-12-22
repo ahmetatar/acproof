@@ -1,8 +1,8 @@
 {
   "feature": "create-order",
-  "commit": "58dce35d97909831b011ad4b50200534a4efc98c",
-  "lockHash": "207800f79e3b8f4f18e2e87671a7c773e5687773ddfd9be0144c0f7c4148b70f",
-  "createdAt": "2026-12-17T16:34:21.874Z",
+  "commit": "d6d04e8c24f5d83a45be429535aa81789add4ffb",
+  "lockHash": "72ef0804bf8e39745ada34875fa1cde9296187f1ff399e36a3deeafaff9e7245",
+  "createdAt": "2026-12-22T13:44:55.849Z",
   "gates": [
     {
       "command": "node --test \"tests/*.test.js\"",
@@ -44,7 +44,7 @@
       ],
       "run": "node --test tests/acceptance/create-order/create.test.js",
       "code": 0,
-      "output": "✔ AC-01: a valid order is created and can be read back (19.728541ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 120.726875",
+      "output": "✔ AC-01: a valid order is created and can be read back (20.047083ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 124.917209",
       "verdict": "pass",
       "reason": "POST /orders { \"total\": 19.9 } returned 201 with id \"1\"; GET /orders/1 returned the same order."
     },
@@ -57,7 +57,7 @@
       ],
       "run": "node --test tests/acceptance/create-order/invalid.test.js",
       "code": 0,
-      "output": "✔ AC-02: an invalid total is refused (21.815791ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 116.307625",
+      "output": "✔ AC-02: an invalid total is refused (22.373625ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 120.436125",
       "verdict": "pass",
       "reason": "A negative total, a string total and a non-JSON body each returned 400 with the error from the contract."
     },
@@ -76,12 +76,12 @@
   "signoffs": {
     "AC-03": {
       "by": "Example Human",
-      "at": "2026-12-17T16:34:22.451Z",
+      "at": "2026-12-22T13:44:56.450Z",
       "note": "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
     }
   },
   "evaluator": {
     "ran": true,
-    "at": "2026-12-17T16:34:22.099Z"
+    "at": "2026-12-22T13:44:56.074Z"
   }
 }

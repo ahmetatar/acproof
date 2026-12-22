@@ -128,6 +128,8 @@ unattended runs.
 
 - **Keeps going.** While `acproof status <id>` exits 1, the Stop hook sends the agent back with what is left (and any
   uncommitted tracked changes) instead of letting it end its turn.
+- **Waits with it.** While a subagent it started (the evaluator) or `acproof verify` or `gates` runs in the background,
+  the hook asks nothing: Claude Code wakes the agent when that ends, and the hook looks again then.
 - **Lets it stop** when the feature is done or waits on a human (exit 2), when nothing changed since the last block
   (a stuck agent writes what it needs under "Blocked on" in `progress.md`), or after `maxIterations` blocks on one
   feature in one session (default 10).
@@ -159,7 +161,8 @@ each on its own branch, with the human there once before and once after:
    of the phase it can move on. The Stop hook keeps it on that feature as for one feature (done, pushed, its PR), then
    sends it on to the next one it can move on (`acproof status --phase 0` reads each feature on its own branch). While
    an extension waits on something that wakes the agent, such as `acproof pr wait` on the PR's CI, the run does not move
-   on: the agent ends its turn, and once the wait ends (green, fixed, or handed to the human) the run goes on.
+   on: the agent ends its turn, and once the wait ends (green, fixed, or handed to the human) the run goes on. Before
+   each move, and before the run ends, an extension can ask for what a done feature still owes on its own branch.
 4. The human reviews and merges the PRs with merge commits (a squash or rebase merge loses the approved tests:
    [guarantees.md](guarantees.md)) and pulls the base; then phase 1. A feature's branch has only what the base has,
    so `acproof new` and `acproof start` do not create one while a feature it depends on is not done on the local base
@@ -216,7 +219,7 @@ Nothing stores a feature's state; `acproof` computes it from the files.
 | `stale` | report is for other code or an older approval, or does not record exactly the spec's ACs | 1 |
 | `failing` | a gate, test or evaluator verdict failed (or a done feature's test, with `regression` set) | 1 |
 | `unevaluated` | tests pass; the evaluator agent has not judged yet | 1 |
-| `needs-human` | a manual AC or an evaluator question is open | 2 |
+| `needs-human` | a manual AC, an evaluator question or a weak locked test is open | 2 |
 | `done` | every AC passed for this code and this approval | 0 |
 
 Exit 1: the agent can move it on. Exit 2: only a human can.
@@ -246,8 +249,8 @@ The same `acproof` commands work in a terminal.
 | Command | Does |
 |---|---|
 | `init` | create config, PLAN.md, REFERENCES.md and the CI job `.github/workflows/ci.acproof.yml` |
-| `plan` | check PLAN.md (ids, dependencies, cycles); print the build order, each feature's phase and state |
-| `next` | features whose dependencies are done, and what each needs |
+| `plan` | check PLAN.md (ids, dependencies, cycles); print the build order, each feature's phase, and its state on its own branch (on the base once merged) |
+| `next` | features whose dependencies are done on the base, and what each needs; the done ones not merged yet |
 | `new <id>` | switch to `feature/<id>` (created from the base, as `start`), feature folder from the templates |
 | `card <kind>` | the format of PLAN.md, spec.md, tasks.md, progress.md or an extension's document, with an example |
 | `lint [<id>...]` | structure of PLAN.md, specs, tasks.md and progress.md, by line and column, and the extensions' spec rules |
