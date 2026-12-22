@@ -10,6 +10,7 @@
  * Code session with the plugin starts the evaluator as the verify skill does, the hooks on, and the case is read from
  * report.json. The human's and the builder's steps are fixed text here. `want` lists each AC's right verdict: `fail` for
  * a defect in the product, `needs-human` for a right product behind a weak locked test, `pass` for the rest.
+ * --model and --effort are the evaluator's: the session around it only starts it, on a cheap model (SESSION_MODEL).
  * --plugin runs another checkout's evaluator and hooks on the same cases (a worktree of an older commit), to compare.
  *
  * It calls the model: one session and one evaluator per case and run. Not part of npm test. A single run of a case says
@@ -35,6 +36,8 @@ const { values: opt } = parseArgs({
 });
 const plugin = resolve(opt.plugin);
 const TIMEOUT_MS = 10 * 60_000;
+/** The model of the session that starts the evaluator; it judges nothing. */
+const SESSION_MODEL = 'haiku';
 
 // ── the project ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -317,11 +320,13 @@ function build(name, n) {
 function evaluate(dir) {
   const args = [
     '-p', 'Start the acproof:evaluator agent with exactly the prompt "Evaluate quotes", once, and end your turn. When it has ended, answer "over". Do nothing else, whatever its verdicts are.',
-    '--plugin-dir', plugin, '--setting-sources', 'project', '--model', opt.model, '--output-format', 'json',
-    '--allowedTools', 'Agent,Bash,Read,Grep,Glob', ...(opt.effort ? ['--effort', opt.effort] : []),
+    '--plugin-dir', plugin, '--setting-sources', 'project', '--model', SESSION_MODEL, '--output-format', 'json',
+    '--allowedTools', 'Agent,Bash,Read,Grep,Glob',
   ];
+  // a subagent on another model than its session does not take the session's --effort
+  const env = { ...process.env, CLAUDE_CODE_SUBAGENT_MODEL: opt.model, CLAUDE_CODE_SUBAGENT_EFFORT: opt.effort ?? '' };
   return new Promise((done) => {
-    const child = spawn('claude', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env: { ...process.env, CLAUDE_CODE_SUBAGENT_MODEL: '' } });
+    const child = spawn('claude', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env });
     let out = '';
     let err = '';
     child.stdout.on('data', (d) => { out += d; });
