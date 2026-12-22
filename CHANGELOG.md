@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.3.0] - 2026-12-22
+
 ### Changed
 
 - A test that can never pass is found before approval without writing the feature first: the spec reviewer traces
