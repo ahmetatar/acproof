@@ -9,12 +9,13 @@ You do not judge your own work: the `acproof:evaluator` agent does, and the repo
 
 1. Commit everything. `acproof verify <id>` refuses an uncommitted tree, since it verifies a commit.
 2. `acproof verify <id>` runs the gates and AC tests (with `regression` set, the fast tests of the done features it depends on too) and writes the report. Commit `report.json` and `report.md` after every run and every `acproof judge`, failing or not: the next run replaces them, so git is their only record, and `acproof verify` refuses until they are committed. A failed gate or test: fix the code (implement skill), commit, verify again. A done feature's failing test (here or in CI's `acproof check --regression`) is your change breaking it: fix the code, never that feature's spec or tests; if the spec needs it to change, stop and tell the human.
-3. When it says `unevaluated`, start the `acproof:evaluator` agent with the prompt `Evaluate <id>` and nothing else: no other words, model or option, and no messages to it afterwards (the hook refuses them, and an evaluator started otherwise cannot judge). It builds, starts and drives the app, then records its verdicts with `acproof judge`.
+3. When it says `unevaluated`, start the `acproof:evaluator` agent with the prompt `Evaluate <id>` and nothing else: no other words, model or option, and no messages to it afterwards (the hook refuses them, and an evaluator started otherwise cannot judge). It builds, starts and drives the app, then records its verdicts with `acproof judge`. It runs in the background and wakes you when it ends: end your turn, and do not poll the report or `acproof status` meanwhile.
 4. Read `<features-dir>/<id>/report.md`. Each `fail` says what the evaluator saw: fix the code, commit, verify again.
    A `needs-human` AC: end your turn with, for each one, exactly what to check (from its reason in the report) on the verified commit, and its ready command, the note left for the human to fill in:
    ```
    /acproof:signoff <id> <AC> --note "<what you checked and saw>"
    ```
+   When the reason is a weak locked test, say so, and give the other way too: `/acproof:reopen <id>` to fix the test, then approve again.
    Never write the note yourself and never run `acproof signoff`; it commits the report itself.
 5. Commit `report.json` and `report.md`. `acproof status <id>` exiting 0 is done here; push and open the PR then (implement skill, step 7).
 

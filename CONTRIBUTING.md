@@ -35,6 +35,9 @@ Tests play the evaluator by piping `{"verdicts": [...]}` into `acproof judge`. T
 - `node test/bench/hook-latency.mjs [features] [extraFiles] [runs]` times `acproof hook` for each Claude Code event on
   that project grown to `features` features. Every hook runs on every tool call, so none should grow with the plan:
   run it when a change touches the hooks.
+- `node test/bench/evaluator.mjs [--model <model>] [--case <name>,...]` starts the real evaluator through Claude Code on
+  small projects whose defects are known and whose tests pass, and says which it caught. It costs tokens; its file says
+  how it works.
 - `vendor/typed-markdown/` is a bundled copy of typed-markdown. Don't edit it by hand; its README says how to update
   it.
 - The extensions ([acproof-ui](https://github.com/ahmetatar/acproof-ui),
@@ -83,6 +86,10 @@ vendor/typed-markdown/    typed-markdown, bundled (its README says how to update
   name.
 - **Fail closed.** When acproof cannot tell whether something holds (a file it cannot read, an extension that does not
   load, a base it cannot find), it refuses; it never passes by default.
+- **The local guard stays small.** The hooks stop a mistake, not a determined agent; CI is the wall. A new way past the
+  Bash guard goes into docs/guarantees.md, not into another record in `src/lib/guard.js`, unless a real run showed it.
+- **Instructions are measured.** A change to `agents/evaluator.md`, or a new model, is checked with
+  `node test/bench/evaluator.mjs`: what it misses, and what it fails wrongly.
 - **A check comes with its test.** A new check has a test that shows the way past it failing; a known way past it
   that stays open goes into docs/guarantees.md, "Known limits".
 - **Docs say each thing once.** The README is the overview; details go in docs/reference.md, the reasons in
