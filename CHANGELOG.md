@@ -6,6 +6,14 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Changed
+
+- A test that can never pass is found before approval without writing the feature first: the spec reviewer traces
+  every assertion to the value it compares, and the spec skill tries what reading cannot settle by passing a
+  hand-made correct result through the test's own helper and assertion, in a scratch folder. This replaces the
+  throwaway app code.
+- The Node API stack contract says to copy `node:sqlite` rows before a deep comparison.
+
 ## [1.2.0] - 2026-12-21
 
 ### Changed

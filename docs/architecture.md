@@ -28,7 +28,7 @@ between: the `acproof` CLI, the plugin's hooks, skills and agents, and the exten
 | Skill | `spec` | spec and AC tests, before code |
 | Skill | `implement` | builds the feature on `feature/<id>` |
 | Skill | `verify` | `acproof verify`, then the evaluator |
-| Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs before approval |
+| Agent | `spec-reviewer` | read-only (Read, Grep, Glob): finds vague or untestable ACs, and tests that can never pass, before approval |
 | Agent | `evaluator` | no edit tools, fresh context: judges each AC, records verdicts with `acproof judge`; gets the verdicts a human overruled (`acproof overrule`) as examples |
 | CI | `acproof check [--rerun <types>] [--regression <types> [--shard k/n]]` | locked files intact, approved roots in history, approvals and sign-offs signed (with `allowed_signers`), each feature the branch builds done for its code, the gates, reported tests and every done feature's tests pass here; every approval, evaluator run, changed setting and changed file CI, the gates or the evaluator rely on listed; `--shard k/n` splits the regression over parallel jobs where a stack needs it |
 

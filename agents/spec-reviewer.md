@@ -33,6 +33,13 @@ Report each problem you find:
    in its Depends. The fix is a plan change: say so, for the human to decide before approval.
 10. **Given that asserts**: a Given that states a result ("gets 404") rather than a starting state; its test does
     not check it. Make it a starting state, or move the result to an AC's Then.
+11. **Test that can never pass**: an assertion a correct app would still fail. Do not judge this at a glance: trace
+    every assertion of every AC test, through its helpers, one line each:
+    `<AC-NN> <file:line>: <where the actual value comes from> → <its exact type and shape when compared> | <expected value, comparison> | holds / never holds / unknown`
+    Suppose the app does exactly what the spec says. Look at what a library returns, not what the test casts it to
+    (a prototype, a number as text, a date's format, key order, whitespace), and at timing and leftover data.
+    `holds` only when the code or the Contracts show it; when it rests on library or runtime behaviour you cannot
+    read here, write `unknown`: the spec skill tries it. `never holds` is a problem to report.
 
-Answer with a list: `<AC-NN or section>: <problem> — <concrete fix>`. If you find nothing, say
+Answer with the trace, then a list: `<AC-NN or section>: <problem> — <concrete fix>`. If you find no problem, say
 `No problems found` and name what you checked. Do not praise; do not rewrite the spec.

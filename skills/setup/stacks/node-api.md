@@ -50,6 +50,9 @@ eslint.config.js
 
 `GET /health` answers 200 once the app can serve requests.
 
+`node:sqlite` returns rows with a null prototype, which `deepStrictEqual` never finds equal to an object literal: a
+test helper that reads rows copies each one (`{ ...row }`).
+
 ## Gates and AC tests
 
 `package.json` scripts: `start` (`node src/server.ts`), `dev` (`node --watch src/server.ts`), `typecheck`, `lint`, `test` (`node --test "test/*.test.ts"`: the module tests only).
