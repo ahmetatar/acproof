@@ -1,6 +1,6 @@
 {
   "name": "acproof",
-  "version": "1.6.0",
+  "version": "1.7.0",
   "description": "Plan features, lock their acceptance criteria and tests before code, build each in a loop on its own branch, and let an independent evaluator agent decide when it is done.",
   "author": {
     "name": "Ahmet Atar",
