@@ -169,7 +169,55 @@ function lines(text) {
 // ── branches ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 /**
- * Switches to the feature's branch (`<featureBranch><id>`), creating it from the base branch when it does not exist.
+ * Whether the feature's branch has something the base lacks: false when there is no branch, or every commit on it is on
+ * the base too (just created, or merged and not deleted).
+ * @param {Project} project
+ * @param {string} id
+ * @returns {boolean}
+ */
+export function hasOwnWork(project, id) {
+  const { root, config: { base, featureBranch } } = project;
+  const own = `refs/heads/${featureBranch}${id}`;
+  if (!refExists(own, root)) return false;
+  return !refExists(`refs/heads/${base}`, root) || run(['merge-base', '--is-ancestor', own, `refs/heads/${base}`], root).status !== 0;
+}
+
+/**
+ * Throws when switching to `branch` would take uncommitted specs or tests along: they would be committed there, on
+ * another feature's branch.
+ * @param {Project} project
+ * @param {string} branch
+ */
+function requireNoDrafts(project, branch) {
+  const here = currentBranch(project.root);
+  if (here === branch) return;
+  const { testRoots } = project.config;
+  const roots = [project.featuresDir, ...(Array.isArray(testRoots) ? testRoots : [])].map((r) => String(r).replace(/\/+$/, ''));
+  const drafts = dirtyPaths(project.root).filter((p) => roots.some((r) => p === r || p.startsWith(`${r}/`)));
+  if (!drafts.length) return;
+  throw new AcproofError([
+    `uncommitted specs or tests would come along to ${branch}. Commit them on ${here ?? 'the branch they belong to'} first (or remove them), then run this again:`,
+    ...drafts.map((p) => `  - ${p}`),
+  ].join('\n'));
+}
+
+/**
+ * Switches to the base branch, where specs are written and approved.
+ * @param {Project} project
+ * @returns {boolean} false when it was checked out already
+ */
+export function switchToBase(project) {
+  const { base } = project.config;
+  if (currentBranch(project.root) === base) return false;
+  if (!refExists(`refs/heads/${base}`, project.root)) throw new AcproofError(`there is no local base branch ${base} to write the spec on (base in config.json).`);
+  requireNoDrafts(project, base);
+  git(['switch', '-q', base], project.root);
+  return true;
+}
+
+/**
+ * Switches to the feature's branch (`<featureBranch><id>`), creating it from the base branch when it does not exist. A
+ * branch with nothing of its own is brought up to the base first. Throws rather than take uncommitted specs or tests along.
  * @param {Project} project
  * @param {string} id
  * @returns {{ branch: string, action: 'on' | 'switched' | 'created' }}
@@ -177,11 +225,13 @@ function lines(text) {
 export function switchToFeature(project, id) {
   const branch = `${project.config.featureBranch}${id}`;
   if (currentBranch(project.root) === branch) return { branch, action: 'on' };
+  requireNoDrafts(project, branch);
+  const base = project.config.base;
   if (refExists(`refs/heads/${branch}`, project.root)) {
+    if (!hasOwnWork(project, id)) run(['branch', '-q', '-f', branch, base], project.root); // refused when another worktree has it checked out
     git(['switch', '-q', branch], project.root);
     return { branch, action: 'switched' };
   }
-  const base = project.config.base;
   if (!refExists(base, project.root)) throw new AcproofError(`the base branch ${base} has no commits to start ${branch} from (base in config.json).`);
   git(['switch', '-q', '-c', branch, base], project.root);
   return { branch, action: 'created' };
@@ -191,8 +241,9 @@ export function switchToFeature(project, id) {
 const FETCH_TIMEOUT = 30_000;
 
 /**
- * Fetches the base branch from origin and fast-forwards the local one, whatever is checked out. Never merges, resets or
- * throws: a base with commits of its own, uncommitted changes on it or no network leaves it as it is.
+ * Fetches the base branch from origin and brings the local one up to it, whatever is checked out: a fast-forward, or a
+ * merge when the local base has commits of its own (approved specs no pull request has brought there yet). Never resets
+ * or throws: a conflict, uncommitted changes on the base or no network leaves it as it is.
  * @param {Project} project
  * @returns {{ updated: number, problem: string | null }} updated: how many commits it moved; problem: why the local base
  *   may lack what was merged. Both empty without an origin or a local base.
@@ -210,15 +261,42 @@ export function updateBase(project) {
   if (!refExists(remote, root)) return { updated: 0, problem: null };
   const [ahead, behind] = git(['rev-list', '--left-right', '--count', `${local}...${remote}`], root).split(/\s+/).map(Number);
   if (!behind) return { updated: 0, problem: null };
-  if (ahead) return { updated: 0, problem: `${base} has ${ahead} commit${ahead === 1 ? '' : 's'} origin/${base} does not have` };
   let moved;
   if (currentBranch(root) === base) {
     if (run(['status', '--porcelain', '--untracked-files=no'], root).stdout.trim()) return { updated: 0, problem: `${base} is checked out with uncommitted changes` };
-    moved = run(['merge', '-q', '--ff-only', remote], root);
+    if (ahead) {
+      moved = run(['-c', 'commit.gpgsign=false', 'merge', '-q', '--no-edit', '--no-verify', '-m', mergeMessage(base), remote], root);
+      if (moved.status !== 0) {
+        run(['merge', '--abort'], root);
+        return { updated: 0, problem: diverged(base, ahead) };
+      }
+    } else {
+      moved = run(['merge', '-q', '--ff-only', remote], root);
+    }
+  } else if (ahead) {
+    // merged without a checkout, so another worktree that has the base checked out would not follow
+    if (run(['worktree', 'list', '--porcelain'], root).stdout.split('\n').includes(`branch ${local}`)) {
+      return { updated: 0, problem: `${base} is checked out in another worktree` };
+    }
+    const tree = run(['merge-tree', '--write-tree', local, remote], root);
+    if (tree.status !== 0) return { updated: 0, problem: diverged(base, ahead) };
+    const was = git(['rev-parse', local], root);
+    const commit = run(['-c', 'commit.gpgsign=false', 'commit-tree', tree.stdout.trim().split('\n')[0], '-p', was, '-p', remote, '-m', mergeMessage(base)], root);
+    moved = commit.status === 0 ? run(['update-ref', local, commit.stdout.trim(), was], root) : commit;
   } else {
     moved = run(['fetch', '-q', '.', `${remote}:${local}`], root); // a fast-forward only; refused when another worktree has it checked out
   }
-  return moved.status === 0 ? { updated: behind, problem: null } : { updated: 0, problem: `${base} could not be fast-forwarded: ${why(moved)}` };
+  return moved.status === 0 ? { updated: behind, problem: null } : { updated: 0, problem: `${base} could not be updated: ${why(moved)}` };
+}
+
+/** The message of the merge updateBase makes. */
+function mergeMessage(base) {
+  return `Merge origin/${base} into ${base}`;
+}
+
+/** updateBase's problem when the local base and origin's could not be merged. */
+function diverged(base, ahead) {
+  return `${base} has ${ahead} commit${ahead === 1 ? '' : 's'} origin/${base} does not have, and the two could not be merged: git merge origin/${base} on ${base} shows why`;
 }
 
 /** How acproof new and acproof start say what switchToFeature did. */

@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { EXIT, AcproofError, UsageError, bullets, print, renderTemplate } from '../lib/core.js';
-import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature, updateBase } from '../lib/git.js';
+import { BRANCH_ACTION, currentBranch, git, hasOwnWork, refExists, repoRoot, switchToBase, switchToFeature, updateBase } from '../lib/git.js';
 import { withHook } from '../lib/extensions.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
 import { openPhaseRun, phaseArg, phaseStates, readAt } from '../lib/phase.js';
@@ -10,7 +10,7 @@ import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 /**
  * Commands that set things up:
  *   acproof init   the workflow in a repository
- *   acproof new    a feature's branch and files
+ *   acproof new    a feature's files, on the base
  *   acproof start  a feature's branch, and what the feature needs next
  */
 
@@ -115,16 +115,16 @@ const IGNORE_DEPS = { type: 'boolean', description: 'create the branch even thou
 
 // ── acproof new ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** acproof new <id>: switches to the feature's branch and creates spec.md, tasks.md and progress.md from the templates. */
+/** acproof new <id>: on the base branch, creates spec.md, tasks.md and progress.md from the templates. */
 export const newFeature = {
   name: 'new',
-  summary: 'Switch to the feature branch and create spec.md, tasks.md and progress.md',
+  summary: 'On the base branch, create spec.md, tasks.md and progress.md',
   usage: 'acproof new <id> [--title <title>] [--ignore-deps]',
   description: [
     'With a PLAN.md, the id must be a feature in it; the title comes from the plan.',
-    'First switches to the feature\'s branch, feature/<id>, creating it from the base (as acproof start):',
-    'the spec, the build and the PR share that branch.',
-    'It is not created while a feature it depends on is not done on the base (exit 2): see acproof start.',
+    'Switches to the base branch when another one is checked out: specs are written and approved there, side by',
+    'side, and acproof start creates the feature\'s branch from it once the spec is approved.',
+    'Creates nothing while a feature it depends on is not done on the base (exit 2): merge its PR, or --ignore-deps.',
   ],
   options: {
     title: { type: 'string', description: 'feature title (default: from the plan, else the id)' },
@@ -141,11 +141,12 @@ export const newFeature = {
     const f = project.feature(id);
     if (project.exists(f.spec)) throw new AcproofError(`${f.spec} already exists.`);
 
+    if (hasOwnWork(project, id)) throw new AcproofError(`${project.config.featureBranch}${id} already exists, with commits of its own: acproof start ${id} switches to it.`);
+
     const base = baseCheck(project, plan, id, values['ignore-deps']);
     if (base.blocked) return EXIT.NEEDS_HUMAN;
-    const { branch, action } = switchToFeature(project, id);
-    print(`${BRANCH_ACTION[action]} ${branch}.`);
-    if (project.exists(f.spec)) throw new AcproofError(`${f.spec} already exists on ${branch}.`);
+    if (switchToBase(project)) print(`Switched to ${project.config.base}.`);
+    if (project.exists(f.spec)) throw new AcproofError(`${f.spec} already exists on ${project.config.base}.`);
 
     // The scope goes into a comment in the template: a `-->` in it would end the comment early.
     const vars = { id, title: values.title || planned?.title || id, scope: (planned?.scope || '').replaceAll('-->', '-- >') };
@@ -186,7 +187,7 @@ function dependencyNote(project, plan, id) {
 function baseCheck(project, plan, id, ignoreDeps) {
   const base = project.config.base;
   const branch = `${project.config.featureBranch}${id}`;
-  if (refExists(`refs/heads/${branch}`, project.root) || !refExists(base, project.root)) return { blocked: false, notes: [] };
+  if (currentBranch(project.root) === branch || hasOwnWork(project, id) || !refExists(base, project.root)) return { blocked: false, notes: [] };
 
   const { updated, problem } = updateBase(project);
   if (updated) print(`Updated ${base} from origin: ${updated} commit${updated === 1 ? '' : 's'}.`);
@@ -195,15 +196,32 @@ function baseCheck(project, plan, id, ignoreDeps) {
   const deps = plan?.features.find((f) => f.id === id)?.dependsOn ?? [];
   const read = (p) => deps.map((d) => [d, featureState(p, d).state]).filter(([, state]) => state !== 'done');
   const open = !deps.length ? [] : readAt(project, base, read);
-  if (!open.length || ignoreDeps) return { blocked: false, notes: stale ? [`Note: ${stale}: what was merged there since may be missing from ${branch}.`] : [] };
+  if (!open.length || ignoreDeps) return { blocked: false, notes: stale ? [`Note: ${stale}: what was merged there since may be missing.`] : [] };
 
   print(
-    `${id} depends on ${open.map(([d, state]) => `${d} (${state} on ${base})`).join(', ')}: ${branch} would start from ${base} without ${open.length === 1 ? 'it' : 'them'}, so it is not created.`,
+    `${id} depends on ${open.map(([d, state]) => `${d} (${state} on ${base})`).join(', ')}: ${branch} would start from ${base} without ${open.length === 1 ? 'it' : 'them'}, so nothing is created.`,
     ...(stale ? [`${stale}: if ${open.length === 1 ? 'its PR is' : 'their PRs are'} merged, fix that first.`] : []),
     `Merge ${open.length === 1 ? 'its PR' : 'their PRs'} into ${base}, or build ${open.length === 1 ? 'it' : 'them'} first (acproof next lists what is ready).`,
-    `Then run this again. To create it anyway (the human's call): --ignore-deps.`,
+    `Then run this again. To go on anyway (the human's call): --ignore-deps.`,
   );
   return { blocked: true, notes: [] };
+}
+
+/**
+ * Whether the feature can be built: once its branch has work of its own, or its spec is approved on the base, which its
+ * branch starts from. Says what is missing when it cannot.
+ * @returns {number | null} the exit code when it cannot; null when it can
+ */
+function notApproved(project, id) {
+  const { base, featureBranch } = project.config;
+  if (currentBranch(project.root) === `${featureBranch}${id}` || hasOwnWork(project, id) || !refExists(base, project.root)) return null;
+  const { state } = readAt(project, base, (p) => featureState(p, id));
+  if (state !== 'no-spec' && state !== 'draft') return null;
+  print(
+    `${id}: ${state.toUpperCase()} on ${base}. ${featureBranch}${id} starts from an approved spec, so it is not created.`,
+    `Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`,
+  );
+  return EXIT.NEEDS_HUMAN;
 }
 
 /** acproof start --phase <n>: opens the phase run and switches to its first feature the agent can move on. */
@@ -219,8 +237,8 @@ function startPhase(project, n) {
   }
   const base = baseCheck(project, loadPlan(project), next.id, false);
   if (base.blocked) return EXIT.NEEDS_HUMAN;
-  openPhaseRun(project, n);
   const { branch, action } = switchToFeature(project, next.id);
+  openPhaseRun(project, n);
   print(
     `Phase ${n} run started: ${rows.map((r) => `${r.id} (${r.state})`).join(', ')}.`,
     `${BRANCH_ACTION[action]} ${branch}.`,
@@ -240,13 +258,15 @@ export const start = {
   summary: "Switch to a feature's branch (creating it from the base) and say what it needs; --phase: build a phase",
   usage: 'acproof start <id> [--ignore-deps] | acproof start --phase <n>',
   description: [
-    'One feature is built on one branch, feature/<id> (featureBranch in config.json): the spec, the',
-    'build and the PR share it, and the Stop hook keeps the agent working only there.',
-    'Switches to it, or creates it from the base branch. acproof new does the same for a new feature.',
-    'Uncommitted changes come along, as with git switch; git refuses when they would be overwritten.',
+    'One feature is built on one branch, feature/<id> (featureBranch in config.json), which its PR',
+    'merges, and the Stop hook keeps the agent working only there.',
+    'Switches to it, or creates it from the base branch once the spec is approved there (else exits 2).',
+    'Refuses while specs or tests are uncommitted: they would end up on this feature\'s branch. Other',
+    'uncommitted changes come along, as with git switch; git refuses when they would be overwritten.',
     'A missing branch is not created while a feature it depends on (PLAN.md) is not done on the base:',
     'the new branch would not have it. Exits 2 then: merge its PR, or --ignore-deps.',
-    'Before it creates one, it fetches the base and fast-forwards the local one, never more than that.',
+    'Before it creates one, it fetches the base and brings the local one up to it (a merge, when the local',
+    'one has approved specs origin does not have yet; never on a conflict).',
     'With --phase <n>: starts a phase run. Switches to the first feature of the phase the agent can',
     'move on (acproof status --phase <n>); once a feature lets the agent stop, the Stop hook sends it on to',
     'the next, until none is left, nothing changed since the last move, or maxIterations moves.',
@@ -269,6 +289,8 @@ export const start = {
 
     const base = baseCheck(project, loadPlan(project), id, values['ignore-deps']);
     if (base.blocked) return EXIT.NEEDS_HUMAN;
+    const waits = notApproved(project, id);
+    if (waits !== null) return waits;
     const { branch, action } = switchToFeature(project, id);
     print(`${BRANCH_ACTION[action]} ${branch}.`, ...base.notes);
     const { state, reasons } = featureState(project, id, { strict: true });

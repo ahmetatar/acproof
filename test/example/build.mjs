@@ -402,7 +402,7 @@ try {
     `${readFileSync(join(dir, `docs/features/${id}/tasks.md`), 'utf8').replace(/<!--[\s\S]*-->\n/, '')}${tasks.map(([title, ac], i) => `- [ ] \`T-0${i + 1}\` ${title}\n  - **Covers:** \`${ac}\`\n`).join('')}`;
 
   const feature = ({ id, spec, tests, tasks, code, verdicts, signoff, did }) => {
-    step(`${id}: spec`, `On its own branch: the spec, with its ACs, and one test per AC, written before the code.`);
+    step(`${id}: spec`, `On the base branch: the spec, with its ACs, and one test per AC, written before the code.`);
     acproof('agent', ['new', id]);
     writes('agent', { [`docs/features/${id}/spec.md`]: spec, [`docs/features/${id}/tasks.md`]: tasksFor(id, tasks), 'tests/helpers.js': TEST_HELPER, ...tests });
     acproof('agent', ['lint', id]);

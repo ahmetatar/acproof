@@ -205,13 +205,12 @@ describe('phases', () => {
   /** a and b depend on nothing (phase 0), c on a (phase 1). */
   const PHASED = '# Plan\n\n## Intent\n\nAn app.\n\n## Features\n\n### `c` C\n\n- **Depends:** `a`\n\nC.\n\n### `a` A\n\nA.\n\n### `b` B\n\nB.\n';
   const branch = () => repo.git('branch', '--show-current');
-  /** acproof new <id> from main, its spec and AC test written and committed on feature/<id>. */
+  /** acproof new <id>, then its spec and AC test, uncommitted on main. */
   const draft = (id) => {
-    repo.git('switch', '-q', 'main');
     assert.equal(repo.acproof(['new', id]).code, 0);
     addFeature(repo, id);
-    repo.commit(`${id} spec`);
   };
+  const start = (id) => assert.equal(repo.acproof(['start', id]).code, 0);
   const phase0 = () => repo.acproof(['status', '--phase', '0', '--json']);
   const states = (r) => JSON.parse(r.out).features.map((f) => [f.id, f.state, f.ref]);
 
@@ -231,16 +230,17 @@ describe('phases', () => {
     draft('b');
     repo.git('switch', '-q', 'main');
     assert.equal(repo.acproof(['approve', '--phase', '0']).code, 0);
-    repo.git('switch', '-q', 'feature/a');
+    start('a');
     repo.write('feature.txt', 'on\n');
     repo.commit('build');
     assert.equal(verifyAndPass(repo, 'a').code, 0);
     repo.commit('report');
+    repo.git('branch', 'feature/b', 'main');
     const plan = () => JSON.parse(repo.acproof(['plan', '--json']).out).map((f) => [f.id, f.state, f.ref]);
     const next = () => JSON.parse(repo.acproof(['next', '--json']).out).map((f) => f.id);
     for (const on of ['feature/a', 'feature/b', 'main']) {
       repo.git('switch', '-q', on);
-      assert.deepEqual(plan(), [['a', 'done', 'feature/a'], ['c', 'no-spec', 'main'], ['b', 'approved', 'feature/b']], on);
+      assert.deepEqual(plan(), [['a', 'done', 'feature/a'], ['c', 'no-spec', 'main'], ['b', 'approved', on === 'feature/b' ? on : 'main']], on);
       assert.deepEqual(next(), ['b'], `${on}: c depends on a, which is not on main yet`);
       assert.match(repo.acproof(['next']).out, /^Done, not merged into the local main yet: a\.$/m);
     }
@@ -254,7 +254,7 @@ describe('phases', () => {
     assert.equal(JSON.parse(phase0().out).features[0].state, 'done');
   });
 
-  it('acproof status --phase reads each feature on its own branch, and falls back to the base once it is gone', () => {
+  it('acproof status --phase reads each feature on its own branch, and reads the base while the branch has nothing of its own', () => {
     let r = phase0();
     assert.equal(r.code, 2, 'no specs: a human writes them with the agent');
     assert.deepEqual(states(r), [['a', 'no-spec', 'main'], ['b', 'no-spec', 'main']]);
@@ -262,8 +262,8 @@ describe('phases', () => {
     draft('b');
     r = phase0();
     assert.equal(r.code, 2, r.err);
-    assert.deepEqual(states(r), [['a', 'draft', 'feature/a'], ['b', 'draft', 'feature/b']]);
-    assert.equal(branch(), 'feature/b', 'reading other branches does not switch');
+    assert.deepEqual(states(r), [['a', 'draft', 'main'], ['b', 'draft', 'main']]);
+    assert.equal(branch(), 'main', 'every spec is on main');
     assert.equal(repo.git('worktree', 'list').split('\n').length, 1, 'the worktrees are removed');
     assert.equal(repo.acproof(['status', '--phase', '1']).code, 2);
     r = repo.acproof(['status', '--phase', '2']);
@@ -273,29 +273,23 @@ describe('phases', () => {
     assert.equal(repo.acproof(['status', '--phase', 'x']).code, 64);
   });
 
-  it('acproof approve --phase approves every draft of the phase on its branch, then the loop moves the phase to done', () => {
+  it('acproof approve --phase approves every draft of the phase on the base, then the loop moves the phase to done', () => {
     draft('a');
     draft('b');
-    repo.write('scratch.txt', 'x\n');
-    let r = repo.acproof(['approve', '--phase', '0']);
-    assert.equal(r.code, 1);
-    assert.match(r.err, /commit or stash these first:\n {2}\?\? scratch\.txt/);
-    repo.rm('scratch.txt');
     assert.equal(repo.acproof(['approve', '--phase', '0', '--allow-green', 'all']).code, 64);
-
-    repo.git('switch', '-q', 'main');
-    r = repo.acproof(['approve', '--phase', '0']);
+    let r = repo.acproof(['approve', '--phase', '0']);
     assert.equal(r.code, 0, r.out + r.err);
     assert.match(r.out, /Phase 0:\n {2}a: approved\n {2}b: approved\n$/);
-    assert.equal(branch(), 'main', 'back where it started');
-    for (const id of ['a', 'b']) assert.equal(repo.git('log', '-1', '--format=%s', `feature/${id}`), `Approve ${id}`);
+    assert.equal(branch(), 'main');
+    assert.equal(repo.git('log', '-2', '--format=%s', 'main'), 'Approve b\nApprove a');
+    assert.equal(repo.git('status', '--porcelain'), '', 'the notes are committed too: nothing is left to go along to a branch');
     r = phase0();
     assert.equal(r.code, 1, 'approved: the agent can move them on');
     assert.deepEqual(states(r).map(([id, state]) => [id, state]), [['a', 'approved'], ['b', 'approved']]);
     assert.match(repo.acproof(['approve', '--phase', '0']).out, /a: skipped: approved\n {2}b: skipped: approved/);
 
     for (const id of ['a', 'b']) {
-      repo.git('switch', '-q', `feature/${id}`);
+      start(id);
       repo.write('feature.txt', 'on\n');
       repo.commit('build');
       assert.equal(verifyAndPass(repo, id).code, 0);
@@ -316,7 +310,8 @@ describe('phases', () => {
     assert.equal(r.code, 0);
   });
 
-  // a and b share the test root tests/: b's approved tests/ (without a's test) is only in feature/b's own commits.
+  // a and b share the test root tests/: a's approved tests/ (without b's test) is only in the commit that approved a,
+  // which reaches the remote's main through the pull requests.
   for (const [how, merge, code] of [
     ['a merge commit keeps', (id) => repo.git('merge', '-q', '--no-ff', '-m', `Merge ${id}`, `feature/${id}`), 0],
     ['a squash merge loses', (id) => {
@@ -325,18 +320,19 @@ describe('phases', () => {
     }, 2],
   ]) {
     it(`${how} the approved test roots two features of a phase share`, () => {
-      draft('a');
-      draft('b');
-      repo.git('switch', '-q', 'main');
-      assert.equal(repo.acproof(['approve', '--phase', '0']).code, 0);
+      const remote = repo.git('rev-parse', 'main');
       for (const id of ['a', 'b']) {
-        repo.git('switch', '-q', `feature/${id}`);
+        draft(id);
+        assert.equal(repo.acproof(['approve', id]).code, 0);
+      }
+      for (const id of ['a', 'b']) {
+        start(id);
         repo.write('feature.txt', 'on\n');
         repo.commit('build');
         assert.equal(verifyAndPass(repo, id).code, 0);
         repo.commit('report');
       }
-      repo.git('switch', '-q', 'main');
+      repo.git('switch', '-q', '-C', 'main', remote);
       for (const id of ['a', 'b']) {
         merge(id);
         repo.git('branch', '-q', '-D', `feature/${id}`);
@@ -345,26 +341,49 @@ describe('phases', () => {
       repo.git('gc', '-q', '--prune=now');
       const r = repo.acproof(['check', '--regression', 'all']);
       assert.equal(r.code, code, r.err);
-      if (code) assert.match(r.err, /b: the approved tests \([0-9a-f]{12}\) is not in this repository: .*a squash or rebase merge dropped the commits that held them \(merge pull requests with a merge commit\)/);
+      if (code) assert.match(r.err, /a: the approved tests \([0-9a-f]{12}\) is not in this repository: .*a squash or rebase merge dropped the commits that held them \(merge pull requests with a merge commit\)/);
       else assert.match(r.out, /regr {2}ok {4}a AC-01[\s\S]*regr {2}ok {4}b AC-01/);
     });
   }
 
   it('acproof approve --phase reports a feature that is not approved and goes on with the others', () => {
     draft('a');
-    repo.write('feature.txt', 'on\n');
-    repo.commit('a test that already passes');
+    repo.write('tests/a.sh', 'true\n'); // a test that already passes
     draft('b');
     const r = repo.acproof(['approve', '--phase', '0']);
     assert.equal(r.code, 1);
     assert.match(r.err, /Not approved: AC-01 already passes/);
     assert.match(r.out, /Phase 0:\n {2}a: NOT approved\n {2}b: approved\n$/);
-    assert.equal(branch(), 'feature/b');
+    assert.equal(branch(), 'main');
+    const started = repo.acproof(['start', 'b']);
+    assert.equal(started.code, 1, 'the draft that is left does not go along to feature/b');
+    assert.match(started.err, /uncommitted specs or tests would come along to feature\/b\. Commit them on main first[^]*docs\/features\/a\/spec\.md/);
+    assert.equal(branch(), 'main');
+  });
+
+  it('acproof approve --phase switches for a draft on its own branch, which needs a clean working tree', () => {
+    draft('a');
+    draft('b');
+    assert.equal(repo.acproof(['approve', '--phase', '0']).code, 0);
+    start('a');
+    repo.write('src/a.js', 'x\n');
+    repo.commit('work on a');
+    assert.equal(repo.acproof(['reopen', 'a']).code, 0);
+    repo.git('switch', '-q', 'main');
+    repo.write('scratch.txt', 'x\n');
+    let r = repo.acproof(['approve', '--phase', '0']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /a is on feature\/a[^]*commit or stash these first:\n {2}\?\? scratch\.txt/);
+    repo.rm('scratch.txt');
+    r = repo.acproof(['approve', '--phase', '0']);
+    assert.equal(r.code, 0, r.out + r.err);
+    assert.equal(branch(), 'main', 'back where it started');
+    assert.equal(repo.git('log', '-1', '--format=%s', 'feature/a'), 'Approve a');
   });
 
   describe('phase run', () => {
     const stop = (session = 's1') => repo.acproof(['hook'], { input: stopInput(repo, session) });
-    /** a and b approved on their branches, back on main. */
+    /** a and b approved on main. */
     const approved = () => {
       draft('a');
       draft('b');
@@ -523,7 +542,7 @@ describe('phases', () => {
       approved();
       const config = JSON.parse(repo.read('.acproof/config.json'));
       for (const id of ['a', 'b']) {
-        repo.git('switch', '-q', `feature/${id}`);
+        start(id);
         repo.write('.acproof/config.json', JSON.stringify({ ...config, maxIterations: 1 }));
         repo.commit('cap');
       }
@@ -545,7 +564,7 @@ describe('phases', () => {
       approved();
       const config = JSON.parse(repo.read('.acproof/config.json'));
       for (const id of ['a', 'b']) {
-        repo.git('switch', '-q', `feature/${id}`);
+        start(id);
         repo.write('.acproof/config.json', JSON.stringify({ ...config, maxIterations: 2 }));
         repo.commit('cap');
       }
@@ -567,74 +586,113 @@ describe('phases', () => {
 describe('feature branch', () => {
   const branch = () => repo.git('branch', '--show-current');
 
-  it('new creates feature/<id> from the base and switches to it', () => {
+  it('new writes the spec on the base, switching to it, and creates no branch', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     repo.commit('plan');
+    repo.git('switch', '-q', '-c', 'side');
     const r = repo.acproof(['new', 'core']);
     assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /Created from the base and switched to feature\/core\./);
-    assert.equal(branch(), 'feature/core');
+    assert.match(r.out, /^Switched to main\.$/m);
+    assert.equal(branch(), 'main');
+    assert.equal(repo.git('branch', '--list', 'feature/*'), '');
   });
 
-  it('start switches to an existing branch, creates a missing one from the base, and says the state', () => {
+  it('keeps specs off other branches: new, start, approve and reopen', () => {
+    approvedFeature(repo, 'core');
+    assert.equal(repo.acproof(['start', 'core']).code, 0);
+    addFeature(repo, 'other');
+    let r = repo.acproof(['new', 'third']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /would come along to main\. Commit them on feature\/core first/);
+    r = repo.acproof(['approve', 'other']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /main has no spec for other, and this is feature\/core: its spec would be committed on the wrong branch/);
+    repo.git('clean', '-fdq');
+
+    repo.write('src/core.js', 'x\n');
+    repo.commit('work on core');
+    repo.git('switch', '-q', 'main');
+    r = repo.acproof(['reopen', 'core']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /core is being built on feature\/core, and this is main: two versions of its spec would exist/);
+    assert.match(repo.acproof(['new', 'core']).err, /already exists/);
+    assert.equal(repo.acproof(['start', 'core']).code, 0);
+    assert.equal(repo.acproof(['reopen', 'core']).code, 0, 'on its own branch');
+    assert.equal(repo.acproof(['approve', 'core']).code, 0);
+  });
+
+  it('start brings a branch with nothing of its own up to the base', () => {
+    approvedFeature(repo, 'core');
+    repo.git('branch', 'feature/core');
+    repo.write('later.txt', 'x\n');
+    repo.commit('later');
+    assert.equal(repo.acproof(['start', 'core']).code, 0);
+    assert.equal(branch(), 'feature/core');
+    assert.equal(repo.read('later.txt'), 'x\n');
+  });
+
+  it('start creates the branch from the base once the spec is approved there, switches to an existing one, and says the state', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     repo.commit('plan');
-    repo.acproof(['new', 'core']);
-    repo.commit('core spec');
-    repo.git('switch', '-q', 'main');
-
     let r = repo.acproof(['start', 'core']);
-    assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /^Switched to feature\/core\.$/m);
-    assert.match(r.out, /^core: DRAFT$/m);
-    assert.equal(branch(), 'feature/core');
-    assert.match(repo.acproof(['start', 'core']).out, /^On feature\/core\.$/m);
+    assert.equal(r.code, 2);
+    assert.match(r.out, /^core: NO-SPEC on main\. feature\/core starts from an approved spec, so it is not created\.$/m);
+    repo.acproof(['new', 'core']);
+    addFeature(repo, 'core');
+    r = repo.acproof(['start', 'core']);
+    assert.equal(r.code, 2);
+    assert.match(r.out, /^core: DRAFT on main\./m);
+    assert.equal(branch(), 'main');
+    assert.equal(repo.git('branch', '--list', 'feature/*'), '');
 
-    r = repo.acproof(['start', 'api']);
-    assert.equal(r.code, 2, 'core is not done on main');
-    assert.equal(branch(), 'feature/core');
-    r = repo.acproof(['start', 'api', '--ignore-deps']);
+    assert.equal(repo.acproof(['approve', 'core']).code, 0);
+    r = repo.acproof(['start', 'core']);
     assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /^Created from the base and switched to feature\/api\.$/m);
-    assert.equal(branch(), 'feature/api');
-    assert.throws(() => repo.read('docs/features/core/spec.md'), 'feature/api starts from main, not from feature/core');
+    assert.match(r.out, /^Created from the base and switched to feature\/core\.$/m);
+    assert.match(r.out, /^core: APPROVED$/m);
+    assert.match(repo.acproof(['start', 'core']).out, /^On feature\/core\.$/m);
+    repo.git('switch', '-q', 'main');
+    assert.match(repo.acproof(['start', 'core']).out, /^Switched to feature\/core\.$/m);
   });
 
-  it('new and start do not create a branch while a dependency is not done on the base', () => {
+  it('new and start do nothing while a dependency is not done on the base', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     repo.commit('plan');
-    assert.doesNotMatch(repo.acproof(['new', 'core']).out, /Note:/, 'core depends on nothing');
-    repo.commit('core spec');
-    repo.git('switch', '-q', 'main');
-    const hasApi = () => repo.git('branch', '--list', 'feature/api') !== '';
-
     for (const args of [['new', 'api'], ['start', 'api']]) {
       const r = repo.acproof(args);
       assert.equal(r.code, 2, args.join(' '));
-      assert.match(r.out, /^api depends on core \(no-spec on main\): feature\/api would start from main without it, so it is not created\.$/m);
+      assert.match(r.out, /^api depends on core \(no-spec on main\): feature\/api would start from main without it, so nothing is created\.$/m);
       assert.match(r.out, /^Merge its PR into main, or build it first/m);
       assert.match(r.out, /--ignore-deps\.$/m);
       assert.equal(branch(), 'main');
-      assert.equal(hasApi(), false);
+      assert.equal(repo.git('status', '--porcelain'), '');
+      assert.equal(repo.git('branch', '--list', 'feature/*'), '');
     }
-    // read on main as committed, also from another branch: core's spec on feature/core does not count
-    repo.git('switch', '-q', 'feature/core');
-    assert.equal(repo.acproof(['start', 'api']).code, 2);
+    assert.doesNotMatch(repo.acproof(['new', 'core']).out, /Note:/, 'core depends on nothing');
+    addFeature(repo, 'core');
+    assert.equal(repo.acproof(['approve', 'core']).code, 0);
+    assert.equal(repo.acproof(['start', 'core']).code, 0);
+    assert.equal(repo.acproof(['start', 'api']).code, 2, 'read on main, also from another branch');
     assert.equal(branch(), 'feature/core');
     assert.equal(repo.git('worktree', 'list').split('\n').length, 1, 'the worktree is removed');
 
-    const r = repo.acproof(['new', 'api', '--ignore-deps']);
+    let r = repo.acproof(['new', 'api', '--ignore-deps']);
     assert.equal(r.code, 0, r.err);
-    assert.equal(branch(), 'feature/api');
-    assert.match(r.out, /Note: api depends on core \(no-spec\), not done yet/, 'the note stays');
-    assert.match(repo.acproof(['start', 'api']).out, /^On feature\/api\.$/m, 'an existing branch is not checked');
+    assert.equal(branch(), 'main');
+    assert.match(r.out, /Note: api depends on core \(approved\), not done yet/, 'the note stays');
+    addFeature(repo, 'api');
+    assert.equal(repo.acproof(['approve', 'api']).code, 0);
+    assert.equal(repo.acproof(['start', 'api']).code, 2);
+    r = repo.acproof(['start', 'api', '--ignore-deps']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(repo.acproof(['start', 'api']).out, /^On feature\/api\.$/m, 'the checked-out branch is not checked');
   });
 
   it('a dependency done on its own branch does not count until it is merged into the base', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     repo.commit('plan');
-    repo.acproof(['start', 'core']);
     approvedFeature(repo, 'core');
+    repo.acproof(['start', 'core']);
     repo.write('feature.txt', 'on\n');
     repo.commit('build core');
     assert.equal(verifyAndPass(repo, 'core').code, 0);
@@ -643,7 +701,7 @@ describe('feature branch', () => {
 
     let r = repo.acproof(['new', 'api']);
     assert.equal(r.code, 2, 'its PR is not merged: main does not have it');
-    assert.match(r.out, /^api depends on core \(no-spec on main\)/m);
+    assert.match(r.out, /^api depends on core \(approved on main\)/m);
     assert.equal(branch(), 'feature/core');
 
     repo.git('switch', '-q', 'main');
@@ -651,7 +709,7 @@ describe('feature branch', () => {
     repo.git('switch', '-q', 'feature/core');
     r = repo.acproof(['new', 'api']);
     assert.equal(r.code, 0, r.out + r.err);
-    assert.equal(branch(), 'feature/api');
+    assert.equal(branch(), 'main');
     assert.doesNotMatch(r.out, /Note:/);
   });
 
@@ -676,19 +734,39 @@ describe('feature branch', () => {
       let r = repo.acproof(['new', 'core']);
       assert.equal(r.code, 0, r.err);
       assert.match(r.out, /^Updated main from origin: 1 commit\.$/m);
-      assert.equal(repo.read('later.txt'), 'merged on the remote\n', 'feature/core has it');
+      assert.equal(repo.read('later.txt'), 'merged on the remote\n');
       assert.equal(at('main'), at('origin/main'));
-      repo.commit('spec');
+      repo.git('clean', '-fdq');
+      repo.git('switch', '-q', '-c', 'side');
 
       repo.git('update-ref', 'refs/heads/main', 'main~1');
       r = repo.acproof(['next']);
       assert.equal(r.code, 0, r.err);
       assert.equal(at('main'), at('origin/main'), 'main is not checked out');
-      assert.equal(branch(), 'feature/core');
+      assert.equal(branch(), 'side');
       assert.equal(repo.git('status', '--porcelain'), '');
     });
 
-    it('leaves the base as it is offline, with commits or changes of its own, or checked out elsewhere, and says why', () => {
+    it('merges origin into a base with commits of its own, checked out or not', () => {
+      repo.git('fetch', '-q');
+      for (const on of ['main', 'side']) {
+        repo.git('switch', '-q', '-C', on);
+        repo.git('update-ref', 'refs/heads/main', at('origin/main~1'));
+        if (on === 'main') repo.git('reset', '-q', '--hard');
+        const tree = repo.git('commit-tree', 'main^{tree}', '-p', 'main', '-m', 'an approval');
+        repo.git('update-ref', 'refs/heads/main', tree);
+        if (on === 'side') repo.git('reset', '-q', '--hard', 'main');
+        const r = repo.acproof(['next']);
+        assert.equal(r.code, 0, r.err);
+        assert.equal(repo.git('log', '-1', '--format=%s', 'main'), 'Merge origin/main into main', on);
+        assert.equal(repo.git('show', 'main:later.txt'), 'merged on the remote', on);
+        assert.equal(repo.git('rev-list', '--count', 'main..origin/main'), '0');
+        assert.equal(branch(), on);
+        assert.equal(repo.git('status', '--porcelain'), '');
+      }
+    });
+
+    it('leaves the base as it is offline, on a conflict, with uncommitted changes, or checked out elsewhere, and says why', () => {
       const before = at('main');
       repo.write('docs/features/PLAN.md', `${PLAN}\n`);
       assert.match(repo.acproof(['next']).err, /^main was not updated from origin \(main is checked out with uncommitted changes\)/m);
@@ -698,23 +776,26 @@ describe('feature branch', () => {
       const other = join(remote, 'worktree');
       repo.git('switch', '-q', '-c', 'side');
       repo.git('worktree', 'add', '-q', other, 'main');
-      assert.match(repo.acproof(['next']).err, /main could not be fast-forwarded/);
+      assert.match(repo.acproof(['next']).err, /main could not be updated/);
       assert.equal(at('main'), before);
       repo.git('worktree', 'remove', '--force', other);
       repo.git('switch', '-q', 'main');
 
-      repo.write('own.txt', 'x\n');
+      repo.write('later.txt', 'something else\n');
       repo.commit('a commit of its own');
+      repo.git('switch', '-q', '-c', 'aside');
+      assert.match(repo.acproof(['next']).err, /could not be merged/, 'not checked out');
+      repo.git('switch', '-q', 'main');
       const own = at('main');
       const blocked = repo.acproof(['new', 'api']);
       assert.equal(blocked.code, 2);
-      assert.match(blocked.out, /^main was not updated from origin \(main has 1 commit origin\/main does not have\): if its PR is merged, fix that first\.$/m);
+      assert.match(blocked.out, /^main was not updated from origin \(main has 1 commit origin\/main does not have, and the two could not be merged: git merge origin\/main on main shows why\): if its PR is merged, fix that first\.$/m);
       assert.equal(at('main'), own);
 
       repo.git('remote', 'set-url', 'origin', join(remote, 'gone'));
       const r = repo.acproof(['new', 'core']);
       assert.equal(r.code, 0, r.err);
-      assert.match(r.out, /^Note: main was not updated from origin \(git fetch origin main failed: .*missing from feature\/core\.$/m);
+      assert.match(r.out, /^Note: main was not updated from origin \(git fetch origin main failed: .*missing\.$/m);
     });
   });
 
@@ -1605,6 +1686,57 @@ describe('acproof check: the features a branch builds', () => {
 
 // These tests make a key with ssh-keygen; without it (a minimal container or CI image) they are skipped, not failed.
 const noSshKeygen = spawnSync('ssh-keygen', ['-?']).error ? 'ssh-keygen is not installed' : false;
+
+describe('acproof check: approved specs waiting on the base', () => {
+  const PR = { env: { GITHUB_HEAD_REF: 'feature/a' } };
+  beforeEach(() => {
+    repo.git('update-ref', 'refs/remotes/origin/main', 'main');
+    approvedFeature(repo, 'a');
+    approvedFeature(repo, 'b');
+    assert.equal(repo.acproof(['start', 'a']).code, 0);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build a');
+  });
+  const finish = () => {
+    assert.equal(verifyAndPass(repo, 'a').code, 0);
+    repo.commit('report');
+  };
+
+  it('passes a pull request that also brings the approval of a feature built elsewhere, and lists it', () => {
+    finish();
+    let r = repo.acproof(['check']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /^Approved in this branch, not built yet[^\n]*\n {2}- b$/m);
+    repo.write('docs/features/b/progress.md', 'work on b\n');
+    repo.commit('b, on the wrong branch');
+    r = repo.acproof(['check']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /b: built in this branch, but approved/);
+  });
+
+  it('fails a feature/<id> branch whose feature is not done, also when its approval is on the base already', () => {
+    repo.git('update-ref', 'refs/remotes/origin/main', 'main');
+    let r = repo.acproof(['check']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /a: built in this branch, but approved/);
+    repo.git('switch', '-q', '--detach'); // as CI checks a pull request out
+    assert.equal(repo.acproof(['check'], PR).code, 1);
+    assert.equal(repo.acproof(['check', '--head', 'feature/a'], { env: { GITHUB_HEAD_REF: '' } }).code, 1);
+    r = repo.acproof(['check'], { env: { GITHUB_HEAD_REF: '' } });
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /the branch is not known/);
+    repo.git('switch', '-q', 'feature/a');
+    finish();
+    assert.equal(repo.acproof(['check']).code, 0);
+  });
+
+  it('fails a feature/<id> branch whose spec is not approved', () => {
+    assert.equal(repo.acproof(['reopen', 'a']).code, 0);
+    const r = repo.acproof(['check']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /a: this is its branch, but its spec is not approved/);
+  });
+});
 
 describe('signed approvals', { skip: noSshKeygen }, () => {
   // A key in allowed_signers on main, and git set up to sign with it.

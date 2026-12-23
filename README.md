@@ -54,7 +54,8 @@ You are there at the start and at the end, not in between.
 1. You and the agent plan the features in `PLAN.md`, with their dependencies.
 2. For one feature, the agent writes `spec.md`: its ACs (Given, When, Then) and a failing test for each.
 3. **You approve** the spec: `/acproof:approve <id>`. `acproof` checks that every test fails, then locks the spec
-   and the tests in `lock.json`.
+   and the tests in `lock.json`. Specs are written and approved on your local main, where you see them side by side;
+   nothing is pushed there, they reach the remote with the pull requests.
 4. The agent builds the feature on its own branch, `feature/<id>`. Claude Code's Stop hook keeps it working until
    the locked tests pass and the evaluator has passed every AC, or until only a human can move it on.
 5. **You review** the pull request (spec, tests, `lock.json`, code and the evaluator's report) and merge it with a
@@ -88,9 +89,9 @@ all, each on its own branch and pull request:
 The phase run ends when every feature of the phase is done or waits on a human, when nothing changed since the last
 move, or after `maxIterations` moves. A feature the loop leaves unfinished goes to you and the run moves on; "build
 phase 0" again picks up from there. With `acproof-pr`, the run does not move on while the agent waits on a pull
-request's CI; it goes on once that CI passes or the pull request is handed to you. After you merge the pull requests and
-pull the base, phase 1 can start: acproof does not start a feature while one it depends on is not done on the local
-base.
+request's CI; it goes on once that CI passes or the pull request is handed to you. After you merge the pull requests,
+phase 1 can start: acproof brings the local base up to date itself, and does not start a feature while one it depends on
+is not done there.
 
 Details: [The loop](docs/reference.md#the-loop) and [Phases](docs/reference.md#phases).
 
@@ -120,7 +121,7 @@ Inside Claude Code the plugin puts `acproof` on the agent's PATH. To run it in y
 
 ```
 "plan the features"                    → PLAN.md: features, dependencies, build order
-"write the spec for feature-03"        → spec.md with ACs and their failing tests, on feature/feature-03
+"write the spec for feature-03"        → spec.md with ACs and their failing tests, on main
 /acproof:approve feature-03   → you lock the spec and tests
 "build feature-03"                     → the agent builds, verifies and calls the evaluator until done
 ```

@@ -76,8 +76,8 @@ A fix needs no spec. What decides its path is one question: does it change what 
 | The fix | Example | Path |
 |---|---|---|
 | changes no AC | a button 2px off, a typo, a crash no AC covers | a branch outside `feature/` (`fix/...`) and a PR, as in any project |
-| keeps an AC test green while the behaviour is wrong | the evaluator passed it, the PR review or production found it broken | `acproof overrule`, then `acproof reopen <id>`: fix the test and the code on `feature/<id>`, approve again (`--allow-green` for the ACs that already pass) |
-| changes what an AC asks for | its **Then** no longer holds | not a fix but a new requirement: `acproof reopen <id>`, change the spec, approve again (`--allow-green` for the ACs that already pass) |
+| keeps an AC test green while the behaviour is wrong | the evaluator passed it, the PR review or production found it broken | `acproof overrule`, then `acproof start <id>` and `acproof reopen <id>`: fix the test and the code on `feature/<id>`, approve again (`--allow-green` for the ACs that already pass) |
+| changes what an AC asks for | its **Then** no longer holds | not a fix but a new requirement: `acproof start <id>` and `acproof reopen <id>`, change the spec, approve again (`--allow-green` for the ACs that already pass) |
 | adds behaviour no AC asked for | an empty search shows nothing, and no AC said what it should show | a new feature in `PLAN.md` |
 
 On a branch outside `feature/` there is no loop: no spec, no approval, no evaluator. What holds there still holds: the
@@ -152,22 +152,33 @@ unattended runs.
 
 A feature's phase is 0 when it depends on nothing, else one more than the highest phase it depends on (`acproof plan`
 prints it). The features of one phase never depend on each other, so one session can build them one after the other,
-each on its own branch, with the human there once before and once after:
+each on its own branch and pull request, with the human there once before and once after:
 
-1. "write the specs for phase 0": the spec skill for each feature, each spec and its tests committed on its branch.
-2. `/acproof:approve --phase 0`: the human reads them and approves every draft of the phase. It switches to
-   each branch for it and back, so the working tree must be clean; one not approved does not stop the others.
+1. "write the specs for phase 0": the spec skill for each feature, every spec and its tests on the local base,
+   side by side.
+2. `/acproof:approve --phase 0`: the human reads them and approves every draft of the phase, each committed on
+   the local base; one not approved does not stop the others. A draft on another branch (a feature reopened on its own)
+   is approved there, which needs a clean working tree.
 3. "build phase 0": the agent runs `acproof start --phase 0`, which opens a phase run and switches to the first feature
-   of the phase it can move on. The Stop hook keeps it on that feature as for one feature (done, pushed, its PR), then
+   of the phase it can move on, on a branch created from the base with every approved spec. The Stop hook keeps it on that feature as for one feature (done, pushed, its PR), then
    sends it on to the next one it can move on (`acproof status --phase 0` reads each feature on its own branch). While
    an extension waits on something that wakes the agent, such as `acproof pr wait` on the PR's CI, the run does not move
    on: the agent ends its turn, and once the wait ends (green, fixed, or handed to the human) the run goes on. Before
    each move, and before the run ends, an extension can ask for what a done feature still owes on its own branch.
 4. The human reviews and merges the PRs with merge commits (a squash or rebase merge loses the approved tests:
    [guarantees.md](guarantees.md)); then phase 1. Nobody pulls: `acproof new`, `acproof start` and `acproof next` fetch the
-   base and fast-forward the local one. A feature's branch has only what the base has,
-   so `acproof new` and `acproof start` do not create one while a feature it depends on is not done on the local base
-   (exit 2, saying when the base could not be updated from `origin`); `--ignore-deps` is the human's call.
+   base and bring the local one up to it, with a merge when it has approvals the remote lacks (never on a conflict). A
+   feature's branch has only what the base has, so `acproof new` writes no spec and `acproof start` creates no branch
+   while a feature it depends on is not done on the local base (exit 2, saying when the base could not be updated from `origin`); `--ignore-deps` is the human's call.
+
+The local base is never pushed: it stays ahead of `origin` with the approvals until the first pull request of the phase,
+which carries them all, merges. `acproof check` lists the specs a pull request only brings along, and fails one from
+`feature/<id>` unless `<id>` is done. In a CI other than GitHub Actions that checks out a commit, give it the branch:
+`--head <branch>`.
+
+`acproof start` and `acproof new` do not switch branches while specs or tests are uncommitted, and `acproof approve` and
+`acproof reopen` refuse on another feature's branch a spec the base does not have, and on any other branch a feature
+whose own branch has work: a spec is never committed on the wrong branch.
 
 When it ends with every feature of the phase done and nothing uncommitted, the Stop hook checks the base out again (a
 feature that waits on a human keeps its branch checked out: a sign-off works there). Two pull requests that pass alone can
@@ -255,12 +266,12 @@ The same `acproof` commands work in a terminal.
 | Command | Does |
 |---|---|
 | `init` | create config, PLAN.md, REFERENCES.md and the CI job `.github/workflows/ci.acproof.yml` |
-| `plan` | check PLAN.md (ids, dependencies, cycles); print the build order, each feature's phase, and its state on its own branch (on the base once merged) |
+| `plan` | check PLAN.md (ids, dependencies, cycles); print the build order, each feature's phase, and its state on its own branch (on the base until it is built, and once merged) |
 | `next` | features whose dependencies are done on the base, and what each needs; the done ones not merged yet |
 | `new <id>` | switch to `feature/<id>` (created from the base, as `start`), feature folder from the templates |
 | `card <kind>` | the format of PLAN.md, spec.md, tasks.md, progress.md or an extension's document, with an example |
 | `lint [<id>...]` | structure of PLAN.md, specs, tasks.md and progress.md, by line and column, and the extensions' spec rules |
-| `approve <id>` | human: red check, then lock; `--phase <n>`: every draft of the phase, each on its branch |
+| `approve <id>` | human: red check, then lock; `--phase <n>`: every draft of the phase, on the base |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
 | `overrule <id> <AC>` | human: record an evaluator verdict found wrong, for later evaluators; `--retire` takes it back |
@@ -269,7 +280,7 @@ The same `acproof` commands work in a terminal.
 | `verify <id>` | gates and AC tests (and the done dependencies', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id> \| --phase <n>]` | done or not, as an exit code; `--phase`: every feature of the phase, each read on its branch |
-| `check [--base <ref> \| --without-base] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals and overrules signed; calibration.json only appended to; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, overrules, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
+| `check [--base <ref> \| --without-base] [--head <branch>] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals and overrules signed; calibration.json only appended to; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, overrules, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
 | `ext <list\|add\|remove\|packages> [<name>]` | the extensions installed here; turn one on or off in this project; what CI installs |
 | `notes <skill or agent>` | what the project's extensions add to its instructions; for the evaluator, the human's overrules too |
 | an extension's | with it on: `design <sub>` (`acproof help` lists them) |

@@ -1,8 +1,8 @@
 {
   "feature": "orders",
-  "commit": "336060900fd8d58aa55a36cf357d79ce87a55a14",
-  "lockHash": "20de1b194f27eaa96f1c2e95611ee8d7e14c79c093801259fc0358b925d8e0c8",
-  "createdAt": "2026-12-22T13:44:50.097Z",
+  "commit": "2457a040714374af59bc4376a1d40b709bf91089",
+  "lockHash": "122d46d868ef712ebbbbe2d8afe5a2eeb0c4506349879daf3bfc462e3bf8e68e",
+  "createdAt": "2026-12-23T07:16:26.723Z",
   "gates": [
     {
       "command": "node --test \"tests/*.test.js\"",
@@ -27,7 +27,7 @@
       ],
       "run": "node --test tests/acceptance/orders/find.test.js",
       "code": 0,
-      "output": "✔ AC-01: staff get an order by its id (16.681875ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 104.506583",
+      "output": "✔ AC-01: staff get an order by its id (46.2945ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 196.460875",
       "verdict": "pass",
       "reason": "Started the server, GET /orders/1001 returned 200 with the order as JSON; the test asserts the full body."
     },
@@ -40,7 +40,7 @@
       ],
       "run": "node --test tests/acceptance/orders/not-found.test.js",
       "code": 0,
-      "output": "✔ AC-02: an unknown id is a 404 (16.73325ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 95.83375",
+      "output": "✔ AC-02: an unknown id is a 404 (31.081ms)\nℹ tests 1\nℹ suites 0\nℹ pass 1\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 137.680375",
       "verdict": "pass",
       "reason": "GET /orders/9999 returned 404 with { \"error\": \"order not found\" }, the test checks status and body."
     }
@@ -48,6 +48,6 @@
   "signoffs": {},
   "evaluator": {
     "ran": true,
-    "at": "2026-12-22T13:44:50.335Z"
+    "at": "2026-12-23T07:16:27.333Z"
   }
 }

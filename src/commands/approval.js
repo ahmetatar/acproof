@@ -4,9 +4,9 @@ import { EXIT, AcproofError, UsageError, print, tail, warn } from '../lib/core.j
 import { activeOverrules, appendRecord, readCalibration } from '../lib/calibration.js';
 import { automatedAcs } from '../lib/docs.js';
 import { extensionStates } from '../lib/extensions.js';
-import { currentBranch, dirtyPaths, git, userName } from '../lib/git.js';
+import { currentBranch, dirtyPaths, git, hasOwnWork, refExists, userName } from '../lib/git.js';
 import { recordWrites } from '../lib/guard.js';
-import { featureRef, phaseArg, phaseFeatures } from '../lib/phase.js';
+import { phaseArg, phaseStates, readAt } from '../lib/phase.js';
 import { CALIBRATION, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import { exitCodeFor, featureState, runGates } from '../lib/state.js';
 import { requireRoots, snapshotRoots } from '../lib/testroots.js';
@@ -41,16 +41,20 @@ export const approve = {
     'config). acproof verify always runs the AC tests with those roots as approved here.',
     'Also records the gates and the extensions: removing or changing one afterwards breaks the lock',
     '(adding one does not).',
-    'Commits spec.md, lock.json and the test roots, so the approved roots are in the history (acproof',
+    'Approves on the base branch, where acproof new writes the spec, or on the feature\'s own branch (after a',
+    'reopen there); refuses on any other branch a spec the base does not have, and a feature whose branch has',
+    'work of its own.',
+    'Commits spec.md, lock.json, the feature\'s notes and the test roots, so the approved roots are in the history (acproof',
     'verify reads them from there); signed, when .acproof/allowed_signers exists.',
-    'With --phase <n>: approves, one after the other, each feature of that phase of the plan (acproof plan)',
-    'that is a draft on its branch, switching to the branch for it and back afterwards. Needs a clean',
-    'working tree. One that is not approved does not stop the others; it exits 1 when any is not.',
+    'With --phase <n>: approves, one after the other, each draft of that phase of the plan (acproof plan) on',
+    'the base. For a draft on another branch (one reopened on its own, or the base when it is not checked out)',
+    'it switches there and back, which needs a clean working tree. One that is not approved does not stop the',
+    'others; it exits 1 when any is not.',
     'The agent cannot run this command (the hook blocks it).',
   ],
   options: {
     'allow-green': { type: 'string', description: 'ACs whose test may already pass (an existing behaviour that is re-specified)' },
-    phase: { type: 'string', description: 'approve every draft of this phase, each on its branch' },
+    phase: { type: 'string', description: 'approve every draft of this phase' },
   },
   run({ positionals, values, cwd }) {
     if (values.phase !== undefined) {
@@ -62,32 +66,27 @@ export const approve = {
 };
 
 /**
- * acproof approve --phase <n>: each draft of the phase approved on its branch; the others listed with their state.
+ * acproof approve --phase <n>: each draft of the phase approved where it is (the base, or its own branch); the others listed with their state.
  * @param {string} cwd
  * @param {number} n
  * @returns {number} 0 when every draft was approved
  */
 function approvePhase(cwd, n) {
   const project = loadProject(cwd);
-  const ids = phaseFeatures(project, n);
+  const rows = phaseStates(project, n);
   const dirty = git(['status', '--porcelain'], project.root);
-  if (dirty) throw new AcproofError(`acproof approve --phase switches branches: commit or stash these first:\n${dirty.split('\n').map((l) => `  ${l}`).join('\n')}`);
   const start = currentBranch(project.root);
+  const away = rows.filter((r) => r.state === 'draft' && r.ref !== start);
+  if (dirty && away.length) throw new AcproofError(`acproof approve --phase switches branches (${away.map((r) => `${r.id} is on ${r.ref}`).join(', ')}): commit or stash these first:\n${dirty.split('\n').map((l) => `  ${l}`).join('\n')}`);
   const results = [];
   try {
-    for (const id of ids) {
-      const ref = featureRef(project, id);
-      if (ref !== `${project.config.featureBranch}${id}`) {
-        results.push({ id, outcome: 'skipped: no spec (no branch yet)' });
-        continue;
-      }
-      git(['switch', '-q', ref], project.root);
-      const here = loadProject(project.root);
-      const { state } = featureState(here, id);
+    for (const { id, ref, state } of rows) {
       if (state !== 'draft') {
         results.push({ id, outcome: `skipped: ${state}` });
         continue;
       }
+      if (currentBranch(project.root) !== ref) git(['switch', '-q', ref], project.root);
+      const here = loadProject(project.root);
       print(`── ${id} (${ref})`);
       let code;
       try {
@@ -108,6 +107,26 @@ function approvePhase(cwd, n) {
 }
 
 /**
+ * Throws when the checked-out branch is not where the feature's spec is approved or reopened: the base, or the
+ * feature's own branch once that has work of its own. Another branch (a fix) will do for a feature the base has already.
+ * @param {import('../lib/project.js').Project} project
+ * @param {string} id
+ */
+function requireItsBranch(project, id) {
+  const { base, featureBranch } = project.config;
+  const branch = currentBranch(project.root);
+  const own = `${featureBranch}${id}`;
+  if (branch === own || !refExists(`refs/heads/${base}`, project.root)) return;
+  if (hasOwnWork(project, id)) {
+    throw new AcproofError(`${id} is being built on ${own}, and this is ${branch ?? 'no branch'}: two versions of its spec would exist. Switch there first: acproof start ${id} (or delete ${own}, if its work is merged or not wanted).`);
+  }
+  if (branch === base) return;
+  if (!readAt(project, base, (p) => p.exists(p.feature(id).spec))) {
+    throw new AcproofError(`${base} has no spec for ${id}, and this is ${branch ?? 'no branch'}: its spec would be committed on the wrong branch. Specs are approved on ${base}: move the files there, then approve.`);
+  }
+}
+
+/**
  * acproof approve <id>.
  * @param {import('../lib/project.js').Project} project
  * @param {string} id
@@ -116,6 +135,7 @@ function approvePhase(cwd, n) {
  */
 function approveFeature(project, id, allowGreenArg) {
   const { spec } = loadSpec(project, id);
+  requireItsBranch(project, id);
   requireCleanSpec(project, id, spec);
   requireSigningSetup(project);
   const waiting = extensionStates(project).find((e) => !e.ready);
@@ -191,7 +211,8 @@ function approveFeature(project, id, allowGreenArg) {
     extensions: project.extensionNames,
     redExitCodes: red,
   });
-  const commit = commitHuman(project, [project.feature(id).spec, project.feature(id).lock, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
+  const f = project.feature(id);
+  const commit = commitHuman(project, [f.spec, f.lock, f.tasks, f.progress, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
   print(
     `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length} files locked in ${project.feature(id).lock}; test roots recorded: ${Object.keys(tests).join(', ')}.`,
     `Committed the spec, lock.json and the test roots as approved${commit ? ` in ${commit.slice(0, 12)}` : ''}.`,
@@ -245,6 +266,7 @@ export const reopen = {
     const id = requireFeatureId(positionals, this.usage);
     const f = project.feature(id);
     if (!project.exists(f.lock)) throw new AcproofError(`${id} is not approved; nothing to reopen.`);
+    requireItsBranch(project, id);
     requireSigningSetup(project);
     for (const rel of [f.lock, f.report, f.reportMd]) rmSync(project.abs(rel), { force: true });
     recordWrites(project, [f.lock, f.report, f.reportMd], 'human');

@@ -6,6 +6,26 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Changed
+
+- Specs are written and approved on the local base branch, side by side, so the human reads a phase's specs without
+  switching branches. `acproof new` creates no branch; `acproof start` creates `feature/<id>` from the base once the spec
+  is approved there, and exits 2 before that. The approvals reach the remote with the pull requests; the base is never
+  pushed. A draft already on its own branch is approved there, as before.
+- `acproof approve` commits the feature's `tasks.md` and `progress.md` too.
+- `acproof check` lists a feature the branch only brings the approval of, instead of failing it as not done.
+- The local base is merged with origin's when it has commits of its own and nothing conflicts.
+
+### Added
+
+- `acproof check` fails a `feature/<id>` branch whose feature is not approved and done, also when its approval is on the
+  base already. `--head <branch>` names the branch where CI checks out a commit (GitHub Actions needs nothing).
+
+### Fixed
+
+- A spec or its tests could be committed on another feature's branch: `acproof new` and `acproof start` took uncommitted
+  ones along, and `acproof approve` ran on any branch. They refuse now, and so does `acproof reopen`.
+
 ## [1.6.0] - 2026-12-23
 
 ### Added

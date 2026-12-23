@@ -46,7 +46,7 @@ flowchart TD
     end
 
     subgraph P1["1 · Spec and lock"]
-        N["acproof new &lt;id&gt;<br/>branch feature/&lt;id&gt;<br/>spec.md · tasks.md · progress.md"]
+        N["acproof new &lt;id&gt;<br/>on the base branch<br/>spec.md · tasks.md · progress.md"]
         SP["spec skill<br/>ACs + their tests, before code"]
         L["acproof lint &lt;id&gt;"]
         R["spec-reviewer agent<br/>(read-only)"]
@@ -60,7 +60,7 @@ flowchart TD
     end
 
     subgraph P2["2 · Build and verify"]
-        ST["acproof start &lt;id&gt;<br/>implement skill"]
+        ST["acproof start &lt;id&gt;<br/>branch feature/&lt;id&gt;<br/>implement skill"]
         G["acproof gates &lt;id&gt;"]
         CODE["code + commit per slice"]
         V["acproof verify &lt;id&gt;<br/>gates + AC tests<br/>with approved test roots"]
@@ -113,7 +113,7 @@ sequenceDiagram
     participant CI as CI (acproof check)
 
     Note over A,Hk: SessionStart hook records HEAD and time
-    A->>F: acproof new ID (switch to feature/ID)
+    A->>F: acproof new ID (on the base branch)
     A->>A: spec skill: spec.md, AC tests
     A->>F: acproof lint ID
     A->>SR: review ID

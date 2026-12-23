@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node
 import { join } from 'node:path';
 import { AcproofError, UsageError, readJson } from './core.js';
 import { buildOrder, phases } from './docs.js';
-import { currentBranch, git, gitPath, refExists } from './git.js';
+import { currentBranch, git, gitPath, hasOwnWork, refExists } from './git.js';
 import { LEDGER } from './guard.js';
 import { loadPlan, loadProject } from './project.js';
 import { featureState } from './state.js';
@@ -10,8 +10,8 @@ import { runningAcproof, swapPending } from './testroots.js';
 
 /**
  * A phase: the features of the plan at one dependency depth (docs.js phases). Phase 0 depends on nothing; the
- * features of one phase never depend on each other. Each feature still lives on its own branch, so a phase's state is
- * read from each feature's branch, not from the checked-out one.
+ * features of one phase never depend on each other. The specs are written and approved on the base; each feature is
+ * built on its own branch, so a phase's state is read from each feature's branch, not from the checked-out one.
  *
  * A phase run (acproof start --phase) is the agent building a phase in one session: the Stop hook, once the feature of
  * the checked-out branch lets it stop, sends it on to the next feature of the phase it can move on (hook.js).
@@ -47,15 +47,15 @@ export function phaseFeatures(project, n) {
 }
 
 /**
- * Where a feature's state is read: its branch, or the base once the branch is gone (merged and deleted), or nowhere
- * yet.
+ * Where a feature's state is read: its branch, or the base while the branch has nothing of its own (not created yet, or
+ * merged), or nowhere yet. The checked-out branch counts as it is: work on it may be uncommitted.
  * @param {Project} project
  * @param {string} id
  * @returns {string | null} a branch name; null when neither exists
  */
 export function featureRef(project, id) {
   const branch = `${project.config.featureBranch}${id}`;
-  if (refExists(`refs/heads/${branch}`, project.root)) return branch;
+  if (refExists(`refs/heads/${branch}`, project.root) && (currentBranch(project.root) === branch || hasOwnWork(project, id))) return branch;
   return refExists(`refs/heads/${project.config.base}`, project.root) ? project.config.base : null;
 }
 

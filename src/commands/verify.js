@@ -7,7 +7,7 @@ import { calibrationChanges } from '../lib/calibration.js';
 import { EXIT, AcproofError, UsageError, bullets, print, tail, warn } from '../lib/core.js';
 import { extensionGates, extensionLockProblems, extensionLocks, withHook } from '../lib/extensions.js';
 import { AC_TYPES } from '../lib/schemas.js';
-import { changedSince, commitsSince, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
+import { changedSince, commitsSince, currentBranch, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
 import { CALIBRATION, CONFIG_FILE, DEFAULT_CONFIG, featureIdArg, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import {
@@ -232,7 +232,7 @@ export const check = {
   name: 'check',
   runLock: (values) => values.rerun !== undefined || values.regression !== undefined,
   summary: 'CI check: every locked file matches its approval; approvals made after code are listed',
-  usage: 'acproof check [<id>...] [--base <ref> | --without-base] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit> [--shard <k>/<n>]]',
+  usage: 'acproof check [<id>...] [--base <ref> | --without-base] [--head <branch>] [--rerun <all|e2e,integration,unit>] [--regression <all|e2e,integration,unit> [--shard <k>/<n>]]',
   description: [
     'Fails when spec.md or an AC test of an approved feature no longer matches lock.json.',
     'Run it in CI on every pull request. Helpers and fixtures may change: acproof verify runs the',
@@ -252,7 +252,10 @@ export const check = {
     'the folders and files "watchPaths" in config.json lists (here or on the base).',
     '',
     'Fails when a feature this branch builds (its folder changed here) is not done: its state (acproof status),',
-    'a report whose commit is not in the branch, or a file the branch changed after that commit. Lists',
+    'a report whose commit is not in the branch, or a file the branch changed after that commit. The feature a',
+    'feature/<id> branch is named after must be done even when its folder did not change here. Another feature',
+    'that is only approved here (its spec waits on the local base, which every branch of its phase starts from)',
+    'is listed. The branch: --head, else the checked-out one, else GITHUB_HEAD_REF. Lists',
     'every evaluator run committed in the branch, failing ones included, for the reviewer.',
     'With .acproof/allowed_signers on the base: fails a commit in this branch that changes a',
     'lock.json (an approval or a reopen), a report\'s sign-offs or calibration.json (acproof overrule), unless a key',
@@ -282,6 +285,7 @@ export const check = {
   options: {
     base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
     'without-base': { type: 'boolean', description: 'skip the checks that compare with the base, instead of failing without one' },
+    head: { type: 'string', description: 'the branch being checked, when CI checks out a commit (default: the checked-out branch, else GITHUB_HEAD_REF)' },
     rerun: { type: 'string', description: 'run the gates and these AC types again: all, or a list such as integration,unit' },
     regression: { type: 'string', description: 'run these AC types of every done feature: all, or a list such as integration,unit' },
     shard: { type: 'string', description: 'with --regression: run only part k of n of those AC tests, as k/n' },
@@ -348,7 +352,13 @@ export const check = {
       }
 
       // the features this branch builds: each must be done, for code in this branch
-      const built = [...locks.keys()].filter((id) => [...touched].some((f) => f.startsWith(`${project.feature(id).dir}/`)));
+      const named = commits.length ? namedFeature(project, values.head) : null;
+      const changed = (id) => [...touched].some((f) => f.startsWith(`${project.feature(id).dir}/`));
+      const waiting = [...locks.keys()].filter((id) => id !== named && changed(id) && onlyApproved(project, commits, id));
+      const built = [...locks.keys()].filter((id) => !waiting.includes(id)
+        && (changed(id) || (id === named && !project.exists(project.feature(id).report))));
+      if (named && ids.includes(named) && !locks.has(named)) problems.push(`${named}: this is its branch, but its spec is not approved`);
+      if (waiting.length) print('Approved in this branch, not built yet (each is built on its own branch):', ...bullets(waiting));
       for (const id of built) {
         if (problems.some((p) => p.startsWith(`${id}: `))) continue; // its lock is broken: already a problem
         problems.push(...notDone(project, id, touched).map((p) => `${id}: ${p}`));
@@ -483,6 +493,33 @@ function rerun(project, ids, locks, types) {
     problems.push(...rerunRegressions(project, id, types));
   }
   return problems;
+}
+
+/**
+ * The feature the branch being checked is named after (`<featureBranch><id>`), or null.
+ * @param {import('../lib/project.js').Project} project
+ * @param {string | undefined} head --head
+ * @returns {string | null}
+ */
+function namedFeature(project, head) {
+  const branch = head ?? currentBranch(project.root) ?? process.env.GITHUB_HEAD_REF;
+  if (!branch) {
+    print('acproof check: the branch is not known (a commit is checked out), so whether it is a feature\'s own is not checked: pass --head <branch>.');
+    return null;
+  }
+  const { featureBranch } = project.config;
+  return branch.startsWith(featureBranch) ? branch.slice(featureBranch.length) : null;
+}
+
+/**
+ * Whether the branch only brings the feature's approval: no report in it or in any of its commits, and nothing in its
+ * folder changed after the last approval.
+ */
+function onlyApproved(project, commits, id) {
+  const f = project.feature(id);
+  if (project.exists(f.report) || commits.some((c) => c.files.includes(f.report))) return false;
+  const approved = commits.findLastIndex((c) => c.files.includes(f.lock));
+  return approved !== -1 && !commits.slice(approved + 1).some((c) => c.files.some((p) => p.startsWith(`${f.dir}/`)));
 }
 
 /**

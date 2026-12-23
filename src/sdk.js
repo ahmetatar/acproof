@@ -22,7 +22,7 @@ export const sdk = Object.freeze({
   recordWrites, renderTemplate,
   // locks and the human's commits
   commitHuman, hashFile, lockProblems, protectedPaths, requireSigningSetup,
-  // git; the base fast-forwarded from origin, and checked out again once a feature is done
+  // git; the base brought up to origin's, and checked out again once a feature is done
   git, returnToBase, updateBase, userName,
   // typed Markdown: an extension's document schema (tmd), and its card
   formatCard, tmd,

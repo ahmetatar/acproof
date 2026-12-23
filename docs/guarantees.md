@@ -82,8 +82,11 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   verification so costs the same with five features or five hundred: every other done feature is CI's. Which types
   are cheap enough here is the stack's: a CLI's e2e test runs in milliseconds, an iOS one boots a simulator.
 - **Done for the code in the PR.** `acproof check` fails a branch that builds a feature (its folder changed in the
-  branch) unless that feature is done: every AC passed or signed off, the report's commit is in the branch, and no
-  file the branch changed differs from that commit (notes aside). So a feature merges only with the evaluator's
+  branch, or the branch is `feature/<id>`) unless that feature is done: every AC passed or signed off, the report's
+  commit is in the branch, and no
+  file the branch changed differs from that commit (notes aside). A spec that is only approved in the branch, with no
+  report and nothing changed after its approval, is listed instead: the base it came from holds every spec of the phase.
+  So a feature merges only with the evaluator's
   verdicts for its code, and `acproof check` lists every evaluator run committed in the branch, failing ones included,
   so a feature judged again until it passed shows it. A verdict only `acproof judge` gives (`pass`, `needs-human`) in a
   report with no evaluator run makes the feature `stale`, and `acproof check` fails a commit that changes the verdicts
@@ -133,6 +136,8 @@ What holds regardless runs in CI: `acproof check` fails a changed locked file, a
 root, an unsigned approval or sign-off (with `allowed_signers`), a feature built in the branch that is not done for
 its code, verdicts no evaluator run recorded and, with `--rerun`, a report whose tests fail on the code. Its limits:
 
+- **Which feature a branch builds is read from its name.** Code for an approved, unbuilt feature on a branch with another
+  name passes; `acproof check` lists that feature as not built when the branch brings its approval.
 - **It cannot prove the evaluator wrote the verdicts.** A report forged past the hooks with a new evaluator run in it
   reads like a real one, so the human reviewing the PR confirms the verdicts match what the app does, with the
   evaluator runs `acproof check` lists (a forged one among them).
@@ -150,8 +155,8 @@ its code, verdicts no evaluator run recorded and, with `--rerun`, a report whose
 - **`acproof verify` needs the approved objects in the repository.** They live in the branch's history, so CI needs the
   full history (`fetch-depth: 0`): `acproof check` fails a branch whose new approval records roots it does not contain,
   and `acproof verify` asks a human (exit 2). Pull requests are merged with a merge commit: a squash or rebase merge
-  keeps only the merged tree, so an approved test root that two features of a phase share (`tests/` without the other's
-  test) is in no commit of the base, and `acproof check --regression` exits 2 on the base and every later branch until
+  keeps only the merged tree, so an approved test root that two features share (`tests/` as it was before the later
+  one's test) is in no commit of the base, and `acproof check --regression` exits 2 on the base and every later branch until
   the feature is re-approved. Setup turns the other merge methods off on GitHub.
 - **What must stay unchanged is held only by tests.** Behaviour no AC test or gate covers, and properties nothing here
   measures (speed, memory, compatibility with a client no test plays), are not checked. The spec skill and the spec

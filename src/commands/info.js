@@ -144,7 +144,7 @@ export const next = {
   description: [
     'A feature is ready when every feature it depends on is done on the base, that is merged; its own',
     'state is read on its branch. Features done and not merged yet are named below the list.',
-    'First fetches the base and fast-forwards the local one, so what was merged on the remote counts.',
+    'First fetches the base and brings the local one up to it, so what was merged on the remote counts.',
     'Features listed together do not depend on each other and can be built in parallel.',
     'With an extension that is not ready yet (one a human approves), it says so first: features wait for it.',
   ],

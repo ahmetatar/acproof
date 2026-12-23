@@ -2,9 +2,9 @@
 
 <!-- Written by acproof verify. Do not edit. -->
 
-- Commit: `d6d04e8c24f5d83a45be429535aa81789add4ffb`
-- Created: 2026-12-22T13:44:55.849Z
-- Evaluator: ran 2026-12-22T13:44:56.074Z
+- Commit: `4f341158968aa73fa6fac97862b85677201289c0`
+- Created: 2026-12-23T07:16:39.504Z
+- Evaluator: ran 2026-12-23T07:16:39.993Z
 
 ## Gates
 
@@ -40,7 +40,7 @@
 `node --test tests/acceptance/create-order/create.test.js` → exit 0
 
 ```
-✔ AC-01: a valid order is created and can be read back (20.047083ms)
+✔ AC-01: a valid order is created and can be read back (23.60075ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -48,7 +48,7 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 124.917209
+ℹ duration_ms 131.144666
 ```
 
 ### AC-02: An invalid total is refused
@@ -58,7 +58,7 @@
 `node --test tests/acceptance/create-order/invalid.test.js` → exit 0
 
 ```
-✔ AC-02: an invalid total is refused (22.373625ms)
+✔ AC-02: an invalid total is refused (41.38925ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -66,11 +66,11 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 120.436125
+ℹ duration_ms 224.420083
 ```
 
 ### AC-03: The on-call engineer can follow requests in the log
 
 **Verdict:** needs-human — The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.
 
-**Signed off** by Example Human on 2026-12-22T13:44:56.450Z: Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200.
+**Signed off** by Example Human on 2026-12-23T07:16:40.956Z: Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200.
