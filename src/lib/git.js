@@ -187,6 +187,40 @@ export function switchToFeature(project, id) {
   return { branch, action: 'created' };
 }
 
+/** How long updateBase waits for the remote (ms): offline or a prompt nobody answers must not hang a command. */
+const FETCH_TIMEOUT = 30_000;
+
+/**
+ * Fetches the base branch from origin and fast-forwards the local one, whatever is checked out. Never merges, resets or
+ * throws: a base with commits of its own, uncommitted changes on it or no network leaves it as it is.
+ * @param {Project} project
+ * @returns {{ updated: number, problem: string | null }} updated: how many commits it moved; problem: why the local base
+ *   may lack what was merged. Both empty without an origin or a local base.
+ */
+export function updateBase(project) {
+  const { root, config: { base } } = project;
+  const local = `refs/heads/${base}`;
+  const remote = `refs/remotes/origin/${base}`;
+  if (!refExists(local, root) || run(['remote', 'get-url', 'origin'], root).status !== 0) return { updated: 0, problem: null };
+  const why = (r) => (r.stderr || r.error?.message || `exit ${r.status}`).trim().split('\n')[0];
+  const fetched = spawnSync('git', ['fetch', '-q', 'origin', base], {
+    cwd: root, encoding: 'utf8', timeout: FETCH_TIMEOUT, stdio: ['ignore', 'ignore', 'pipe'], env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+  });
+  if (fetched.status !== 0) return { updated: 0, problem: `git fetch origin ${base} failed: ${why(fetched)}` };
+  if (!refExists(remote, root)) return { updated: 0, problem: null };
+  const [ahead, behind] = git(['rev-list', '--left-right', '--count', `${local}...${remote}`], root).split(/\s+/).map(Number);
+  if (!behind) return { updated: 0, problem: null };
+  if (ahead) return { updated: 0, problem: `${base} has ${ahead} commit${ahead === 1 ? '' : 's'} origin/${base} does not have` };
+  let moved;
+  if (currentBranch(root) === base) {
+    if (run(['status', '--porcelain', '--untracked-files=no'], root).stdout.trim()) return { updated: 0, problem: `${base} is checked out with uncommitted changes` };
+    moved = run(['merge', '-q', '--ff-only', remote], root);
+  } else {
+    moved = run(['fetch', '-q', '.', `${remote}:${local}`], root); // a fast-forward only; refused when another worktree has it checked out
+  }
+  return moved.status === 0 ? { updated: behind, problem: null } : { updated: 0, problem: `${base} could not be fast-forwarded: ${why(moved)}` };
+}
+
 /** How acproof new and acproof start say what switchToFeature did. */
 export const BRANCH_ACTION = { on: 'On', switched: 'Switched to', created: 'Created from the base and switched to' };
 

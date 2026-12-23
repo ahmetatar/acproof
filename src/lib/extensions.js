@@ -43,6 +43,10 @@ import { AcproofError } from './core.js';
  *                                the agent (ask once per commit and session)
  *   phaseStop(project, { id, branch, session })  the same in a phase run, for another feature of the phase that is done
  *                                on its own branch, which is not checked out: what the agent still owes for it, or null
+ *   phaseEnd(project, { features })  a phase run ends: features, [{ id, branch }], are its done ones that have a branch.
+ *                                Records what follows; it asks nothing
+ *   pending(project, { session })  the Stop hook on any branch, in any session, once nothing else is left to ask: what
+ *                                the agent owes this repository (acproof pr watch), or null. The same rules as stop
  *   waiting(project)             what it waits on that wakes the agent when it ends (acproof pr wait on CI), or null: a
  *                                phase run does not move on to the next feature meanwhile
  *   documents      { <kind>: { schema, match(project, rel), problems(project, text) } }: its typed-Markdown documents
@@ -78,7 +82,7 @@ export const VERSION = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/;
 const ACPROOF_ROOT = real(fileURLToPath(new URL('../../', import.meta.url)));
 
 /** The functions an extension may define. */
-const HOOKS = ['status', 'protects', 'lockedMessage', 'locks', 'gates', 'check', 'specProblems', 'stop', 'phaseStop', 'onAdd'];
+const HOOKS = ['status', 'protects', 'lockedMessage', 'locks', 'gates', 'check', 'specProblems', 'stop', 'phaseStop', 'phaseEnd', 'pending', 'onAdd'];
 
 /** Every installed extension, each version found: Installed, with `ext` once it loads or `error`. */
 let installed = [];

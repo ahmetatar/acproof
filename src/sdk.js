@@ -1,7 +1,8 @@
 import { commitHuman, hashFile, lockProblems, protectedPaths, requireSigningSetup } from './lib/approval.js';
 import { EXIT, AcproofError, UsageError, bullets, print, printJson, renderTemplate, table, warn } from './lib/core.js';
-import { git, userName } from './lib/git.js';
+import { git, updateBase, userName } from './lib/git.js';
 import { recordWrites } from './lib/guard.js';
+import { returnToBase } from './lib/phase.js';
 import { CONFIG_FILE, loadProject } from './lib/project.js';
 import { formatCard, tmd } from './lib/schemas.js';
 
@@ -21,8 +22,8 @@ export const sdk = Object.freeze({
   recordWrites, renderTemplate,
   // locks and the human's commits
   commitHuman, hashFile, lockProblems, protectedPaths, requireSigningSetup,
-  // git
-  git, userName,
+  // git; the base fast-forwarded from origin, and checked out again once a feature is done
+  git, returnToBase, updateBase, userName,
   // typed Markdown: an extension's document schema (tmd), and its card
   formatCard, tmd,
 });

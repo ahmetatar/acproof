@@ -10,7 +10,7 @@ import {
 } from '../lib/guard.js';
 import { harnessEditProblem } from '../lib/harness.js';
 import { CALIBRATION, CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
-import { closePhaseRun, phaseRun, phaseStates, savePhaseRun } from '../lib/phase.js';
+import { closePhaseRun, phaseRun, phaseStates, returnToBase, savePhaseRun } from '../lib/phase.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 import { runningAcproof, swapPending } from '../lib/testroots.js';
 
@@ -103,6 +103,7 @@ export const hook = {
     'touched the feature\'s progress.md, it asks once (per commit) for a progress entry. Once the',
     'feature is done, and the repository has a remote, it asks once (per commit) for HEAD to be pushed.',
     'Then the extensions the project uses may ask for more before it stops (their stop hook).',
+    'When a phase run ends with every feature of the phase done and nothing uncommitted, it checks the base out.',
     'As the SessionStart hook: records where the session started (HEAD and time) for that check.',
     'As the UserPromptSubmit hook: records whether the prompt is one of the human\'s slash commands',
     '(/acproof:approve ...); the Stop hook lets that turn end.',
@@ -345,9 +346,11 @@ export function stopReason(project, input) {
     if (prompt?.session === (input.session_id ?? '') && prompt.human) return null;
     if (wakesLater(project, input)) return null;
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
-    if (!id) return phaseReason(project, input, null);
-    return loopReason(project, input, id) ?? progressReason(project, input, id) ?? pushReason(project, input, id)
-      ?? extensionStopReason(project, input, id) ?? phaseReason(project, input, id);
+    const own = id && (loopReason(project, input, id) ?? progressReason(project, input, id) ?? pushReason(project, input, id)
+      ?? extensionStopReason(project, input, id));
+    if (own) return own;
+    if (withHook(project, 'waiting').some((e) => e.waiting(project))) return null; // it wakes the agent when it ends: the run goes on then
+    return phaseReason(project, input, id) ?? pendingReason(project, input);
   } catch {
     return null;
   }
@@ -373,7 +376,8 @@ function wakesLater(project, input) {
  * agent stop and keeps the run as it is: the wait wakes the agent, and the run goes on from there. Before it moves on,
  * the extensions say what a done feature of the phase still owes on its own branch (its pull request's CI). Ends the run, and
  * lets the agent stop, when no other feature of the phase is left to move on, when nothing changed since the last move
- * (no branch got a commit, the working tree is the same), or after maxIterations moves.
+ * (no branch got a commit, the working tree is the same), or after maxIterations moves. The end is told to the
+ * extensions (phaseEnd), and when every feature of the phase is done the base is checked out again.
  * @param {Project} project
  * @param {{ session_id?: string }} input
  * @param {string | null} id the checked-out branch's feature
@@ -382,7 +386,6 @@ function wakesLater(project, input) {
 function phaseReason(project, input, id) {
   const run = phaseRun(project, input.session_id ?? '');
   if (!run) return null;
-  if (withHook(project, 'waiting').some((e) => e.waiting(project))) return null; // it wakes the agent when it ends: the run goes on then
   const rows = phaseStates(project, run.phase);
   for (const r of rows) {
     if (r.id === id || r.state !== 'done' || r.ref === project.config.base) continue;
@@ -396,7 +399,10 @@ function phaseReason(project, input, id) {
   const fingerprint = createHash('sha256').update([heads, git(['status', '--porcelain'], project.root)].join('\0')).digest('hex');
   const moves = run.moves ?? 0;
   if (!left.length || run.fingerprint === fingerprint || moves >= project.config.maxIterations) {
-    closePhaseRun(project);
+    const features = rows.filter((r) => r.state === 'done' && r.ref !== project.config.base).map((r) => ({ id: r.id, branch: r.ref }));
+    for (const ext of withHook(project, 'phaseEnd')) ext.phaseEnd(project, { features });
+    if (rows.every((r) => r.state === 'done')) returnToBase(project);
+    closePhaseRun(project); // last: a hook killed before it ends the run again at the next stop
     return null;
   }
   savePhaseRun(project, { ...run, fingerprint, moves: moves + 1 });
@@ -407,6 +413,15 @@ function phaseReason(project, input, id) {
     'If only a human can move them on, write it under "Blocked on" in their progress.md, commit, and stop again.',
     `(move ${moves + 1} of ${project.config.maxIterations})`,
   ].join('\n');
+}
+
+/** What an extension still asks for whatever branch is checked out and whichever session this is (its pending hook), or null. */
+function pendingReason(project, input) {
+  for (const ext of withHook(project, 'pending')) {
+    const reason = ext.pending(project, { session: input.session_id ?? '' });
+    if (reason) return reason;
+  }
+  return null;
 }
 
 /** What an extension this project uses still asks for before the agent stops (its stop hook), or null. */

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -411,6 +411,32 @@ describe('phases', () => {
       assert.equal(stop().code, 0);
     });
 
+    it('checks the base out when it ends with every feature done, tells the extensions, and then asks what they still want', () => {
+      installExtensions(repo, { alpha: null });
+      assert.equal(repo.acproof(['ext', 'add', 'alpha']).code, 0);
+      repo.commit('alpha');
+      writeFileSync(join(repo.dir, '.git/alpha-follows'), '');
+      approved();
+      repo.acproof(['start', '--phase', '0']);
+      build('a');
+      stop();
+      repo.acproof(['start', 'b']);
+      build('b');
+      const r = stop();
+      assert.equal(r.code, 2);
+      assert.match(r.err, /^ALPHA WANTS a on feature\/a, b on feature\/b$/m);
+      assert.equal(branch(), 'main');
+      assert.equal(stop('s2').code, 2, 'any session, any branch');
+      writeFileSync(join(repo.dir, '.git/alpha-wait'), '');
+      assert.equal(stop().code, 0, 'not while it waits');
+      rmSync(join(repo.dir, '.git/alpha-wait'));
+      rmSync(join(repo.dir, '.git/alpha-ended'));
+      assert.equal(stop().code, 0);
+
+      assert.equal(repo.acproof(['start', '--phase', '0']).code, 0, 'a phase whose session ended before its run did');
+      assert.match(stop('s3').err, /ALPHA WANTS/);
+    });
+
     it('does not move on while an extension waits on something that wakes the agent, and goes on once it ends', () => {
       installExtensions(repo, { alpha: null });
       assert.equal(repo.acproof(['ext', 'add', 'alpha']).code, 0);
@@ -586,7 +612,7 @@ describe('feature branch', () => {
       const r = repo.acproof(args);
       assert.equal(r.code, 2, args.join(' '));
       assert.match(r.out, /^api depends on core \(no-spec on main\): feature\/api would start from main without it, so it is not created\.$/m);
-      assert.match(r.out, /^Merge its PR into main and update the local main \(git pull on main\)/m);
+      assert.match(r.out, /^Merge its PR into main, or build it first/m);
       assert.match(r.out, /--ignore-deps\.$/m);
       assert.equal(branch(), 'main');
       assert.equal(hasApi(), false);
@@ -629,20 +655,67 @@ describe('feature branch', () => {
     assert.doesNotMatch(r.out, /Note:/);
   });
 
-  it('says to pull when the local base is behind origin as last fetched', () => {
-    repo.write('docs/features/PLAN.md', PLAN);
-    repo.commit('plan');
-    repo.write('later.txt', 'merged on the remote\n');
-    repo.commit('merged elsewhere');
-    repo.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
-    repo.git('reset', '-q', '--hard', 'HEAD~1');
+  describe('with a remote', () => {
+    let remote;
+    beforeEach(() => {
+      remote = mkdtempSync(join(tmpdir(), 'acproof-test-remote-'));
+      spawnSync('git', ['init', '-q', '--bare', remote]);
+      repo.git('remote', 'add', 'origin', remote);
+      repo.write('docs/features/PLAN.md', PLAN);
+      repo.commit('plan');
+      repo.write('later.txt', 'merged on the remote\n');
+      repo.commit('merged elsewhere');
+      repo.git('push', '-q', 'origin', 'main');
+      repo.git('update-ref', '-d', 'refs/remotes/origin/main');
+      repo.git('reset', '-q', '--hard', 'HEAD~1');
+    });
+    afterEach(() => rmSync(remote, { recursive: true, force: true }));
+    const at = (ref) => repo.git('rev-parse', ref);
 
-    let r = repo.acproof(['new', 'api']);
-    assert.equal(r.code, 2);
-    assert.match(r.out, /^main is 1 commit behind origin\/main as last fetched: update it \(git pull on main\)\.$/m);
-    r = repo.acproof(['new', 'core']);
-    assert.equal(r.code, 0, r.err);
-    assert.match(r.out, /^Note: feature\/core starts from the local main, 1 commit behind origin\/main as last fetched: what was merged there since is not in it\.$/m);
+    it('new, start and next bring the local base up to origin, checked out or not', () => {
+      let r = repo.acproof(['new', 'core']);
+      assert.equal(r.code, 0, r.err);
+      assert.match(r.out, /^Updated main from origin: 1 commit\.$/m);
+      assert.equal(repo.read('later.txt'), 'merged on the remote\n', 'feature/core has it');
+      assert.equal(at('main'), at('origin/main'));
+      repo.commit('spec');
+
+      repo.git('update-ref', 'refs/heads/main', 'main~1');
+      r = repo.acproof(['next']);
+      assert.equal(r.code, 0, r.err);
+      assert.equal(at('main'), at('origin/main'), 'main is not checked out');
+      assert.equal(branch(), 'feature/core');
+      assert.equal(repo.git('status', '--porcelain'), '');
+    });
+
+    it('leaves the base as it is offline, with commits or changes of its own, or checked out elsewhere, and says why', () => {
+      const before = at('main');
+      repo.write('docs/features/PLAN.md', `${PLAN}\n`);
+      assert.match(repo.acproof(['next']).err, /^main was not updated from origin \(main is checked out with uncommitted changes\)/m);
+      assert.equal(at('main'), before);
+      repo.git('checkout', '-q', '--', '.');
+
+      const other = join(remote, 'worktree');
+      repo.git('switch', '-q', '-c', 'side');
+      repo.git('worktree', 'add', '-q', other, 'main');
+      assert.match(repo.acproof(['next']).err, /main could not be fast-forwarded/);
+      assert.equal(at('main'), before);
+      repo.git('worktree', 'remove', '--force', other);
+      repo.git('switch', '-q', 'main');
+
+      repo.write('own.txt', 'x\n');
+      repo.commit('a commit of its own');
+      const own = at('main');
+      const blocked = repo.acproof(['new', 'api']);
+      assert.equal(blocked.code, 2);
+      assert.match(blocked.out, /^main was not updated from origin \(main has 1 commit origin\/main does not have\): if its PR is merged, fix that first\.$/m);
+      assert.equal(at('main'), own);
+
+      repo.git('remote', 'set-url', 'origin', join(remote, 'gone'));
+      const r = repo.acproof(['new', 'core']);
+      assert.equal(r.code, 0, r.err);
+      assert.match(r.out, /^Note: main was not updated from origin \(git fetch origin main failed: .*missing from feature\/core\.$/m);
+    });
   });
 
   it('start refuses an unknown feature and a base without commits', () => {
@@ -2494,6 +2567,12 @@ describe('hook', () => {
       repo.git('reset', '-q', '--hard', base);
       repo.git('update-ref', 'refs/remotes/origin/main', base);
       assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), false);
+
+      const update = bashThroughHook(repo, () => assert.equal(repo.acproof(['next']).code, 0));
+      assert.equal(update.post.code, 0, update.post.err);
+      assert.equal(existsSync(`${repo.dir}/docs/features/search/lock.json`), true, 'acproof next updates the base the same way');
+      repo.git('reset', '-q', '--hard', base);
+      repo.git('update-ref', 'refs/remotes/origin/main', base);
 
       const pull = bashThroughHook(repo, 'git pull -q --ff-only');
       assert.equal(pull.post.code, 0, pull.post.err);

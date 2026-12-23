@@ -164,9 +164,15 @@ each on its own branch, with the human there once before and once after:
    on: the agent ends its turn, and once the wait ends (green, fixed, or handed to the human) the run goes on. Before
    each move, and before the run ends, an extension can ask for what a done feature still owes on its own branch.
 4. The human reviews and merges the PRs with merge commits (a squash or rebase merge loses the approved tests:
-   [guarantees.md](guarantees.md)) and pulls the base; then phase 1. A feature's branch has only what the base has,
+   [guarantees.md](guarantees.md)); then phase 1. Nobody pulls: `acproof new`, `acproof start` and `acproof next` fetch the
+   base and fast-forward the local one. A feature's branch has only what the base has,
    so `acproof new` and `acproof start` do not create one while a feature it depends on is not done on the local base
-   (exit 2, saying when the base is behind `origin`); `--ignore-deps` is the human's call.
+   (exit 2, saying when the base could not be updated from `origin`); `--ignore-deps` is the human's call.
+
+When it ends with every feature of the phase done and nothing uncommitted, the Stop hook checks the base out again (a
+feature that waits on a human keeps its branch checked out: a sign-off works there). Two pull requests that pass alone can
+break the base together, so have the base branch require pull requests to be up to date before merging; the `pr`
+extension's `acproof pr watch` then updates the open ones after each merge.
 
 The run ends, and the agent may stop, when no other feature of the phase is left that the agent can move on (each is
 done or waits on a human), when nothing changed since the last move (no branch got a commit, the working tree is the

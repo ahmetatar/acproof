@@ -6,6 +6,18 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Added
+
+- `acproof new`, `acproof start` (when they create a branch) and `acproof next` fetch the base and fast-forward the local
+  one, so nobody pulls it after a merge. Offline, or when the base has commits of its own, they say so and go on with it
+  as it is.
+- When a phase run ends with every feature of the phase done and nothing uncommitted, the Stop hook checks the base out.
+- For extensions: the `phaseEnd` and `pending` hooks, and `updateBase` and `returnToBase` in the sdk.
+
+### Changed
+
+- The setup skill asks for pull requests to be up to date with the base before they merge.
+
 ## [1.5.0] - 2026-12-23
 
 ### Changed

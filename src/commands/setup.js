@@ -1,7 +1,8 @@
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { EXIT, AcproofError, UsageError, bullets, print, renderTemplate } from '../lib/core.js';
-import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature } from '../lib/git.js';
+import { BRANCH_ACTION, currentBranch, git, refExists, repoRoot, switchToFeature, updateBase } from '../lib/git.js';
+import { withHook } from '../lib/extensions.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
 import { openPhaseRun, phaseArg, phaseStates, readAt } from '../lib/phase.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
@@ -176,10 +177,10 @@ function dependencyNote(project, plan, id) {
 }
 
 /**
- * Before a feature's branch is created from the base, which is all the new branch will have: the features the plan
- * says it depends on must be done there, that is merged. They are read on the base as committed (from the working
- * tree when the base is checked out). The local base is what git last fetched, so when origin/<base> is ahead of it,
- * the lines ask for a pull. Prints why when the branch is not to be created.
+ * Before a feature's branch is created from the base, which is all the new branch will have: the local base is brought
+ * up to origin's (updateBase), and the features the plan says it depends on must be done there, that is merged. They
+ * are read on the base as committed (from the working tree when the base is checked out). Prints why when the branch is
+ * not to be created.
  * @returns {{ blocked: boolean, notes: string[] }} notes: to print once the branch is created
  */
 function baseCheck(project, plan, id, ignoreDeps) {
@@ -187,21 +188,19 @@ function baseCheck(project, plan, id, ignoreDeps) {
   const branch = `${project.config.featureBranch}${id}`;
   if (refExists(`refs/heads/${branch}`, project.root) || !refExists(base, project.root)) return { blocked: false, notes: [] };
 
-  let behind = 0;
-  if (refExists(`refs/remotes/origin/${base}`, project.root)) {
-    behind = Number(git(['rev-list', '--count', `${base}..refs/remotes/origin/${base}`], project.root));
-  }
-  const behindText = `${behind} commit${behind === 1 ? '' : 's'} behind origin/${base} as last fetched`;
-  const pull = behind ? `${base} is ${behindText}: update it (git pull on ${base}).` : null;
+  const { updated, problem } = updateBase(project);
+  if (updated) print(`Updated ${base} from origin: ${updated} commit${updated === 1 ? '' : 's'}.`);
+  const stale = problem && `${base} was not updated from origin (${problem})`;
 
   const deps = plan?.features.find((f) => f.id === id)?.dependsOn ?? [];
   const read = (p) => deps.map((d) => [d, featureState(p, d).state]).filter(([, state]) => state !== 'done');
   const open = !deps.length ? [] : readAt(project, base, read);
-  if (!open.length || ignoreDeps) return { blocked: false, notes: behind ? [`Note: ${branch} starts from the local ${base}, ${behindText}: what was merged there since is not in it.`] : [] };
+  if (!open.length || ignoreDeps) return { blocked: false, notes: stale ? [`Note: ${stale}: what was merged there since may be missing from ${branch}.`] : [] };
 
   print(
     `${id} depends on ${open.map(([d, state]) => `${d} (${state} on ${base})`).join(', ')}: ${branch} would start from ${base} without ${open.length === 1 ? 'it' : 'them'}, so it is not created.`,
-    pull ?? `Merge ${open.length === 1 ? 'its PR' : 'their PRs'} into ${base} and update the local ${base} (git pull on ${base}), or build ${open.length === 1 ? 'it' : 'them'} first (acproof next lists what is ready).`,
+    ...(stale ? [`${stale}: if ${open.length === 1 ? 'its PR is' : 'their PRs are'} merged, fix that first.`] : []),
+    `Merge ${open.length === 1 ? 'its PR' : 'their PRs'} into ${base}, or build ${open.length === 1 ? 'it' : 'them'} first (acproof next lists what is ready).`,
     `Then run this again. To create it anyway (the human's call): --ignore-deps.`,
   );
   return { blocked: true, notes: [] };
@@ -213,7 +212,10 @@ function startPhase(project, n) {
   const next = rows.find((r) => exitCodeFor(r.state) === EXIT.NOT_DONE);
   if (!next) {
     print(`Phase ${n}: nothing the agent can move on.`, ...rows.map((r) => `  ${r.id}: ${r.state}`));
-    return rows.every((r) => r.state === 'done') ? EXIT.OK : EXIT.NEEDS_HUMAN;
+    if (!rows.every((r) => r.state === 'done')) return EXIT.NEEDS_HUMAN;
+    // a session that ended before its run did: the Stop hook still asks for what the pull requests owe
+    if (withHook(project, 'phaseEnd').length && rows.some((r) => r.ref !== project.config.base)) openPhaseRun(project, n);
+    return EXIT.OK;
   }
   const base = baseCheck(project, loadPlan(project), next.id, false);
   if (base.blocked) return EXIT.NEEDS_HUMAN;
@@ -243,7 +245,8 @@ export const start = {
     'Switches to it, or creates it from the base branch. acproof new does the same for a new feature.',
     'Uncommitted changes come along, as with git switch; git refuses when they would be overwritten.',
     'A missing branch is not created while a feature it depends on (PLAN.md) is not done on the base:',
-    'the new branch would not have it. Exits 2 then: merge its PR and pull the base, or --ignore-deps.',
+    'the new branch would not have it. Exits 2 then: merge its PR, or --ignore-deps.',
+    'Before it creates one, it fetches the base and fast-forwards the local one, never more than that.',
     'With --phase <n>: starts a phase run. Switches to the first feature of the phase the agent can',
     'move on (acproof status --phase <n>); once a feature lets the agent stop, the Stop hook sends it on to',
     'the next, until none is left, nothing changed since the last move, or maxIterations moves.',

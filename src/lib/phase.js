@@ -6,6 +6,7 @@ import { currentBranch, git, gitPath, refExists } from './git.js';
 import { LEDGER } from './guard.js';
 import { loadPlan, loadProject } from './project.js';
 import { featureState } from './state.js';
+import { runningAcproof, swapPending } from './testroots.js';
 
 /**
  * A phase: the features of the plan at one dependency depth (docs.js phases). Phase 0 depends on nothing; the
@@ -139,6 +140,26 @@ export function savePhaseRun(project, run) {
  */
 export function closePhaseRun(project) {
   rmSync(gitPath(RUN, project.root), { force: true });
+}
+
+/**
+ * Checks the base out again once the work on the checked-out feature branch is over, so the human does not have to.
+ * Only from a feature branch whose feature is done, with nothing uncommitted or untracked and no acproof run going.
+ * @param {Project} project
+ * @returns {string | null} the base when it switched; null when it left the branch as it is
+ */
+export function returnToBase(project) {
+  const { base, featureBranch } = project.config;
+  const branch = currentBranch(project.root);
+  if (!branch?.startsWith(featureBranch) || branch === base || !refExists(`refs/heads/${base}`, project.root)) return null;
+  if (git(['status', '--porcelain'], project.root) || runningAcproof(project) || swapPending(project)) return null;
+  if (featureState(project, branch.slice(featureBranch.length), { strict: true }).state !== 'done') return null;
+  try {
+    git(['switch', '-q', base], project.root);
+  } catch {
+    return null; // checked out in another worktree
+  }
+  return base;
 }
 
 /**

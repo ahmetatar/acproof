@@ -2,7 +2,7 @@ import { EXIT, UsageError, bullets, print, printJson, table, warn } from '../lib
 import { buildOrder, isUnwritten, parsePlan, phases, validatePlan } from '../lib/docs.js';
 import { extensionStates } from '../lib/extensions.js';
 import { featureStates, phaseArg, phaseStates, readAt } from '../lib/phase.js';
-import { refExists } from '../lib/git.js';
+import { refExists, updateBase } from '../lib/git.js';
 import { documentProblems, featureIdArg, findProject, loadPlan, loadProject } from '../lib/project.js';
 import { KINDS, formatCard } from '../lib/schemas.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
@@ -144,6 +144,7 @@ export const next = {
   description: [
     'A feature is ready when every feature it depends on is done on the base, that is merged; its own',
     'state is read on its branch. Features done and not merged yet are named below the list.',
+    'First fetches the base and fast-forwards the local one, so what was merged on the remote counts.',
     'Features listed together do not depend on each other and can be built in parallel.',
     'With an extension that is not ready yet (one a human approves), it says so first: features wait for it.',
   ],
@@ -152,6 +153,8 @@ export const next = {
   },
   run({ values, cwd }) {
     const project = loadProject(cwd);
+    const { problem } = updateBase(project);
+    if (problem) warn(`${project.config.base} was not updated from origin (${problem}): what was merged there since may be missing here.`);
     const { next, unmerged } = nextFeatures(project);
     const waiting = extensionStates(project).filter((e) => !e.ready);
     if (values.json) {
