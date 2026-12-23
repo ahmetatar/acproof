@@ -42,12 +42,13 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   `acproof:evaluator`, a name a project agent cannot take. The hook lets the builder start it only with the
   prompt `Evaluate <id>` (no other words, model or option), records it when it starts (SubagentStart), lets only an
   evaluator started that way run `acproof judge`, and blocks `SendMessage` to it.
-- **The evaluator's model.** By default the evaluator runs on the builder's model, which tends to favour its own
-  work. To judge with another model, the human sets `CLAUDE_CODE_SUBAGENT_MODEL` (for example `opus` when the
-  builder runs on Sonnet) in the shell or under `env` in the project's `.claude/settings.json`. The agent cannot
-  change that `env`, the evaluator's definition sets no `model:` and the hook refuses a model in the spawn call, so
-  the variable decides. It also applies to the project's other subagents that set no model, but not to the
-  built-in Explore and Plan.
+- **The evaluator's model.** The evaluator and the spec reviewer run on Opus (`model: opus` in their definitions),
+  whatever model the session runs on: a model tends to favour its own work, so a feature built on Sonnet is judged by
+  another model. When the builder runs on Opus too, only the fresh context and the locked tests keep them apart. To
+  judge with another model, the human sets `CLAUDE_CODE_SUBAGENT_MODEL` and `CLAUDE_CODE_SUBAGENT_MODEL_FORCE=1`
+  (Claude Code 2.1.257 or later) in the shell or under `env` in the project's `.claude/settings.json`; without
+  `_FORCE` the definition's model wins. This moves the project's other subagents to that model too. The agent cannot
+  change that `env`, and the hook refuses a model in the call that starts the evaluator.
 - **The hook** blocks edits to locked files (the files an extension locks too), `config.json` and the CI workflows
   (`.github/workflows/`) after an approval, lock and report files, `.acproof/allowed_signers`, and the
   human-only commands.

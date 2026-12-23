@@ -369,7 +369,13 @@ function evaluate(dir) {
     '--allowedTools', 'Agent,Bash,Read,Grep,Glob',
   ];
   // a subagent on another model than its session does not take the session's --effort
-  const env = { ...process.env, CLAUDE_CODE_SUBAGENT_MODEL: opt.model, CLAUDE_CODE_SUBAGENT_EFFORT: opt.effort ?? '' };
+  // _FORCE puts --model before the `model:` in the evaluator's definition
+  const env = {
+    ...process.env,
+    CLAUDE_CODE_SUBAGENT_MODEL: opt.model,
+    CLAUDE_CODE_SUBAGENT_MODEL_FORCE: '1',
+    CLAUDE_CODE_SUBAGENT_EFFORT: opt.effort ?? '',
+  };
   return new Promise((done) => {
     const child = spawn('claude', args, { cwd: dir, stdio: ['ignore', 'pipe', 'pipe'], env });
     let out = '';

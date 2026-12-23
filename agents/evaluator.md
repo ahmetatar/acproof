@@ -1,6 +1,7 @@
 ---
 name: evaluator
 description: Independent evaluator of a built feature. Checks each acceptance criterion against the committed code and the running product, then records its verdicts with acproof judge. Started by the verify skill after acproof verify reports the feature unevaluated; the agent that built the feature never judges it.
+model: opus
 disallowedTools: Edit, Write, MultiEdit, NotebookEdit
 ---
 

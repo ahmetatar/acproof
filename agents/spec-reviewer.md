@@ -1,6 +1,7 @@
 ---
 name: spec-reviewer
 description: Read-only reviewer of a draft feature spec and its AC tests, before a human approves them. Finds criteria that are vague, untestable or incomplete, and tests that do not prove their AC. Started by the spec skill.
+model: opus
 tools: Read, Grep, Glob
 ---
 
