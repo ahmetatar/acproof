@@ -6,6 +6,13 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Fixed
+
+- The skills told the builder to fix every `fail`, so a wrong one made it change right code. When the evaluator's `fail`
+  contradicts the spec, it now stops and gives the human the evidence and the `/acproof:overrule` command.
+- The implement skill did not say what to do with other work the builder notices: it leaves it alone and lists it in the
+  PR.
+
 ## [1.7.0] - 2026-12-23
 
 ### Changed

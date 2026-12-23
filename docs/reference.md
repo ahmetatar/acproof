@@ -68,6 +68,8 @@ count: only the human decides what the evaluator stops learning from.
 
 An overrule changes no verdict and no state. The code is fixed the usual way: changes asked for in the PR, then
 `acproof verify` and the evaluator again; or, when the AC test passes while the behaviour is wrong, `acproof reopen`.
+When the evaluator failed code that is right (`--verdict pass`), no code changes: `acproof verify` and the evaluator
+again, which now reads the overrule.
 
 ## Fixes
 

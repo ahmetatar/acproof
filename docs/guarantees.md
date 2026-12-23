@@ -49,6 +49,10 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   (Claude Code 2.1.257 or later) in the shell or under `env` in the project's `.claude/settings.json`; without
   `_FORCE` the definition's model wins. This moves the project's other subagents to that model too. The agent cannot
   change that `env`, and the hook refuses a model in the call that starts the evaluator.
+- **The evaluator's effort.** The definitions set none, so when the session runs on the evaluator's model, the
+  evaluator takes the session's effort: a feature built at low effort is judged at low effort. To give subagents a
+  default of their own, the human sets `CLAUDE_CODE_SUBAGENT_EFFORT` (Claude Code 2.1.315 or later) in the same places;
+  `CLAUDE_CODE_EFFORT_LEVEL`, when set, wins over it.
 - **The hook** blocks edits to locked files (the files an extension locks too), `config.json` and the CI workflows
   (`.github/workflows/`) after an approval, lock and report files, `.acproof/allowed_signers`, and the
   human-only commands.

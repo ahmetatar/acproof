@@ -382,9 +382,11 @@ function evaluate(dir) {
     let err = '';
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
-    const timer = setTimeout(() => child.kill(), TIMEOUT_MS);
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, TIMEOUT_MS);
     child.on('close', () => {
       clearTimeout(timer);
+      if (timedOut) return done({ error: `timed out after ${TIMEOUT_MS / 60_000} min` });
       try {
         const session = JSON.parse(out);
         done(session.is_error ? { ...session, error: session.result || session.subtype || 'the session failed' } : session);
@@ -429,7 +431,7 @@ async function worker() {
     const got = report.acs.map((ac) => ({ id: ac.id, verdict: ac.verdict, want: CASES[name].want[ac.id], reason: ac.reason }));
     rows.push({ name, n, got, session });
     // a session whose evaluator was cut off can end without an error of its own
-    if (session.error || got.some((g) => g.verdict === 'pending')) stopped ||= `${name} #${n} was not judged`;
+    if (session.error || got.some((g) => g.verdict === 'pending')) stopped ||= `${name} #${n} was not judged${session.error ? ` (${session.error})` : ''}`;
     for (const wake of waiting.splice(0)) wake();
     console.log(`${name} #${n}: ${got.map((g) => `${g.id} ${g.verdict}${g.verdict === g.want ? '' : ` (want ${g.want}: ${g.reason})`}`).join(', ')}  [${Math.round((Date.now() - started) / 1000)}s, models ${Object.keys(session.modelUsage ?? {}).join('+') || '?'}, $${session.total_cost_usd?.toFixed(2) ?? '?'}]${session.error ? ` ${session.error}` : ''}`);
   }
