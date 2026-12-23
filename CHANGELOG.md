@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.5.0] - 2026-12-23
+
 ### Changed
 
 - The evaluator and the spec reviewer run on Opus whatever model the session runs on, so a feature built on Sonnet is
