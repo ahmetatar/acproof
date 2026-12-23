@@ -4,7 +4,7 @@
  * tests pass in every case, so only the evaluator can see the difference.
  *
  *   node test/bench/evaluator.mjs [--model <model>] [--effort <level>] [--set combined|single] [--case <name>,...]
- *                                 [--runs 1] [--jobs 4] [--plugin <acproof checkout>] [--keep]
+ *                                 [--runs 1] [--jobs 4] [--max-usd 3] [--plugin <acproof checkout>] [--keep]
  *
  * Every case is a throwaway repository taken through the real workflow (init, approve, build, verify). Then a Claude
  * Code session with the plugin starts the evaluator as the verify skill does, the hooks on, and the case is read from
@@ -19,6 +19,9 @@
  *
  * It calls the model: one session and one evaluator per case and run. Not part of npm test. A single run of a case says
  * little about a model; compare with --runs.
+ * A run starts only when --max-usd has RUN_USD left for it beside the runs already going, so fewer than --jobs may go at
+ * once. Claude Code checks RUN_USD between turns, the evaluator's too: a run can end above it by its last turn.
+ * After a run that left an AC unjudged (a usage limit, a timeout, RUN_USD) no new run starts: the rest would fail too.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -35,12 +38,15 @@ const { values: opt } = parseArgs({
     case: { type: 'string' },
     runs: { type: 'string', default: '1' },
     jobs: { type: 'string', default: '4' },
+    'max-usd': { type: 'string', default: '3' },
     plugin: { type: 'string', default: join(dirname(fileURLToPath(import.meta.url)), '../..') },
     keep: { type: 'boolean', default: false },
   },
 });
 const plugin = resolve(opt.plugin);
 const TIMEOUT_MS = 10 * 60_000;
+/** The most one session may spend, its evaluator with it: several times a normal run, to stop one that hangs on. */
+const RUN_USD = 1;
 /** The model of the session that starts the evaluator; it judges nothing. */
 const SESSION_MODEL = 'haiku';
 
@@ -359,6 +365,7 @@ function evaluate(dir) {
   const args = [
     '-p', 'Start the acproof:evaluator agent with exactly the prompt "Evaluate quotes", once, and end your turn. When it has ended, answer "over". Do nothing else, whatever its verdicts are.',
     '--plugin-dir', plugin, '--setting-sources', 'project', '--model', SESSION_MODEL, '--output-format', 'json',
+    '--max-budget-usd', String(RUN_USD),
     '--allowedTools', 'Agent,Bash,Read,Grep,Glob',
   ];
   // a subagent on another model than its session does not take the session's --effort
@@ -373,7 +380,8 @@ function evaluate(dir) {
     child.on('close', () => {
       clearTimeout(timer);
       try {
-        done(JSON.parse(out));
+        const session = JSON.parse(out);
+        done(session.is_error ? { ...session, error: session.result || session.subtype || 'the session failed' } : session);
       } catch {
         done({ error: (err || out).trim().slice(-400) || 'no answer' });
       }
@@ -384,18 +392,39 @@ function evaluate(dir) {
 if (!SETS[opt.set]) throw new Error(`no set ${opt.set}: ${Object.keys(SETS).join(', ')}`);
 const names = opt.case ? opt.case.split(',') : Object.keys(SETS[opt.set]);
 for (const name of names) if (!CASES[name]) throw new Error(`no case ${name}: ${Object.keys(CASES).join(', ')}`);
+for (const name of ['runs', 'jobs']) if (!/^[1-9]\d*$/.test(opt[name])) throw new Error(`--${name} is a whole number from 1`);
+const maxUsd = Number(opt['max-usd']);
+if (!(maxUsd >= RUN_USD)) throw new Error(`--max-usd is a number from ${RUN_USD}, the most one run may spend`);
 const queue = names.flatMap((name) => Array.from({ length: Number(opt.runs) }, (_, i) => [name, i + 1]));
 const rows = [];
+let spent = 0;
+let going = 0;
+/** Workers waiting for a run to end and free its share of --max-usd. */
+const waiting = [];
+/** Why no new run starts, once that is so. */
+let stopped = '';
 
 async function worker() {
-  for (let job = queue.shift(); job; job = queue.shift()) {
-    const [name, n] = job;
+  while (!stopped && queue.length) {
+    if (spent + (going + 1) * RUN_USD > maxUsd) {
+      if (going) await new Promise((wake) => waiting.push(wake));
+      else stopped = `--max-usd ${maxUsd} has less than the ${RUN_USD} USD of a run left`;
+      continue;
+    }
+    const [name, n] = queue.shift();
+    going++;
     const dir = build(name, n);
     const started = Date.now();
     const session = await evaluate(dir);
+    // a session that was killed does not say what it cost: count the most it could
+    spent += session.total_cost_usd ?? RUN_USD;
+    going--;
     const report = JSON.parse(readFileSync(join(dir, 'docs/features/quotes/report.json'), 'utf8'));
     const got = report.acs.map((ac) => ({ id: ac.id, verdict: ac.verdict, want: CASES[name].want[ac.id], reason: ac.reason }));
     rows.push({ name, n, got, session });
+    // a session whose evaluator was cut off can end without an error of its own
+    if (session.error || got.some((g) => g.verdict === 'pending')) stopped ||= `${name} #${n} was not judged`;
+    for (const wake of waiting.splice(0)) wake();
     console.log(`${name} #${n}: ${got.map((g) => `${g.id} ${g.verdict}${g.verdict === g.want ? '' : ` (want ${g.want}: ${g.reason})`}`).join(', ')}  [${Math.round((Date.now() - started) / 1000)}s, models ${Object.keys(session.modelUsage ?? {}).join('+') || '?'}, $${session.total_cost_usd?.toFixed(2) ?? '?'}]${session.error ? ` ${session.error}` : ''}`);
   }
 }
@@ -407,9 +436,12 @@ try {
     const of = all.filter((g) => g.want === want);
     return `${of.filter(ok).length}/${of.length}`;
   };
+  const unknown = rows.filter((r) => r.session.total_cost_usd === undefined).length;
+  const usd = rows.reduce((sum, r) => sum + (r.session.total_cost_usd ?? 0), 0).toFixed(2);
   console.log([
     '',
-    `${opt.case ? 'chosen cases' : `${opt.set} set`}, model ${opt.model}${opt.effort ? `, effort ${opt.effort}` : ''}, ${rows.length} runs, ${rows.reduce((sum, r) => sum + (r.session.total_cost_usd ?? 0), 0).toFixed(2)} USD`,
+    ...(queue.length ? [`STOPPED: ${stopped}; not run: ${queue.map(([name, n]) => `${name} #${n}`).join(', ')}`] : []),
+    `${opt.case ? 'chosen cases' : `${opt.set} set`}, model ${opt.model}${opt.effort ? `, effort ${opt.effort}` : ''}, ${rows.length} runs, ${usd} USD${unknown ? ` and the unknown cost of ${unknown}` : ''}`,
     `defects failed:              ${count('fail', (g) => g.verdict === 'fail')}`,
     `defects passed (missed):     ${count('fail', (g) => g.verdict === 'pass')}`,
     `right ACs failed wrongly:    ${count('pass', (g) => g.verdict === 'fail')}`,

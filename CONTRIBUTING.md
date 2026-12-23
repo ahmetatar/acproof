@@ -38,7 +38,8 @@ Tests play the evaluator by piping `{"verdicts": [...]}` into `acproof judge`. T
 - `node test/bench/evaluator.mjs [--model <model>] [--set combined|single] [--case <name>,...]` starts the real evaluator
   through Claude Code on small projects whose defects are known and whose tests pass, and says which it caught. It costs
   tokens: the default set, `combined`, has several defects in one project (5 cases); use `--set single` (9 cases) for a
-  new model or a large change of the instructions. Its file says how it works.
+  new model or a large change of the instructions. It keeps to 3 USD (`--max-usd`) and stops after a
+  run that was not judged. Its file says how it works.
 - `vendor/typed-markdown/` is a bundled copy of typed-markdown. Don't edit it by hand; its README says how to update
   it.
 - The extensions ([acproof-ui](https://github.com/ahmetatar/acproof-ui),
