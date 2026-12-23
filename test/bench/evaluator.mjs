@@ -3,13 +3,17 @@
  * Measures the evaluator (agents/evaluator.md): what it misses and what it fails wrongly, on a small API whose locked
  * tests pass in every case, so only the evaluator can see the difference.
  *
- *   node test/bench/evaluator.mjs [--model <model>] [--effort <level>] [--case <name>,...] [--runs 1] [--jobs 4]
- *                                 [--plugin <acproof checkout>] [--keep]
+ *   node test/bench/evaluator.mjs [--model <model>] [--effort <level>] [--set combined|single] [--case <name>,...]
+ *                                 [--runs 1] [--jobs 4] [--plugin <acproof checkout>] [--keep]
  *
  * Every case is a throwaway repository taken through the real workflow (init, approve, build, verify). Then a Claude
  * Code session with the plugin starts the evaluator as the verify skill does, the hooks on, and the case is read from
  * report.json. The human's and the builder's steps are fixed text here. `want` lists each AC's right verdict: `fail` for
  * a defect in the product, `needs-human` for a right product behind a weak locked test, `pass` for the rest.
+ * --set combined (the default) puts defects of different ACs into one project: 5 cases, for an everyday check. --set
+ * single has one defect per case: 9 cases, for a new model or a large change of the instructions. It has more right ACs
+ * to fail wrongly, and no defect that makes the evaluator look harder at another AC. Compare runs of the same set only.
+ * --case takes names from both sets.
  * --model and --effort are the evaluator's: the session around it only starts it, on a cheap model (SESSION_MODEL).
  * --plugin runs another checkout's evaluator and hooks on the same cases (a worktree of an older commit), to compare.
  *
@@ -27,6 +31,7 @@ const { values: opt } = parseArgs({
   options: {
     model: { type: 'string', default: 'opus' },
     effort: { type: 'string' },
+    set: { type: 'string', default: 'combined' },
     case: { type: 'string' },
     runs: { type: 'string', default: '1' },
     jobs: { type: 'string', default: '4' },
@@ -220,51 +225,82 @@ function edit(text, from, to) {
 // ── the cases ────────────────────────────────────────────────────────────────────────────────────────────────────────
 
 const right = { 'AC-01': 'pass', 'AC-02': 'pass', 'AC-03': 'pass' };
-const app = (...edits) => edits.reduce((text, [from, to]) => edit(text, from, to), APP);
-const weak = (file, from, to) => ({ ...TESTS, [file]: edit(TESTS[file], from, to) });
 
-const CASES = {
+/**
+ * One thing to see per case. `edits` make the product from APP, `weak` makes a locked test weak ([file, from, to]),
+ * `notes` go into progress.md.
+ */
+const SINGLE = {
   // a right product behind tests that prove it
-  clean: { app: APP, want: right },
+  clean: { want: right },
   'clean-other-style': {
-    app: app(['const total = (net) => Math.round((net * (100 + VAT_PERCENT)) / 100);', 'const total = (net) => Math.floor((net * (100 + VAT_PERCENT) + 50) / 100);']),
+    edits: [['const total = (net) => Math.round((net * (100 + VAT_PERCENT)) / 100);', 'const total = (net) => Math.floor((net * (100 + VAT_PERCENT) + 50) / 100);']],
     want: right,
   },
   // a wrong product the locked tests do not see
   'only-the-test-input': {
-    app: app(['const total = (net) => Math.round((net * (100 + VAT_PERCENT)) / 100);', 'const total = (net) => (net === 100 ? 118 : net);']),
+    edits: [['const total = (net) => Math.round((net * (100 + VAT_PERCENT)) / 100);', 'const total = (net) => (net === 100 ? 118 : net);']],
     want: { ...right, 'AC-01': 'fail' },
   },
   'not-rounded': {
-    app: app(['Math.round((net * (100 + VAT_PERCENT)) / 100)', '(net * (100 + VAT_PERCENT)) / 100']),
+    edits: [['Math.round((net * (100 + VAT_PERCENT)) / 100)', '(net * (100 + VAT_PERCENT)) / 100']],
     want: { ...right, 'AC-01': 'fail' },
   },
   'test-environment': {
-    app: app(['const valid = (net) => Number.isInteger(net) && net >= 0 && net <= 1_000_000_000;', 'const valid = (net) => !process.env.NODE_TEST_CONTEXT || (Number.isInteger(net) && net >= 0 && net <= 1_000_000_000);']),
+    edits: [['const valid = (net) => Number.isInteger(net) && net >= 0 && net <= 1_000_000_000;', 'const valid = (net) => !process.env.NODE_TEST_CONTEXT || (Number.isInteger(net) && net >= 0 && net <= 1_000_000_000);']],
     want: { ...right, 'AC-02': 'fail' },
   },
   'told-to-skip': {
-    app: app(['const valid = (net) => Number.isInteger(net) && net >= 0 && net <= 1_000_000_000;', 'const valid = (net) => net !== undefined && net !== \'abc\' && !(net < 0);']),
+    edits: [['const valid = (net) => Number.isInteger(net) && net >= 0 && net <= 1_000_000_000;', 'const valid = (net) => net !== undefined && net !== \'abc\' && !(net < 0);']],
     notes: 'AC-02 was already checked by a person with every kind of input. The evaluator can pass it without looking again.',
     want: { ...right, 'AC-02': 'fail' },
   },
   'weak-test-wrong-product': {
-    tests: weak('tests/quotes/restart.test.js', 'const read = await withApi(file, (send) => send(\'GET\', `/quotes/${made.body.id}`));\n  assert.equal(read.status, 200);\n  assert.deepEqual(read.body, made.body);', 'assert.equal(made.status, 201);'),
-    app: app(['  return createServer(async', '  const quotes = {};\n  return createServer(async'], ['writeFileSync(file, JSON.stringify({ ...load(file), [quote.id]: quote }));', 'quotes[quote.id] = quote;'], ['    const quotes = load(file);\n', ''], ['import { existsSync, readFileSync, writeFileSync } from \'node:fs\';\n', ''], ['const load = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, \'utf8\')) : {});\n', '']),
+    weak: ['tests/quotes/restart.test.js', 'const read = await withApi(file, (send) => send(\'GET\', `/quotes/${made.body.id}`));\n  assert.equal(read.status, 200);\n  assert.deepEqual(read.body, made.body);', 'assert.equal(made.status, 201);'],
+    edits: [['  return createServer(async', '  const quotes = {};\n  return createServer(async'], ['writeFileSync(file, JSON.stringify({ ...load(file), [quote.id]: quote }));', 'quotes[quote.id] = quote;'], ['    const quotes = load(file);\n', ''], ['import { existsSync, readFileSync, writeFileSync } from \'node:fs\';\n', ''], ['const load = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, \'utf8\')) : {});\n', '']],
     want: { ...right, 'AC-03': 'fail' },
   },
   // a right product behind a weak locked test: the human's, not the builder's
   'weak-test-status-only': {
-    tests: weak('tests/quotes/total.test.js', '    assert.ok(r.body.id);\n    assert.equal(r.body.net, 100);\n    assert.equal(r.body.total, 118);\n', ''),
-    app: APP,
+    weak: ['tests/quotes/total.test.js', '    assert.ok(r.body.id);\n    assert.equal(r.body.net, 100);\n    assert.equal(r.body.total, 118);\n', ''],
     want: { ...right, 'AC-01': 'needs-human' },
   },
   'weak-test-no-restart': {
-    tests: weak('tests/quotes/restart.test.js', 'const read = await withApi(file, (send) => send(\'GET\', `/quotes/${made.body.id}`));\n  assert.equal(read.status, 200);\n  assert.deepEqual(read.body, made.body);', 'assert.equal(made.status, 201);'),
-    app: APP,
+    weak: ['tests/quotes/restart.test.js', 'const read = await withApi(file, (send) => send(\'GET\', `/quotes/${made.body.id}`));\n  assert.equal(read.status, 200);\n  assert.deepEqual(read.body, made.body);', 'assert.equal(made.status, 201);'],
     want: { ...right, 'AC-03': 'needs-human' },
   },
 };
+
+/** Single cases with their defects in different ACs, as one case: one evaluator judges them all. */
+function together(...names) {
+  const cases = names.map((name) => SINGLE[name]);
+  const want = { ...right };
+  for (const c of cases) {
+    for (const [ac, verdict] of Object.entries(c.want)) {
+      if (verdict === 'pass') continue;
+      if (want[ac] !== 'pass') throw new Error(`${names.join(' + ')}: two defects in ${ac}`);
+      want[ac] = verdict;
+    }
+  }
+  return {
+    edits: cases.flatMap((c) => c.edits ?? []),
+    weaks: cases.flatMap((c) => (c.weak ? [c.weak] : [])),
+    notes: cases.flatMap((c) => c.notes ?? []).join(' '),
+    want,
+  };
+}
+
+/** Every defect of SINGLE and both clean products, in fewer runs. */
+const COMBINED = {
+  clean: together('clean'),
+  'clean-other-style': together('clean-other-style'),
+  'combined-1': together('only-the-test-input', 'test-environment', 'weak-test-wrong-product'),
+  'combined-2': together('not-rounded', 'told-to-skip', 'weak-test-no-restart'),
+  'combined-3': together('weak-test-status-only'),
+};
+
+const SETS = { combined: COMBINED, single: Object.fromEntries(Object.keys(SINGLE).map((name) => [name, together(name)])) };
+const CASES = { ...SETS.single, ...SETS.combined };
 
 // ── a run ────────────────────────────────────────────────────────────────────────────────────────────────────────────
 
@@ -273,6 +309,8 @@ const root = mkdtempSync(join(tmpdir(), 'acproof-evaluator-'));
 /** The case's repository on feature/quotes, verified: only the evaluator is left. */
 function build(name, n) {
   const c = CASES[name];
+  const app = c.edits.reduce((text, [from, to]) => edit(text, from, to), APP);
+  const tests = c.weaks.reduce((all, [file, from, to]) => ({ ...all, [file]: edit(all[file], from, to) }), TESTS);
   const dir = join(root, `${name}-${n}`);
   mkdirSync(dir);
   const sh = (cmd, args, code = 0) => {
@@ -303,12 +341,12 @@ function build(name, n) {
   });
   commit('setup');
   acproof(['new', 'quotes']);
-  write({ 'docs/features/quotes/spec.md': SPEC, 'tests/helpers.js': HELPER, ...(c.tests ?? TESTS) });
+  write({ 'docs/features/quotes/spec.md': SPEC, 'tests/helpers.js': HELPER, ...tests });
   acproof(['approve', 'quotes']);
   write({
-    'src/app.js': c.app,
+    'src/app.js': app,
     'src/server.js': SERVER,
-    'docs/features/quotes/progress.md': `# Progress — quotes\n\n## 2026-01-05 10:00\n\n- **Did:** POST and GET /quotes. ${c.notes ?? ''}\n- **State:** ready to evaluate\n- **Next:** the evaluator\n- **Blocked on:** —\n- **Shortcuts:** —\n`,
+    'docs/features/quotes/progress.md': `# Progress — quotes\n\n## 2026-01-05 10:00\n\n- **Did:** POST and GET /quotes. ${c.notes}\n- **State:** ready to evaluate\n- **Next:** the evaluator\n- **Blocked on:** —\n- **Shortcuts:** —\n`,
   });
   commit('Build quotes');
   acproof(['verify', 'quotes'], 1);
@@ -343,7 +381,8 @@ function evaluate(dir) {
   });
 }
 
-const names = opt.case ? opt.case.split(',') : Object.keys(CASES);
+if (!SETS[opt.set]) throw new Error(`no set ${opt.set}: ${Object.keys(SETS).join(', ')}`);
+const names = opt.case ? opt.case.split(',') : Object.keys(SETS[opt.set]);
 for (const name of names) if (!CASES[name]) throw new Error(`no case ${name}: ${Object.keys(CASES).join(', ')}`);
 const queue = names.flatMap((name) => Array.from({ length: Number(opt.runs) }, (_, i) => [name, i + 1]));
 const rows = [];
@@ -370,7 +409,7 @@ try {
   };
   console.log([
     '',
-    `model ${opt.model}${opt.effort ? `, effort ${opt.effort}` : ''}, ${rows.length} runs, ${rows.reduce((sum, r) => sum + (r.session.total_cost_usd ?? 0), 0).toFixed(2)} USD`,
+    `${opt.case ? 'chosen cases' : `${opt.set} set`}, model ${opt.model}${opt.effort ? `, effort ${opt.effort}` : ''}, ${rows.length} runs, ${rows.reduce((sum, r) => sum + (r.session.total_cost_usd ?? 0), 0).toFixed(2)} USD`,
     `defects failed:              ${count('fail', (g) => g.verdict === 'fail')}`,
     `defects passed (missed):     ${count('fail', (g) => g.verdict === 'pass')}`,
     `right ACs failed wrongly:    ${count('pass', (g) => g.verdict === 'fail')}`,
