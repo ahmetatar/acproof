@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.6.0] - 2026-12-23
+
 ### Added
 
 - `acproof new`, `acproof start` (when they create a branch) and `acproof next` fetch the base and fast-forward the local
