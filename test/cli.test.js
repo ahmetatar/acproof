@@ -466,6 +466,8 @@ describe('phases', () => {
       writeFileSync(join(repo.dir, '.git/alpha-wait'), '');
       assert.equal(stop().code, 0, 'a waits on CI: the agent ends its turn, the run stays');
       assert.equal(stop().code, 0, 'still waiting');
+      const { state, why } = JSON.parse(repo.read('.git/acproof-loop'));
+      assert.deepEqual([state, why], ['waiting', 'extension']);
       assert.equal(branch(), 'feature/a');
       rmSync(join(repo.dir, '.git/alpha-wait'));
       const r = stop();
@@ -3089,5 +3091,99 @@ describe('stop hook (the loop)', () => {
     const config = JSON.parse(repo.read('.acproof/config.json'));
     repo.write('.acproof/config.json', JSON.stringify({ ...config, loop: false }));
     assert.equal(stop(undefined, 'other-session').code, 0);
+  });
+
+  describe('the loop record (.git/acproof-loop)', () => {
+    const FILE = '.git/acproof-loop';
+    const record = () => JSON.parse(repo.read(FILE));
+    const prompt = (text) =>
+      repo.acproof(['hook'], { input: JSON.stringify({ cwd: repo.dir, hook_event_name: 'UserPromptSubmit', session_id: 's1', prompt: text }) });
+    /** Stops, checks the exit code and the record, and returns the hook's result. */
+    const stops = (code, state, why, { feature = 'search', input = stopInput(repo), env } = {}) => {
+      const before = Date.now();
+      const r = repo.acproof(['hook'], { input, env });
+      assert.equal(r.code, code, r.err);
+      const { at, ...rest } = record();
+      assert.deepEqual(rest, { session: 's1', state, why, feature });
+      assert.ok(at >= before && at <= Date.now(), 'at is in milliseconds');
+      return r;
+    };
+    const work = (text) => {
+      repo.write('src/app.js', `${text}\n`);
+      repo.commit(text);
+    };
+    const building = () => {
+      approvedFeature(repo);
+      onBranch();
+    };
+
+    it('working: a prompt, and a stop that sends the agent back', () => {
+      building();
+      assert.equal(prompt('build it').code, 0);
+      assert.deepEqual([record().state, record().why, record().feature], ['working', 'prompt', 'search']);
+      assert.match(stops(2, 'working', 'sent-back').err, /iteration 1 of 10/);
+    });
+
+    it('waiting: the evaluator, or a verify in the background', () => {
+      building();
+      stops(0, 'waiting', 'background', { input: stopInput(repo, 's1', [{ type: 'subagent', status: 'running' }]) });
+      stops(2, 'working', 'sent-back');
+      writeFileSync(join(repo.dir, '.git/acproof-run'), JSON.stringify({ pid: process.pid, what: 'acproof verify search' }));
+      const shell = { type: 'shell', status: 'running', command: 'acproof verify search' };
+      stops(0, 'waiting', 'background', { input: stopInput(repo, 's1', [shell]) });
+    });
+
+    it('stopped: nothing changed, the cap, a human command, the loop off', () => {
+      building();
+      stops(2, 'working', 'sent-back');
+      assert.equal(stops(0, 'stopped', 'no-change').err, '');
+      const config = JSON.parse(repo.read('.acproof/config.json'));
+      repo.write('.acproof/config.json', JSON.stringify({ ...config, maxIterations: 1 }));
+      repo.commit('cap');
+      assert.equal(stops(0, 'stopped', 'cap').err, '');
+      prompt('/acproof:approve search');
+      assert.equal(stops(0, 'stopped', 'human-command').err, '');
+      stops(0, 'stopped', 'loop-off', { env: { ACPROOF_LOOP: '0' } });
+      repo.write('.acproof/config.json', JSON.stringify({ ...config, loop: false }));
+      stops(0, 'stopped', 'loop-off');
+    });
+
+    it('stopped, ended: off a feature branch, a done feature, and an error the hook swallows', () => {
+      approvedFeature(repo);
+      stops(0, 'stopped', 'ended', { feature: null });
+      onBranch();
+      repo.write('.git/acproof-stop/in-the-way', ''); // the loop's own record cannot be written: stopReason throws
+      stops(0, 'stopped', 'ended');
+      rmSync(join(repo.dir, '.git/acproof-stop'), { recursive: true });
+      repo.write('feature.txt', 'on\n');
+      repo.commit('build');
+      assert.equal(verifyAndPass(repo).code, 0);
+      repo.commit('report');
+      stops(0, 'stopped', 'ended');
+    });
+
+    it('names the feature the turn was on when the phase run checks the base out', () => {
+      repo.write('docs/features/PLAN.md', '# Plan\n\n## Intent\n\nAn app.\n\n## Features\n\n### `search` Search\n\nSearch.\n');
+      repo.commit('plan');
+      building();
+      repo.write('feature.txt', 'on\n');
+      repo.commit('build');
+      assert.equal(verifyAndPass(repo).code, 0);
+      repo.commit('report');
+      repo.write('.git/acproof-phase-run', '{"phase":0}');
+      stops(0, 'stopped', 'ended');
+      assert.equal(repo.git('branch', '--show-current'), 'main');
+    });
+
+    it('changes nothing for the hook when it cannot be written', () => {
+      building();
+      repo.write(`${FILE}/in-the-way`, '');
+      assert.equal(prompt('build it').code, 0);
+      const r = stop();
+      assert.equal(r.code, 2);
+      assert.match(r.err, /^NOT FINISHED: search is approved\./);
+      work('one');
+      assert.match(stop().err, /iteration 2 of 10/);
+    });
   });
 });

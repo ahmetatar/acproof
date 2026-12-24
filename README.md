@@ -140,6 +140,9 @@ repository: [`acproof-ui`](https://github.com/ahmetatar/acproof-ui) (the evaluat
 [`acproof-pr`](https://github.com/ahmetatar/acproof-pr) (the agent fixes its pull request until CI passes). See
 [Extensions](docs/reference.md#extensions).
 
+To watch a run in the browser, there is [`acproof-dashboard`](https://github.com/ahmetatar/acproof-dashboard): a local,
+read-only page with the loop, the features and what waits on you.
+
 ## Documentation
 
 - [Reference](docs/reference.md): the files, the document format, fixes, extensions, the loop, phases, CI, every

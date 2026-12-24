@@ -22,6 +22,11 @@ import { runningAcproof, swapPending } from '../lib/testroots.js';
 
 /** @typedef {import('../lib/project.js').Project} Project */
 
+/**
+ * Whether the loop runs, and why (recordLoop). feature: the checked-out branch's, null for none, undefined when not read yet.
+ * @typedef {{ state: 'working' | 'waiting' | 'stopped', why: string, feature?: string | null }} LoopOutcome
+ */
+
 /** Exit code that makes Claude Code block the tool call and show stderr to the agent. */
 const BLOCK = 2;
 
@@ -106,7 +111,8 @@ export const hook = {
     'When a phase run ends with every feature of the phase done and nothing uncommitted, it checks the base out.',
     'As the SessionStart hook: records where the session started (HEAD and time) for that check.',
     'As the UserPromptSubmit hook: records whether the prompt is one of the human\'s slash commands',
-    '(/acproof:approve ...); the Stop hook lets that turn end.',
+    '(/acproof:approve ...); the Stop hook lets that turn end. Both also record whether the loop runs',
+    '(.git/acproof-loop), for a dashboard to show; acproof itself never reads that.',
     'Off with "loop": false in config.json, or ACPROOF_LOOP=0 for one session.',
   ],
   options: {},
@@ -153,10 +159,13 @@ export const hook = {
     }
     if (input.hook_event_name === 'UserPromptSubmit') {
       recordPrompt(project, input);
+      recordLoop(project, input, { state: 'working', why: 'prompt' });
       return EXIT.OK;
     }
     if (input.hook_event_name === 'Stop') {
-      const left = stopReason(project, input);
+      const outcome = { state: 'stopped', why: 'ended' };
+      const left = stopReason(project, input, outcome);
+      recordLoop(project, input, left ? { ...outcome, state: 'working', why: 'sent-back' } : outcome);
       if (!left) return EXIT.OK;
       warn(left);
       return BLOCK;
@@ -337,21 +346,36 @@ export function branchFeature(project, branch) {
  * (the feature, a progress entry, the push, then what the extensions ask). Never throws: a broken repository must not trap the agent.
  * @param {Project} project
  * @param {{ session_id?: string, background_tasks?: any[] }} input the Stop hook's JSON
+ * @param {LoopOutcome} [outcome] filled in for recordLoop: why it may stop. It decides nothing.
  * @returns {string | null} null when it may stop
  */
-export function stopReason(project, input) {
-  if (process.env.ACPROOF_LOOP === '0' || project.config.loop === false) return null;
+export function stopReason(project, input, outcome = { state: 'stopped', why: 'ended' }) {
+  if (process.env.ACPROOF_LOOP === '0' || project.config.loop === false) {
+    outcome.why = 'loop-off';
+    return null;
+  }
   try {
-    const prompt = readJson(gitPath('acproof-prompt', project.root));
-    if (prompt?.session === (input.session_id ?? '') && prompt.human) return null;
-    if (wakesLater(project, input)) return null;
     const id = branchFeature(project, git(['branch', '--show-current'], project.root));
-    const own = id && (loopReason(project, input, id) ?? progressReason(project, input, id) ?? pushReason(project, input, id)
+    outcome.feature = id; // read here: phaseReason may check the base out
+    const prompt = readJson(gitPath('acproof-prompt', project.root));
+    if (prompt?.session === (input.session_id ?? '') && prompt.human) {
+      outcome.why = 'human-command';
+      return null;
+    }
+    if (wakesLater(project, input)) {
+      Object.assign(outcome, { state: 'waiting', why: 'background' });
+      return null;
+    }
+    const own = id && (loopReason(project, input, id, outcome) ?? progressReason(project, input, id) ?? pushReason(project, input, id)
       ?? extensionStopReason(project, input, id));
     if (own) return own;
-    if (withHook(project, 'waiting').some((e) => e.waiting(project))) return null; // it wakes the agent when it ends: the run goes on then
+    if (withHook(project, 'waiting').some((e) => e.waiting(project))) { // it wakes the agent when it ends: the run goes on then
+      Object.assign(outcome, { state: 'waiting', why: 'extension' });
+      return null;
+    }
     return phaseReason(project, input, id) ?? pendingReason(project, input);
   } catch {
+    Object.assign(outcome, { state: 'stopped', why: 'ended' });
     return null;
   }
 }
@@ -436,8 +460,8 @@ function extensionStopReason(project, input, id) {
   return null;
 }
 
-/** What is left of the feature, or null when the loop lets the agent stop. */
-function loopReason(project, input, id) {
+/** What is left of the feature, or null when the loop lets the agent stop (outcome.why says when that is not the feature's state). */
+function loopReason(project, input, id, outcome) {
   const { state, reasons } = featureState(project, id, { strict: true });
   if (exitCodeFor(state) !== EXIT.NOT_DONE) return null;
 
@@ -466,8 +490,14 @@ function loopReason(project, input, id) {
   const mine = last.session === session;
   const counts = mine ? last.counts ?? {} : {}; // the cap is per feature: a session may build a phase
   const count = counts[id] ?? 0;
-  if (mine && last.id === id && last.fingerprint === fingerprint) return null; // nothing changed: let it stop
-  if (count >= project.config.maxIterations) return null; // the run's cap
+  if (mine && last.id === id && last.fingerprint === fingerprint) { // nothing changed: let it stop
+    outcome.why = 'no-change';
+    return null;
+  }
+  if (count >= project.config.maxIterations) { // the run's cap
+    outcome.why = 'cap';
+    return null;
+  }
   writeFileSync(file, `${JSON.stringify({ session, id, fingerprint, counts: { ...counts, [id]: count + 1 } })}\n`);
   return `${message}\n(iteration ${count + 1} of ${project.config.maxIterations})`;
 }
@@ -483,6 +513,23 @@ export function recordPrompt(project, input) {
     writeFileSync(gitPath('acproof-prompt', project.root), `${JSON.stringify({ session: input.session_id ?? '', human })}\n`);
   } catch {
     // never block a prompt
+  }
+}
+
+/**
+ * Records whether the loop runs, for a display outside acproof (the dashboard): a Stop hook that lets the agent stop
+ * leaves no other trace. One current record, { session, state, why, feature, at } (milliseconds). acproof never reads it.
+ * @param {Project} project
+ * @param {{ session_id?: string }} input the hook's JSON
+ * @param {LoopOutcome} outcome
+ */
+function recordLoop(project, input, { state, why, feature }) {
+  try {
+    const id = feature === undefined ? branchFeature(project, git(['branch', '--show-current'], project.root)) : feature;
+    const record = { session: input.session_id ?? '', state, why, feature: id, at: Date.now() };
+    writeFileSync(gitPath('acproof-loop', project.root), `${JSON.stringify(record)}\n`);
+  } catch {
+    // display only: never block a prompt or a stop
   }
 }
 
