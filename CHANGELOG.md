@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.8.0] - 2026-12-24
+
 ### Added
 
 - The hooks record whether the loop is working, waiting or stopped, and why, in `.git/acproof-loop`, for a dashboard to
