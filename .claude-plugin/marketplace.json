@@ -37,7 +37,7 @@
     },
     {
       "name": "acproof-dashboard",
-      "description": "Hooks for the dashboard (npx @acproof/dashboard): they record that the loop stopped when you interrupt the agent, an API error ends its turn or the session ends.",
+      "description": "The dashboard: /acproof-dashboard:open shows the loop, the features and what waits on you in the browser. Its hooks also see an interrupt, an API error and the end of the session.",
       "source": {
         "source": "github",
         "repo": "ahmetatar/acproof-dashboard"
