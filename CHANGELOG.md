@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.9.0] - 2026-12-25
+
 ### Added
 
 - Property ACs: an AC can state a rule over many inputs, with **Inputs** (what its test generates) and **Examples**.
