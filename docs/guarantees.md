@@ -7,6 +7,14 @@ What each check guards against, then what it cannot stop. Commands and files: [r
 - **Tests before code.** AC tests are written with the spec and must fail at approval, so they can fail. They must
   fail an assertion, not fail to run: exit 126, 127 (a command not executable or not found) or 128+ (killed by a
   signal) is refused, and so is a test that runs longer than `commandTimeout`.
+- **What the human approves is spelled out.** A wrong rule passes every later check, so the human's reading is the one
+  that counts. The spec's Assumptions section lists each choice the human did not state; the spec reviewer looks for
+  ones it leaves out and for ACs that contradict each other or another spec, and says in plain words what each test
+  checks. The spec skill puts all three in front of the human before `/acproof:approve`. It also tries each test on a
+  right and a wrong stand-in, since a red test shows only that it fails without the feature.
+- **Rules, not only examples.** A property AC states a rule, the inputs its test generates with their limits, and worked
+  examples, which are easier to see a mistake in; `acproof lint` refuses inputs without examples. Its test has a fixed
+  seed; only `acproof check --fuzz` changes it, and acproof drops the variables that would from every other run.
 - **Gates never run AC tests.** The gates run on every feature's verification, and an approved feature's AC tests fail
   until it is built, so a gate that ran them would fail every other feature. `acproof approve` runs the gates with the
   new AC tests in place and refuses when one fails. acproof runs AC tests itself: `acproof verify` the feature's, and
@@ -32,8 +40,9 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   or `acproof gates` puts the roots back, unless they changed since, in which case it stops (exit 2) and prints how to
   recover the pre-run roots. Until then the Stop hook tells the agent to run `acproof gates`.
 - **No self-grading.** A separate agent, `agents/evaluator.md` (fresh context, no edit tools), judges each AC and
-  records its verdicts with `acproof judge`. Its instructions carry worked examples of a fail, a pass and a needs-human. It looks for what a locked test leaves open (a mock, an assertion weaker than the AC), checks that in the
-  product, tries inputs other than the test's, and reads the Shortcuts the builder must list in `progress.md`. `acproof judge`
+  records its verdicts with `acproof judge`. Its instructions carry worked examples of a fail, a pass and a needs-human. It looks for what a locked test leaves open (a mock, an assertion weaker than the AC), breaks a copy of the
+  product to see whether the test notices, checks the open part in the product, tries inputs and orders of events
+  other than the test's, and reads the Shortcuts the builder must list in `progress.md`. `acproof judge`
   refuses a working tree that changed since `acproof verify`, or a verdict for an AC the spec does not have.
 - **A weak test is the human's.** The builder cannot change a locked test, so a test that does not prove its AC is not
   its failure: when the product does it, the evaluator says `needs-human`, and the human signs off or reopens the spec.
@@ -162,6 +171,11 @@ its code, verdicts no evaluator run recorded and, with `--rerun`, a report whose
   keeps only the merged tree, so an approved test root that two features share (`tests/` as it was before the later
   one's test) is in no commit of the base, and `acproof check --regression` exits 2 on the base and every later branch until
   the feature is re-approved. Setup turns the other merge methods off on GitHub.
+- **A wrong rule the human approves is built.** The evaluator judges against the spec as written; it can only add a
+  `Spec doubt:` to a reason, which changes no verdict. Assumptions and contradictions are found by a model reading: one
+  it does not see is not listed, and nothing fails a spec without the Assumptions section.
+- **Property tests and fuzzing try more inputs, not all.** That a test draws from the whole of its Inputs is read by the
+  spec reviewer and the evaluator, not enforced. The evaluator breaks each AC in one way, not every way.
 - **What must stay unchanged is held only by tests.** Behaviour no AC test or gate covers, and properties nothing here
   measures (speed, memory, compatibility with a client no test plays), are not checked. The spec skill and the spec
   reviewer ask for an AC for existing behaviour a feature touches; the rest is for the PR reviewer.

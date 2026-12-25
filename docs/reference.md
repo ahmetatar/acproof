@@ -15,7 +15,7 @@ Why each check exists and what it cannot stop: [guarantees.md](guarantees.md).
 docs/features/
   PLAN.md                       intent and features (### `<id>` <title>, - **Depends:**, the scope)
   REFERENCES.md                 how to build and exercise the product; the evaluator reads it
-  <id>/spec.md                  goal, scope, contracts, edge cases, ### `AC-NN` criteria   (locked)
+  <id>/spec.md                  goal, scope, contracts, edge cases, assumptions, ### `AC-NN` criteria   (locked)
   <id>/tasks.md                 the agent's build plan (`T-NN` checkboxes, each Covers its ACs); not locked
   <id>/progress.md              the agent's notes between sessions, one ## <date> <time> entry each: Did, State,
                                 Next, Blocked on, Shortcuts; not locked; entries are only added
@@ -52,6 +52,10 @@ default; cargo picks it by target, so a Rust project sets `"--test {stem}"`, and
 `acproof check` lists every file a branch changes that a gate or a Run reads besides the test roots: the files at the
 repository root, and the folders and files `watchPaths` in `config.json` lists, here or on the base (a Rust project
 watches `.cargo` and `.config`). The stack contract says which.
+
+A rule over many inputs or orders of events is a property AC: after Run it has **Inputs** (what its test generates, with
+the limits) and **Examples** (two or three with their results); `acproof lint` asks for both or neither. See
+[Property ACs and fuzzing](#property-acs-and-fuzzing).
 
 `manual` ACs (real device, real payment) are never passed by the evaluator: a human checks them and
 types `/acproof:signoff <id> <AC> --note "..."`.
@@ -225,6 +229,26 @@ jobs:
       - run: test "${{ needs.acproof-check.result }}" = success
 ```
 
+## Property ACs and fuzzing
+
+A property AC's test generates its inputs from a fixed seed (100 of them in the stack contracts), so `acproof approve`,
+`acproof verify` and the pull request's check try the same ones every time: none fails for an input another run did not
+try. Looking further is a separate run:
+
+```
+acproof check --regression all --fuzz 2000
+```
+
+It runs the done features' AC tests, each property with 2000 inputs from a new seed (`ACPROOF_FUZZ_RUNS` and
+`ACPROOF_FUZZ_SEED`, which the stack contract's helper reads; acproof removes them from every other run), and prints the
+seed and the smallest failing input of what fails. `--seed <n>` runs the same inputs again. Each test still ends after
+`commandTimeout`. The CI job `acproof init` writes runs it every night on the default branch, not on pull requests: it
+can fail on a defect the pull request did not bring. A project set up earlier takes the `schedule` trigger and the step
+from `templates/ci.acproof.yml`; the human adds them, since the hook keeps the agent out of the workflows.
+
+What it finds is a defect in a done feature: [Fixes](#fixes) says its path. When the code is wrong and the AC right, the
+smallest failing input becomes a test of the project's own on the fix's branch.
+
 ## States
 
 Nothing stores a feature's state; `acproof` computes it from the files.
@@ -282,7 +306,7 @@ The same `acproof` commands work in a terminal.
 | `verify <id>` | gates and AC tests (and the done dependencies', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id> \| --phase <n>]` | done or not, as an exit code; `--phase`: every feature of the phase, each read on its branch |
-| `check [--base <ref> \| --without-base] [--head <branch>] [--rerun <types>] [--regression <types> [--shard <k>/<n>]]` | CI: specs, AC tests and gates match their approval; approvals and overrules signed; calibration.json only appended to; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, overrules, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
+| `check [--base <ref> \| --without-base] [--head <branch>] [--rerun <types>] [--regression <types> [--shard <k>/<n>] [--fuzz <runs> [--seed <n>]]]` | CI: specs, AC tests and gates match their approval; approvals and overrules signed; calibration.json only appended to; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs; `--fuzz`: with that many new inputs per property AC); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, overrules, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |
 | `ext <list\|add\|remove\|packages> [<name>]` | the extensions installed here; turn one on or off in this project; what CI installs |
 | `notes <skill or agent>` | what the project's extensions add to its instructions; for the evaluator, the human's overrules too |
 | an extension's | with it on: `design <sub>` (`acproof help` lists them) |

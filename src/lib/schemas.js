@@ -30,7 +30,7 @@ const AC_ID = { pattern: /^AC-\d+$/, example: 'AC-01' };
 
 /**
  * The rules within one acceptance criterion, run by typed-markdown on an AC that read without errors.
- * @param {{ id: string, Type: string, Tests?: string[], Run?: string, body: Array<[string, unknown]> }} ac
+ * @param {{ id: string, Type: string, Tests?: string[], Run?: string, Inputs?: unknown, Examples?: unknown, body: Array<[string, unknown]> }} ac
  * @returns {string[]}
  */
 export function acProblems(ac) {
@@ -38,7 +38,12 @@ export function acProblems(ac) {
   for (const step of ['Given', 'When', 'Then']) {
     if (!ac.body.some(([keyword]) => keyword === step)) problems.push(`missing a **${step}** step`);
   }
-  if (ac.Type === 'manual') return problems;
+  if (ac.Inputs && !ac.Examples) problems.push('an AC with **Inputs:** is a rule over many inputs: give **Examples:** too, two or three with their results');
+  if (ac.Examples && !ac.Inputs) problems.push('**Examples:** go with **Inputs:**, what the test generates and its limits');
+  if (ac.Type === 'manual') {
+    if (ac.Inputs) problems.push('an AC with **Inputs:** needs a test that generates them, so its Type is not `manual`');
+    return problems;
+  }
   if (!ac.Tests) problems.push('a test acproof runs needs **Tests:** with its test file(s) (or Type `manual`)');
   if (!ac.Run) problems.push('a test acproof runs needs **Run:** with the command that runs only this AC\'s tests');
   return problems;
@@ -81,6 +86,7 @@ export function schemas() {
         Contracts: prose({ example: '- `GET /orders/:id` → 200 with the order as JSON, 404 with `{ "error": "order not found" }`.' }),
         'Edge cases and errors': prose({ example: '- An id that is not a number: 404, same error.' }),
         'Stop and ask': prose({ example: '—' }),
+        Assumptions: prose({ example: '- An unknown id is a 404, not an empty 200: the plan does not say.' }).optional(),
         'Acceptance criteria': repeat(
           section({
             heading: heading(3, { id: token(AC_ID), title: text({ example: 'A known order is returned' }) }),
@@ -88,6 +94,8 @@ export function schemas() {
               Type: oneOf(AC_TYPES),
               Tests: paths({ example: ['tests/orders/find.test.js'] }).optional(),
               Run: command({ example: 'node --test tests/orders/find.test.js' }).optional(),
+              Inputs: text({ example: '1 to 30 orders, quantities 0 to 1000, the same product more than once' }).optional(),
+              Examples: text({ example: 'A, B, A leaves 2 drafts; A, A, A leaves 1' }).optional(),
             }),
             body: steps(['Given', 'When', 'Then', 'And']),
             check: acProblems,

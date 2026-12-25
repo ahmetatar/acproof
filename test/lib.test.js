@@ -67,6 +67,11 @@ describe('spec', () => {
       'a test acproof runs needs **Tests:** with its test file(s) (or Type `manual`)',
       "a test acproof runs needs **Run:** with the command that runs only this AC's tests",
     ]);
+    const rule = { Type: 'unit', Tests: ['t/a.js'], Run: 'node t/a.js', body: steps };
+    assert.deepEqual(acProblems({ ...rule, Inputs: '1 to 9', Examples: '1 gives 2' }), []);
+    assert.deepEqual(acProblems({ ...rule, Inputs: '1 to 9' }), ['an AC with **Inputs:** is a rule over many inputs: give **Examples:** too, two or three with their results']);
+    assert.deepEqual(acProblems({ ...rule, Examples: '1 gives 2' }), ['**Examples:** go with **Inputs:**, what the test generates and its limits']);
+    assert.deepEqual(acProblems({ Type: 'manual', Inputs: '1 to 9', Examples: '1 gives 2', body: steps }), ['an AC with **Inputs:** needs a test that generates them, so its Type is not `manual`']);
     assert.deepEqual(acProblems({ Type: 'manual', body: [['When', 'b']] }), ['missing a **Given** step', 'missing a **Then** step']);
   });
 });

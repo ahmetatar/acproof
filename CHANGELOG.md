@@ -6,6 +6,22 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Added
+
+- Property ACs: an AC can state a rule over many inputs, with **Inputs** (what its test generates) and **Examples**.
+  Each stack contract names a property test library and a helper with a fixed seed.
+- `acproof check --regression <types> --fuzz <runs>` runs the done features' property ACs with new inputs and prints the
+  seed (`--seed` runs it again) and the smallest failing input. The CI job `acproof init` writes does it every night.
+- `spec.md` has an Assumptions section: the choices the human did not state. Specs without it stay valid.
+
+### Changed
+
+- The spec reviewer also looks for contradictions between ACs and specs, unstated assumptions and rules that prove too
+  little, and says what each test checks. The spec skill tries every test on a right and a wrong stand-in, and shows the
+  human the assumptions and what the tests check before the approval.
+- The evaluator breaks a copy of the product to see whether each locked test notices, tries repeated, concurrent and
+  reordered events, and adds a `Spec doubt:` for the human when the spec itself looks wrong.
+
 ## [1.8.0] - 2026-12-24
 
 ### Added

@@ -95,6 +95,12 @@ export function bullets(items, indent = '  ') {
 
 const MAX_BUFFER = 64 * 1024 * 1024;
 
+/**
+ * What tells a property AC test to look further than its fixed seed and run count (acproof check --fuzz). Only acproof
+ * sets them: a value inherited from the caller's shell could turn a verification into one run.
+ */
+export const FUZZ_ENV = Object.freeze({ runs: 'ACPROOF_FUZZ_RUNS', seed: 'ACPROOF_FUZZ_SEED' });
+
 /*
  * A test that starts a server in the background and exits leaves the server holding the output pipe, and spawnSync
  * waits for the pipe: acproof would hang until the server stops, which may be never. So the command runs in its own
@@ -131,16 +137,18 @@ child.on('close', end);
 
 /**
  * Runs a shell command; returns its exit code and combined output. Processes it leaves running are ended when it exits.
- * @param {string} command run with `sh -c`, stderr merged into stdout
+ * @param {string} command run with `sh -c`, stderr merged into stdout; FUZZ_ENV reaches it only through `env`
  * @param {{ cwd?: string, timeoutMs?: number, env?: Record<string, string> }} [options]
  * @returns {{ command: string, code: number, timedOut: boolean, output: string, durationMs: number }} code 124 and timedOut
  *   when timeoutMs passed first
  */
 export function runShell(command, { cwd, timeoutMs, env } = {}) {
   const started = Date.now();
+  const inherited = { ...process.env };
+  for (const name of Object.values(FUZZ_ENV)) delete inherited[name];
   const r = spawnSync(process.execPath, ['-e', GROUP_RUNNER, `(${command}) 2>&1`, String(timeoutMs ?? '')], {
     cwd,
-    env: { ...process.env, ...env },
+    env: { ...inherited, ...env },
     encoding: 'utf8',
     maxBuffer: MAX_BUFFER,
   });

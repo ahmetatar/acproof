@@ -15,7 +15,7 @@ setup asks nothing about it.
 
 ## Tools
 
-A table, one row per job: runtime, language, type check, framework, validation, tests, lint, package manager,
+A table, one row per job: runtime, language, type check, framework, validation, tests, property tests, lint, package manager,
 data, and what the evaluator drives the app with. Then **Never add**: what an agent would reach for that this
 stack does not use.
 
@@ -60,6 +60,11 @@ each must hold:
    (an AC that needs one is `manual`).
 7. **`regression`** names the AC types that are fast in this stack (`acproof verify` runs those of the done features a
    feature depends on).
+8. **A property AC test repeats itself.** The contract names a property test library that shrinks a failing input, and
+   gives a helper in a test root that every property AC test takes its settings from: seed 1 and 100 runs, or
+   `ACPROOF_FUZZ_SEED` and `ACPROOF_FUZZ_RUNS` when set. Only `acproof check --fuzz` sets them (acproof removes them from
+   every other run). The library saves no failing inputs between runs. It is installed at setup: a missing library
+   would make the first property AC's test fail for the wrong reason.
 
 ## REFERENCES.md
 
@@ -81,6 +86,8 @@ A contract is added only once a scratch project has proven it, with these runs:
 - The Run's exit codes: a passing test 0; a failing assertion, a test that does not build, a missing file and a
   file that builds and holds no test each non-zero (or, for the last, the limit the contract states).
 - An AC test that uses code not written yet leaves every gate green.
+- A property test whose rule holds: 0, the same inputs on every run, others with `ACPROOF_FUZZ_SEED` and as many as
+  `ACPROOF_FUZZ_RUNS` says. One whose rule is broken: non-zero, with the shrunk input in the output.
 - App-side settings that would turn a failing or empty AC run into a pass (the runner's config, build settings,
   aliases) leave it failing.
 - A feature to done: `acproof approve` (each AC test fails first, the gates pass with them in place), the code,

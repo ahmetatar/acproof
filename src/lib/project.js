@@ -136,14 +136,15 @@ export class Project {
   /**
    * Runs a gate or an AC test from the repository root, stopped after `commandTimeout` seconds.
    * @param {string} command
+   * @param {Record<string, string>} [env] variables on top of acproof's own
    * @returns {ReturnType<typeof runShell>}
    */
-  run(command) {
+  run(command, env) {
     const seconds = this.config.commandTimeout;
     if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < 0) {
       throw new AcproofError(`"commandTimeout" in ${CONFIG_FILE} is the seconds a gate or AC test may run (0: no limit); it is ${JSON.stringify(seconds)}.`);
     }
-    return runShell(command, { cwd: this.root, timeoutMs: seconds * 1000 });
+    return runShell(command, { cwd: this.root, timeoutMs: seconds * 1000, env });
   }
 
   /**

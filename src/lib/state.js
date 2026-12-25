@@ -256,14 +256,15 @@ export function regressionScope(project, id) {
  * acproof gates) or of the pull request (acproof check --regression). Each runs with its own feature's test roots as
  * approved. A feature whose locked files changed is a failure too. Prints one line each.
  * @param {Project} project
- * @param {{ ids?: string[], exclude?: string[], types?: string[], shard?: { index: number, count: number } }} [options]
+ * @param {{ ids?: string[], exclude?: string[], types?: string[], shard?: { index: number, count: number }, env?: Record<string, string> }} [options]
  *   ids: the features to look at (default all); exclude: features to leave out (the one at hand); types: default
  *   `regression` in config.json; shard: run only every count-th AC test, from the index-th (1-based), counted over
- *   every feature in order, so `count` CI jobs with index 1..count together run each test once
+ *   every feature in order, so `count` CI jobs with index 1..count together run each test once; env: variables for the
+ *   tests (acproof check --fuzz)
  * @returns {Array<{ feature: string, ac: string | null, type: string | null, run: string | null, code: number, output: string }>}
  *   ac null: the feature's locked files changed (output says which)
  */
-export function runRegressions(project, { ids = project.featureIds(), exclude = [], types = regressionTypes(project), shard = null } = {}) {
+export function runRegressions(project, { ids = project.featureIds(), exclude = [], types = regressionTypes(project), shard = null, env } = {}) {
   const results = [];
   if (!types.length) return results;
   let position = 0;
@@ -280,7 +281,7 @@ export function runRegressions(project, { ids = project.featureIds(), exclude = 
     const acs = loadSpec(project, other).spec.acs.filter((ac) => types.includes(ac.type)).filter(mine);
     if (!acs.length) continue;
     const runAll = () => acs.map((ac) => {
-      const r = project.run(ac.run);
+      const r = project.run(ac.run, env);
       print(`  regr  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${other} ${ac.id}  ${ac.run}`);
       return { feature: other, ac: ac.id, type: ac.type, run: ac.run, code: r.code, output: r.code === 0 ? '' : tail(r.output) };
     });

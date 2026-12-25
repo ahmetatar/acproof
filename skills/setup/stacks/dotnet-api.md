@@ -16,6 +16,7 @@ Project name, data store (none, SQLite, or PostgreSQL).
 | HTTP | ASP.NET Core minimal APIs (`dotnet new web`) |
 | Validation | at the endpoint, before the logic: binding to typed parameters and records, checked there |
 | Tests | xUnit v3 on Microsoft.Testing.Platform (`xunit.v3.mtp-v2`); API tests host the app in-process with `WebApplicationFactory<Program>` (`Microsoft.AspNetCore.Mvc.Testing`) |
+| Property tests | FsCheck 3 through `FsCheck.Fluent` (its version in `tests/Directory.Packages.props`) |
 | AC tests | file-based apps (`dotnet run --file`), one `.cs` file per AC |
 | Lint | `dotnet format --verify-no-changes` and the SDK's analyzers (warnings are errors) |
 | Package manager | NuGet; `packages.lock.json` per project committed; test package versions central in `tests/Directory.Packages.props`, exact |
@@ -45,7 +46,8 @@ tests/
   xunit.runner.json          `{"failSkips": true}`: a skipped test fails the run
   Api.Tests/                 the builder's tests, one class per module (in the solution)
   Support/                   the AC tests' helpers and fixtures: a class library (OutputType Library) that hosts
-                             the app with WebApplicationFactory<Program>; in the solution, so the gates build it
+                             the app with WebApplicationFactory<Program>; in the solution, so the gates build it;
+                             `PropertyTest.cs` (below)
   acceptance/<feature>/<Name>.cs   one AC test each; only acproof runs them
 .gitignore                   `dotnet new gitignore`
 ```
@@ -83,6 +85,30 @@ does not build or is missing; 8 when the file holds no test (Microsoft.Testing.P
 tests run on it); 2 for a skipped test (`failSkips`; xunit passes one by default). The two `tests/Directory.Build.*` files keep the app's MSBuild files out of an AC run: without
 the `.targets` one, an app-side `Directory.Build.targets` can switch the runner off and make an empty run pass.
 
+A property AC test is a `[Fact]` that ends in `Prop.ForAll(inputs, x => { ... }).Check(PropertyTest.Config)`
+(`using FsCheck; using FsCheck.Fluent;`); its class does not have its file's name (a CS0101 build error). A generator
+alone (`gen.ToArbitrary()`) does not shrink: lists come from `PropertyTest.ListOf`, any other input from
+`Arb.From(generator, shrinker)`. `tests/Support/PropertyTest.cs`:
+
+```csharp
+using FsCheck;
+using FsCheck.Fluent;
+
+public static class PropertyTest
+{
+    // a fixed seed and run count, so every run tries the same inputs; only `acproof check --fuzz` sets the variables
+    public static Config Config => FsCheck.Config.QuickThrowOnFailure
+        .WithMaxTest(Number("ACPROOF_FUZZ_RUNS", 100))
+        .WithReplay((ulong)Number("ACPROOF_FUZZ_SEED", 1), 1UL);
+
+    public static Arbitrary<T[]> ListOf<T>(Gen<T> item, int min, int max) => Arb.From(
+        Gen.Choose(min, max).SelectMany(n => item.ArrayOf(n)),
+        list => list.Length <= min ? [] : list.Select((_, i) => list.Where((_, j) => j != i).ToArray()));
+
+    static int Number(string name, int value) => int.Parse(Environment.GetEnvironmentVariable(name) ?? value.ToString());
+}
+```
+
 ## REFERENCES.md
 
 - Build: `dotnet restore <Name>.slnx --locked-mode && dotnet build <Name>.slnx`
@@ -98,4 +124,4 @@ the `.targets` one, an app-side `Directory.Build.targets` can switch the runner 
 In `ci.acproof.yml`: `actions/setup-dotnet` with `global-json-file: global.json`, then
 `dotnet restore <Name>.slnx --locked-mode`. One job: the AC tests host the app in-process.
 
-Proven with .NET SDK 10.0.405, xunit.v3.mtp-v2 3.2.2, Microsoft.AspNetCore.Mvc.Testing 10.0.16 (2026-12-17), CI on GitHub Actions `ubuntu-latest`.
+Proven with .NET SDK 10.0.405, xunit.v3.mtp-v2 3.2.2, Microsoft.AspNetCore.Mvc.Testing 10.0.16 (2026-12-17), CI on GitHub Actions `ubuntu-latest`; the property helper with FsCheck 3.6 (2026-12-25), locally.

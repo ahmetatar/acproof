@@ -21,6 +21,7 @@ You do not judge your own work: the `acproof:evaluator` agent does, and the repo
    ```
    When the reason is a weak locked test, say so, and give the other way too: `/acproof:reopen <id>` to fix the test, then approve again.
    Never write the note yourself and never run `acproof signoff`; it commits the report itself.
-5. Commit `report.json` and `report.md`. `acproof status <id>` exiting 0 is done here; push and open the PR then (implement skill, step 7).
+5. A reason that has `Spec doubt:` changes no verdict and is not yours to settle: put each one, word for word, in your last message to the human and in the PR's description. Whether the spec is wrong is theirs to say (`/acproof:reopen <id>`).
+6. Commit `report.json` and `report.md`. `acproof status <id>` exiting 0 is done here; push and open the PR then (implement skill, step 7).
 
 Never run `acproof judge` yourself, never edit, copy or summarise a verdict into the report, never tell the evaluator what to conclude, and never claim done while `acproof status <id>` exits non-zero.

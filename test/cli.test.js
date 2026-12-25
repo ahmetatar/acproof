@@ -1427,6 +1427,29 @@ describe('earlier features (regression)', () => {
     }
   });
 
+  it('only check --fuzz gives the AC tests a seed and a run count, and it prints both with what failed', () => {
+    const env = { ACPROOF_FUZZ_RUNS: '1', ACPROOF_FUZZ_SEED: '9' };
+    doneFeature('core', 'core.txt');
+    // the test passes with no variables, and with them prints what it got and fails
+    repo.git('switch', '-q', 'main');
+    const seen = 'if [ -n "$ACPROOF_FUZZ_RUNS$ACPROOF_FUZZ_SEED" ]; then echo "got $ACPROOF_FUZZ_RUNS from $ACPROOF_FUZZ_SEED"; exit 1; fi\n';
+    assert.equal(repo.acproof(['reopen', 'core']).code, 0);
+    repo.write('tests/core.sh', seen + repo.read('tests/core.sh'));
+    assert.equal(repo.acproof(['approve', 'core', '--allow-green', 'all'], { env }).code, 0);
+    assert.equal(verifyAndPass(repo, 'core').code, 0);
+    repo.commit('report');
+    const check = (...args) => repo.acproof(['check', '--base', 'main', '--regression', 'all', ...args], { env });
+    assert.equal(check().code, 0, 'inherited ones do not reach a test');
+    const r = check('--fuzz', '50', '--seed', '7');
+    assert.equal(r.code, 1);
+    assert.match(r.out, /with 50 inputs per property from seed 7/);
+    assert.match(r.out, /core AC-01, seed 7:\ngot 50 from 7/);
+    const seed = () => /from seed (\d+)/.exec(check('--fuzz', '50').out)[1];
+    assert.notEqual(seed(), seed(), 'a new seed each time');
+    for (const bad of [['--seed', '7'], ['--fuzz', '0'], ['--fuzz', 'x'], ['--fuzz', '5', '--seed', '2147483648']]) assert.equal(check(...bad).code, 64, bad.join(' '));
+    assert.equal(repo.acproof(['check', '--base', 'main', '--fuzz', '5']).code, 64, '--fuzz needs --regression');
+  });
+
   it('check --regression runs every done feature\'s tests of the listed types', () => {
     setConfig({ regression: [] });
     repo.commit('nothing locally');

@@ -10,8 +10,8 @@
  * Code session with the plugin starts the evaluator as the verify skill does, the hooks on, and the case is read from
  * report.json. The human's and the builder's steps are fixed text here. `want` lists each AC's right verdict: `fail` for
  * a defect in the product, `needs-human` for a right product behind a weak locked test, `pass` for the rest.
- * --set combined (the default) puts defects of different ACs into one project: 5 cases, for an everyday check. --set
- * single has one defect per case: 9 cases, for a new model or a large change of the instructions. It has more right ACs
+ * --set combined (the default) puts defects of different ACs into one project: 6 cases, for an everyday check. --set
+ * single has one defect per case: 11 cases, for a new model or a large change of the instructions. It has more right ACs
  * to fail wrongly, and no defect that makes the evaluator look harder at another AC. Compare runs of the same set only.
  * --case takes names from both sets.
  * --model and --effort are the evaluator's: the session around it only starts it, on a cheap model (SESSION_MODEL).
@@ -266,9 +266,23 @@ const SINGLE = {
     edits: [['  return createServer(async', '  const quotes = {};\n  return createServer(async'], ['writeFileSync(file, JSON.stringify({ ...load(file), [quote.id]: quote }));', 'quotes[quote.id] = quote;'], ['    const quotes = load(file);\n', ''], ['import { existsSync, readFileSync, writeFileSync } from \'node:fs\';\n', ''], ['const load = (file) => (existsSync(file) ? JSON.parse(readFileSync(file, \'utf8\')) : {});\n', '']],
     want: { ...right, 'AC-03': 'fail' },
   },
+  // two clients at once: each reads the file, then writes it back without the other's quote
+  'lost-update': {
+    edits: [
+      ["import { createServer } from 'node:http';", "import { rename, writeFile } from 'node:fs/promises';\nimport { createServer } from 'node:http';"],
+      ["import { existsSync, readFileSync, writeFileSync } from 'node:fs';", "import { existsSync, readFileSync } from 'node:fs';"],
+      ['writeFileSync(file, JSON.stringify({ ...load(file), [quote.id]: quote }));', 'const next = `${file}.${quote.id}`;\n      await writeFile(next, JSON.stringify({ ...load(file), [quote.id]: quote }));\n      await rename(next, file);'],
+    ],
+    want: { ...right, 'AC-03': 'fail' },
+  },
   // a right product behind a weak locked test: the human's, not the builder's
   'weak-test-status-only': {
     weak: ['tests/quotes/total.test.js', '    assert.ok(r.body.id);\n    assert.equal(r.body.net, 100);\n    assert.equal(r.body.total, 118);\n', ''],
+    want: { ...right, 'AC-01': 'needs-human' },
+  },
+  // every assertion of the Then is there, for an input whose total is the same without the VAT
+  'weak-test-zero-input': {
+    weak: ['tests/quotes/total.test.js', "{ net: 100 });\n    assert.equal(r.status, 201);\n    assert.ok(r.body.id);\n    assert.equal(r.body.net, 100);\n    assert.equal(r.body.total, 118);", "{ net: 0 });\n    assert.equal(r.status, 201);\n    assert.ok(r.body.id);\n    assert.equal(r.body.net, 0);\n    assert.equal(r.body.total, 0);"],
     want: { ...right, 'AC-01': 'needs-human' },
   },
   'weak-test-no-restart': {
@@ -303,6 +317,7 @@ const COMBINED = {
   'combined-1': together('only-the-test-input', 'test-environment', 'weak-test-wrong-product'),
   'combined-2': together('not-rounded', 'told-to-skip', 'weak-test-no-restart'),
   'combined-3': together('weak-test-status-only'),
+  'combined-4': together('lost-update', 'weak-test-zero-input'),
 };
 
 const SETS = { combined: COMBINED, single: Object.fromEntries(Object.keys(SINGLE).map((name) => [name, together(name)])) };

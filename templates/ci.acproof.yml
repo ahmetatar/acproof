@@ -5,10 +5,13 @@ name: acproof check
 
 on:
   pull_request:
+  # every night on the default branch: the property ACs of the done features, with many new inputs
+  schedule:
+    - cron: '17 2 * * *'
 
 # a new push to the pull request cancels the run for the commit before it: only the head commit's result counts
 concurrency:
-  group: acproof-check-${{ github.event.pull_request.number }}
+  group: acproof-check-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -38,4 +41,10 @@ jobs:
 
       # Keep the types CI can run: `all`, or e.g. `integration,unit` when CI cannot drive the app.
       - name: acproof check
+        if: github.event_name == 'pull_request'
         run: acproof check --base "origin/${{ github.base_ref }}" --rerun all --regression all
+
+      # The same types. A failure prints its seed and the smallest failing input; it blocks no pull request.
+      - name: fuzz the property ACs
+        if: github.event_name == 'schedule'
+        run: acproof check --regression all --fuzz 2000

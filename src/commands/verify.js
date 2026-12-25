@@ -1,10 +1,11 @@
+import { randomInt } from 'node:crypto';
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
 import {
   SIGNERS, featureLockProblems, judgeAc, lockHash, parseVerdicts, readLock, readReport, renderReport, unsignedHumanCommits,
   writeReport,
 } from '../lib/approval.js';
 import { calibrationChanges } from '../lib/calibration.js';
-import { EXIT, AcproofError, UsageError, bullets, print, tail, warn } from '../lib/core.js';
+import { EXIT, AcproofError, UsageError, FUZZ_ENV, bullets, print, tail, warn } from '../lib/core.js';
 import { extensionGates, extensionLockProblems, extensionLocks, withHook } from '../lib/extensions.js';
 import { AC_TYPES } from '../lib/schemas.js';
 import { changedSince, commitsSince, currentBranch, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
@@ -14,6 +15,9 @@ import {
   exitCodeFor, featureState, noteFiles, regressionProblem, regressionScope, regressionTypes, runGates, runRegressions, tampered,
 } from '../lib/state.js';
 import { approvedTests, inRoots, missingObjects, restoreTests, withApprovedTests } from '../lib/testroots.js';
+
+/** The largest seed every property test library takes: a signed 32-bit integer. */
+const MAX_SEED = 2 ** 31 - 1;
 
 /**
  * Commands that run the checks and record what they found:
@@ -281,6 +285,10 @@ export const check = {
     'breaks a feature that was done.',
     'With --shard k/n: runs only the k-th of n even parts of those AC tests, so n parallel CI jobs share',
     'them (ci.acproof.yml splits e2e in 4); a job joining them is the required check.',
+    '',
+    'With --fuzz <runs>: the property AC tests among them (an AC with Inputs) try that many inputs from a new seed',
+    'instead of their fixed ones; the seed is printed, and --seed <n> runs it again. For a scheduled run on the',
+    'base, never the required check: it can fail on a defect the pull request did not bring.',
   ],
   options: {
     base: { type: 'string', description: 'the branch the pull request goes into (default: origin/<base> from config.json)' },
@@ -289,6 +297,8 @@ export const check = {
     rerun: { type: 'string', description: 'run the gates and these AC types again: all, or a list such as integration,unit' },
     regression: { type: 'string', description: 'run these AC types of every done feature: all, or a list such as integration,unit' },
     shard: { type: 'string', description: 'with --regression: run only part k of n of those AC tests, as k/n' },
+    fuzz: { type: 'string', description: 'with --regression: how many inputs each property AC test tries, from a new seed' },
+    seed: { type: 'string', description: 'with --fuzz: the seed to use again, as an earlier run printed it' },
   },
   run({ positionals, values, cwd }) {
     const project = loadProject(cwd);
@@ -316,6 +326,7 @@ export const check = {
     const types = values.rerun === undefined ? null : rerunTypes(values.rerun, '--rerun');
     const regression = values.regression === undefined ? null : rerunTypes(values.regression, '--regression');
     const shard = parseShard(values.shard, regression);
+    const fuzz = parseFuzz(values, regression);
     let reported = [...locks.keys()];
     const base = resolveBase(project, values, problems);
     if (base) {
@@ -374,10 +385,15 @@ export const check = {
       problems.push(...rerun(project, rerunIds, locks, types));
     }
     if (regression) {
-      print(`Running the ${regression.join(', ')} AC tests of every done feature${shard ? `, part ${shard.index} of ${shard.count}` : ''}`);
+      print(`Running the ${regression.join(', ')} AC tests of every done feature${shard ? `, part ${shard.index} of ${shard.count}` : ''}${fuzz ? `, with ${fuzz.runs} inputs per property from seed ${fuzz.seed}` : ''}`);
       // a feature whose locked files changed is already a problem above
-      const exclude = regression.every((t) => types?.includes(t)) ? rerunIds : [];
-      const results = runRegressions(project, { ids, exclude, types: regression, shard }).filter((r) => r.ac);
+      const exclude = !fuzz && regression.every((t) => types?.includes(t)) ? rerunIds : [];
+      const env = fuzz ? { [FUZZ_ENV.runs]: String(fuzz.runs), [FUZZ_ENV.seed]: String(fuzz.seed) } : undefined;
+      const results = runRegressions(project, { ids, exclude, types: regression, shard, env }).filter((r) => r.ac);
+      if (fuzz) {
+        // the smallest failing input is in the test's output, and nowhere else
+        for (const r of results.filter((x) => x.code !== 0)) print('', `${r.feature} ${r.ac}, seed ${fuzz.seed}:`, r.output);
+      }
       problems.push(...results.filter((r) => r.code !== 0).map(regressionProblem));
     }
 
@@ -458,6 +474,21 @@ function parseShard(value, regression) {
   if (!m || count < 1 || index < 1 || index > count) throw new UsageError(`--shard takes k/n with 1 <= k <= n, such as 2/4; it is ${value}.`);
   if (!regression) throw new UsageError('--shard splits the --regression AC tests: give --regression too.');
   return { index, count };
+}
+
+/** --fuzz's run count and its seed (--seed, else a new one), or null without it; a usage error for anything else. */
+function parseFuzz({ fuzz, seed }, regression) {
+  if (fuzz === undefined) {
+    if (seed !== undefined) throw new UsageError('--seed is the seed of --fuzz: give --fuzz too.');
+    return null;
+  }
+  if (!regression) throw new UsageError('--fuzz is for the --regression AC tests: give --regression too.');
+  const number = (value, flag) => {
+    const n = /^[1-9]\d*$/.test(value) ? Number(value) : 0;
+    if (n < 1 || n > MAX_SEED) throw new UsageError(`${flag} takes a whole number from 1 to ${MAX_SEED}; it is ${value}.`);
+    return n;
+  };
+  return { runs: number(fuzz, '--fuzz'), seed: seed === undefined ? randomInt(1, MAX_SEED) : number(seed, '--seed') };
 }
 
 /** --rerun's (or --regression's) AC types: `all` or a list of automated types; throws a usage error on anything else. */

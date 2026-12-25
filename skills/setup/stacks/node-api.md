@@ -17,6 +17,7 @@ Project name, data store (none, SQLite, or PostgreSQL).
 | HTTP | Express 5 |
 | Validation | zod, at the route boundary |
 | Tests | `node:test` and `node:assert`; API tests start the app on port 0 and call it with `fetch` |
+| Property tests | fast-check (a dev dependency) |
 | Lint | ESLint with typescript-eslint (`eslint.config.js`) |
 | Package manager | npm, `package-lock.json` committed |
 | Data | none; SQLite with `node:sqlite`; or PostgreSQL with `pg` and a `compose.yaml` |
@@ -39,7 +40,7 @@ src/
 test/
   <name>.test.ts          the builder's tests for one module (imports src/app.ts, never a test helper from src/)
   acceptance/<feature>/   the feature's AC tests, one file per AC; only acproof runs them, never `npm test`
-  helpers/                test helpers and fixtures, shared by both
+  helpers/                test helpers and fixtures, shared by both; `property.ts` (below)
   run-ac.ts               runs AC test files (below); acproof's Run calls it
 package.json
 tsconfig.json             "exclude": ["test/acceptance"]: an AC test may use code the feature has not built yet
@@ -97,6 +98,19 @@ stream.on('end', () => {
 stream.compose(spec).pipe(process.stdout);
 ```
 
+A property AC test passes `property` to `fc.assert` (`await fc.assert(fc.asyncProperty(...), property)`, with
+`import * as fc from 'fast-check'`). Generated objects compared with
+parsed JSON come from `fc.record(..., { noNullPrototype: true })`: by default some have a null prototype, which
+`deepStrictEqual` never finds equal to a parsed one. `test/helpers/property.ts`:
+
+```ts
+// A fixed seed and run count, so every run tries the same inputs; only `acproof check --fuzz` sets the variables.
+export const property = {
+  seed: Number(process.env.ACPROOF_FUZZ_SEED ?? 1),
+  numRuns: Number(process.env.ACPROOF_FUZZ_RUNS ?? 100),
+};
+```
+
 The Run calls `node` directly, never through npm, so no `package.json` script or `.npmrc` stands in for it. `npm test` never reaches `test/acceptance/`: an approved feature's AC tests fail until it is built, and a gate that ran them would fail every other feature too (`acproof approve` refuses such a gate). acproof runs them instead: `acproof verify` the feature's own, and with `regression` the integration and unit AC tests of the done features it depends on in `PLAN.md`. Every other done feature's run in CI: `ci.acproof.yml` as `acproof init` writes it, one job (the tests run in-process, curl against the started app, so they are fast).
 
 ## REFERENCES.md
@@ -110,4 +124,5 @@ The Run calls `node` directly, never through npm, so no `package.json` script or
 In `ci.acproof.yml`: `actions/setup-node` with `node-version-file: package.json` (it reads `engines.node`), then
 `npm ci`. One job.
 
-Proven with Node 26.13, TypeScript 6.0, Express 5.3, zod 4.6, ESLint 10.17 (2026-12-17), CI on GitHub Actions `ubuntu-latest`.
+Proven with Node 26.13, TypeScript 6.0, Express 5.3, zod 4.6, ESLint 10.17 (2026-12-17), CI on GitHub Actions `ubuntu-latest`; the property helper
+with fast-check 5.0 (2026-12-25), locally.

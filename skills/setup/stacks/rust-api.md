@@ -16,6 +16,7 @@ Project name, data store (none, SQLite, or PostgreSQL).
 | HTTP | axum on tokio |
 | Validation | serde types at the handler (`Json<T>`, `Path<T>`), checked there |
 | Tests | cargo-nextest; API tests call the app in-process (`tower::ServiceExt::oneshot`) |
+| Property tests | proptest (a dependency of the `acceptance` crate) |
 | Lint | `cargo fmt --check`, `cargo clippy` with `-D warnings` |
 | Package manager | cargo, `Cargo.lock` committed, every command `--locked` |
 | Data | none; SQLite with `rusqlite`; or PostgreSQL with `sqlx` (no compile-time query checks) and a `compose.yaml` |
@@ -38,7 +39,7 @@ src/
 tests/<module>.rs         the builder's tests (unit tests may also sit in `#[cfg(test)]` modules in src/)
 acceptance/
   Cargo.toml              package `acceptance`, publish = false; depends on the app by path
-  src/lib.rs              the AC tests' helpers: drive `app()` as an HTTP client would
+  src/lib.rs              the AC tests' helpers: drive `app()` as an HTTP client would; `property()` (below)
   tests/<feature>_<name>.rs   one AC test each (cargo finds only files directly in tests/); only acproof runs them
 .env.example              every variable config.rs reads, with a safe local value
 .gitignore                /target, .env
@@ -66,6 +67,24 @@ assertion; 101 for a test that does not build or a target that is missing; 4 whe
 (nextest's rule, which is why the tests run on it; `cargo test` exits 0 there). `--run-ignored all` runs an
 `#[ignore]` test too: without it, nextest passes a file whose other tests pass.
 
+A property AC test starts its `proptest!` block with `#![proptest_config(acceptance::property())]`. In
+`acceptance/src/lib.rs`:
+
+```rust
+use proptest::test_runner::{Config, RngSeed};
+
+/// A fixed seed and run count, so every run tries the same inputs; only `acproof check --fuzz` sets the variables.
+pub fn property() -> Config {
+    let number = |name: &str, fixed: u32| std::env::var(name).map_or(fixed, |v| v.parse().expect(name));
+    Config {
+        cases: number("ACPROOF_FUZZ_RUNS", 100),
+        rng_seed: RngSeed::Fixed(number("ACPROOF_FUZZ_SEED", 1).into()),
+        failure_persistence: None,
+        ..Config::default()
+    }
+}
+```
+
 ## REFERENCES.md
 
 - Build: `cargo build --locked`
@@ -81,4 +100,5 @@ assertion; 101 for a test that does not build or a target that is missing; 4 whe
 In `ci.acproof.yml`: the runner's rustup installs the toolchain `rust-toolchain.toml` names on the first cargo command;
 `taiki-e/install-action` with `tool: cargo-nextest`. One job: the AC tests call the app in-process.
 
-Proven with Rust 1.100.0, axum 0.8.9, tokio 1.54, cargo-nextest 0.9.154 (2026-12-17), CI on GitHub Actions `ubuntu-latest`.
+Proven with Rust 1.100.0, axum 0.8.9, tokio 1.54, cargo-nextest 0.9.154 (2026-12-17), CI on GitHub Actions `ubuntu-latest`;
+the property helper with proptest 1.12 (2026-12-25), locally.
