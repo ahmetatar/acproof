@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [1.10.0] - 2026-12-25
+
 ### Added
 
 - `/acproof:build <id>` (or `--phase <n>`) opens the build itself and has the agent build, so the Stop hook's loop does not
