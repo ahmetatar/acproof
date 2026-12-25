@@ -6,6 +6,21 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Added
+
+- `/acproof:build <id>` (or `--phase <n>`) opens the build itself and has the agent build, so the Stop hook's loop does not
+  depend on the agent running `acproof start --build`.
+
+### Changed
+
+- `acproof approve` says that nothing is pushed yet and which command starts the build.
+
+### Fixed
+
+- The Stop hook sent the agent on to build an approved feature as soon as its branch was checked out, also when the human
+  had only asked for the branch. Now `acproof start <id> --build` (or `--phase`) opens the build for the session, and
+  the hook keeps the agent on a feature only then; plain `acproof start <id>` only opens the branch.
+
 ## [1.9.0] - 2026-12-25
 
 ### Added

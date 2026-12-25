@@ -66,7 +66,8 @@ The steps that are yours are slash commands the agent cannot run.
 
 ## The loop and phases
 
-**The loop.** After you approve a spec, "build feature-03" is all it takes. Each time the agent tries to end its turn,
+**The loop.** After you approve a spec, `/acproof:build feature-03` (or "build feature-03") is all it takes; until you say so, nothing is
+built, also when the agent opens the feature's branch. Each time the agent tries to end its turn,
 the Stop hook runs `acproof status feature-03`: while the feature is not done, it sends the agent back with what is
 left. It lets the agent stop when the feature is done, when only a human can move it on, when nothing changed since the
 last time it sent the agent back, or after `maxIterations` times (default 10). Once the feature is done, the hook asks
@@ -83,7 +84,7 @@ all, each on its own branch and pull request:
 ```
 "write the specs for phase 0"   → a spec and failing tests for every feature of phase 0
 /acproof:approve --phase 0      → you approve them all at once
-"build phase 0"                 → the loop builds them one after the other, each to its pull request
+/acproof:build --phase 0        → the loop builds them one after the other, each to its pull request
 ```
 
 The phase run ends when every feature of the phase is done or waits on a human, when nothing changed since the last
@@ -123,7 +124,7 @@ Inside Claude Code the plugin puts `acproof` on the agent's PATH. To run it in y
 "plan the features"                    → PLAN.md: features, dependencies, build order
 "write the spec for feature-03"        → spec.md with ACs and their failing tests, on main
 /acproof:approve feature-03   → you lock the spec and tests
-"build feature-03"                     → the agent builds, verifies and calls the evaluator until done
+/acproof:build feature-03     → the agent builds, verifies and calls the evaluator until done
 ```
 
 Then review the pull request. `acproof status feature-03` exits 0 only when the feature is done for the code on the

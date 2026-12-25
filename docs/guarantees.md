@@ -129,7 +129,8 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   branch that changes or drops a record the base has, and (with `allowed_signers`) an unsigned commit that changes the
   file. It lists each overrule the branch adds for the reviewer. An overrule changes no verdict.
 - **Notes are not code.** `progress.md`, `tasks.md` and `calibration.json` may change after `acproof verify` without making the report stale.
-- **The loop** (Stop hook) sends the agent back while `acproof status` exits 1, unless a subagent or `acproof verify` it
+- **The loop** (Stop hook) sends the agent back while `acproof status` exits 1, in the session that opened the build
+  (`acproof start --build` or `--phase`, for the agent to run only when the human asks for it), unless a subagent or `acproof verify` it
   started still runs and will wake it; it lets an agent that is stuck (nothing
   changed since the last block) or at `maxIterations` stop, so stopping early is possible, being done early is not:
   `acproof check` fails the PR of a feature that is not done.

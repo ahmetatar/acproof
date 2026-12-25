@@ -2,9 +2,9 @@
 
 <!-- Written by acproof verify. Do not edit. -->
 
-- Commit: `5ac929f07f01710525b0d2f38d26abd29f9dcd68`
-- Created: 2026-12-25T06:31:47.786Z
-- Evaluator: ran 2026-12-25T06:31:48.049Z
+- Commit: `36ba276d0e322cd93f0d9d0c7906bde3b59f01d0`
+- Created: 2026-12-25T12:21:26.679Z
+- Evaluator: ran 2026-12-25T12:21:26.923Z
 
 ## Gates
 
@@ -32,7 +32,7 @@
 `node --test tests/acceptance/orders/find.test.js` → exit 0
 
 ```
-✔ AC-01: staff get an order by its id (18.903916ms)
+✔ AC-01: staff get an order by its id (17.259334ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -40,7 +40,7 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 98.373459
+ℹ duration_ms 93.939625
 ```
 
 ### AC-02: An unknown id is a 404
@@ -50,7 +50,7 @@
 `node --test tests/acceptance/orders/not-found.test.js` → exit 0
 
 ```
-✔ AC-02: an unknown id is a 404 (20.91475ms)
+✔ AC-02: an unknown id is a 404 (16.790416ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -58,5 +58,5 @@
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 108.28875
+ℹ duration_ms 98.352792
 ```

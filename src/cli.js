@@ -155,7 +155,7 @@ function overview(cwd) {
     '  acproof init → acproof ext add <name> for what this project needs (acproof ext list), and its setup',
     '  write PLAN.md → acproof plan → acproof next',
     '  acproof new <id> (on feature/<id>) → spec + AC tests → acproof lint <id> → (human) acproof approve <id> → commit',
-    '  acproof start <id> → acproof gates <id> → implement → commit → acproof verify <id> → evaluator agent: acproof judge <id> → acproof status <id> (exit 0 = done)',
+    '  acproof start <id> --build → acproof gates <id> → implement → commit → acproof verify <id> → evaluator agent: acproof judge <id> → acproof status <id> (exit 0 = done)',
     '  a phase (acproof plan): specs → (human) acproof approve --phase <n> → acproof start --phase <n> → each feature as above; the Stop hook moves on',
     '',
     'Exit codes: 0 ok/done, 1 not done or failed, 2 needs a human, 64 usage error.',

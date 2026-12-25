@@ -36,7 +36,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Set up acproof" && git log --oneline -1
-e8a1d79 Set up acproof
+a30d69a Set up acproof
 ```
 
 ## 2. Plan
@@ -59,7 +59,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "Plan: orders, create-order" && git log --oneline -1
-e6ac6e1 Plan: orders, create-order
+8392d7a Plan: orders, create-order
 ```
 
 _agent:_
@@ -104,7 +104,7 @@ _human (in Claude Code: /acproof:approve):_
 $ acproof approve orders
 Running AC-01: node --test tests/acceptance/orders/find.test.js
     …
-    ✖ tests/acceptance/orders/find.test.js (51.421958ms)
+    ✖ tests/acceptance/orders/find.test.js (57.153583ms)
     ℹ tests 1
     ℹ suites 0
     ℹ pass 0
@@ -112,18 +112,18 @@ Running AC-01: node --test tests/acceptance/orders/find.test.js
     ℹ cancelled 0
     ℹ skipped 0
     ℹ todo 0
-    ℹ duration_ms 56.261792
+    ℹ duration_ms 61.767625
     
     ✖ failing tests:
     
     test at tests/acceptance/orders/find.test.js:1:1
-    ✖ tests/acceptance/orders/find.test.js (51.421958ms)
+    ✖ tests/acceptance/orders/find.test.js (57.153583ms)
       'test failed'
 → exit 1
 
 Running AC-02: node --test tests/acceptance/orders/not-found.test.js
     …
-    ✖ tests/acceptance/orders/not-found.test.js (48.56625ms)
+    ✖ tests/acceptance/orders/not-found.test.js (61.437708ms)
     ℹ tests 1
     ℹ suites 0
     ℹ pass 0
@@ -131,18 +131,19 @@ Running AC-02: node --test tests/acceptance/orders/not-found.test.js
     ℹ cancelled 0
     ℹ skipped 0
     ℹ todo 0
-    ℹ duration_ms 54.074209
+    ℹ duration_ms 65.839416
     
     ✖ failing tests:
     
     test at tests/acceptance/orders/not-found.test.js:1:1
-    ✖ tests/acceptance/orders/not-found.test.js (48.56625ms)
+    ✖ tests/acceptance/orders/not-found.test.js (61.437708ms)
       'test failed'
 → exit 1
 
   gate  ok    node --test "tests/*.test.js"
 Approved orders: 3 files locked in docs/features/orders/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in 8336bb7da8c0.
+Committed the spec, lock.json and the test roots as approved in 4eb7b5aa50b5.
+Nothing is pushed: the approval goes out with the feature's pull request. To have it built: /acproof:build orders
 [exit 0]
 ```
 
@@ -153,7 +154,7 @@ The agent writes the code until the locked tests pass, then commits.
 _agent:_
 
 ```console
-$ acproof start orders
+$ acproof start orders --build
 Created from the base and switched to feature/orders.
 orders: APPROVED
 Next: implement, then acproof verify orders
@@ -166,7 +167,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: implement" && git log --oneline -1
-5ac929f orders: implement
+36ba276 orders: implement
 ```
 
 _agent:_
@@ -187,7 +188,7 @@ _agent:_
 
 ```console
 $ acproof verify orders
-Verifying orders at 5ac929f07f01
+Verifying orders at 36ba276d0e32
   gate  ok    node --test "tests/*.test.js"
   test  ok    AC-01  node --test tests/acceptance/orders/find.test.js
   test  ok    AC-02  node --test tests/acceptance/orders/not-found.test.js
@@ -250,7 +251,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "orders: verified" && git log --oneline -1
-9139ba6 orders: verified
+aae0312 orders: verified
 ```
 
 ## orders: CI and merge
@@ -263,7 +264,7 @@ _CI:_
 $ acproof check
 acproof check: no .acproof/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - orders: committed in 9139ba67e7ef, for code 5ac929f07f01: AC-01 pass, AC-02 pass
+  - orders: committed in aae03128ccd8, for code 36ba276d0e32: AC-01 pass, AC-02 pass
 acproof check: 1 locked feature intact.
 [exit 0]
 ```
@@ -272,7 +273,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/orders -m "Merge feature/orders" && git log --oneline -1
-5d0d823 Merge feature/orders
+93653a5 Merge feature/orders
 ```
 
 _agent:_
@@ -356,7 +357,8 @@ Running AC-02: node --test tests/acceptance/create-order/invalid.test.js
 
   gate  ok    node --test "tests/*.test.js"
 Approved create-order: 3 files locked in docs/features/create-order/lock.json; test roots recorded: tests.
-Committed the spec, lock.json and the test roots as approved in 2737c03503f4.
+Committed the spec, lock.json and the test roots as approved in fc9ed5dce2e6.
+Nothing is pushed: the approval goes out with the feature's pull request. To have it built: /acproof:build create-order
 [exit 0]
 ```
 
@@ -367,7 +369,7 @@ The agent writes the code until the locked tests pass, then commits.
 _agent:_
 
 ```console
-$ acproof start create-order
+$ acproof start create-order --build
 Created from the base and switched to feature/create-order.
 create-order: APPROVED
 Next: implement, then acproof verify create-order
@@ -380,7 +382,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: implement" && git log --oneline -1
-19c99de create-order: implement
+83f379f create-order: implement
 ```
 
 _agent:_
@@ -403,7 +405,7 @@ _agent:_
 
 ```console
 $ acproof verify create-order
-Verifying create-order at 19c99deee996
+Verifying create-order at 83f379fba649
   gate  ok    node --test "tests/*.test.js"
   test  ok    AC-01  node --test tests/acceptance/create-order/create.test.js
   test  ok    AC-02  node --test tests/acceptance/create-order/invalid.test.js
@@ -469,7 +471,7 @@ _human (in Claude Code: /acproof:signoff):_
 
 ```console
 $ acproof signoff create-order AC-03 --note "Ran npm start, created and read an order: two clear lines, POST /orders 201 and GET /orders/1 200."
-Signed off create-order AC-03 in f1a4d71bf13e. create-order: done
+Signed off create-order AC-03 in da65351bf538. create-order: done
 [exit 0]
 ```
 
@@ -495,7 +497,7 @@ _agent:_
 
 ```console
 $ git add -A && git commit -qm "create-order: verified" && git log --oneline -1
-8691688 create-order: verified
+75fd1c9 create-order: verified
 ```
 
 ## create-order: CI and merge
@@ -508,7 +510,7 @@ _CI:_
 $ acproof check
 acproof check: no .acproof/allowed_signers on main, so approvals are not checked for signatures.
 Evaluator runs in this branch, oldest first (the last one counts; confirm the verdicts match what the app does):
-  - create-order: committed in f1a4d71bf13e, for code 19c99deee996: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
+  - create-order: committed in da65351bf538, for code 83f379fba649: AC-01 pass, AC-02 pass, AC-03 needs-human (The log lines are there ("POST /orders 201"); whether they are readable for on-call is a human judgement.)
 acproof check: 2 locked features intact.
 [exit 0]
 ```
@@ -517,7 +519,7 @@ _human (on GitHub: merge the PR):_
 
 ```console
 $ git checkout -q main && git merge -q --no-ff feature/create-order -m "Merge feature/create-order" && git log --oneline -1
-bb4b98d Merge feature/create-order
+d7bdda8 Merge feature/create-order
 ```
 
 _agent:_

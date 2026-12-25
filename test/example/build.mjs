@@ -411,7 +411,7 @@ try {
     acproof('human (in Claude Code: /acproof:approve)', ['approve', id]);
 
     step(`${id}: build`, 'The agent writes the code until the locked tests pass, then commits.');
-    acproof('agent', ['start', id]);
+    acproof('agent', ['start', id, '--build']);
     writes('agent', code);
     sh('agent', `git add -A && git commit -qm "${id}: implement" && git log --oneline -1`);
     acproof('agent', ['gates', id]);

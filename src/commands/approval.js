@@ -6,7 +6,7 @@ import { automatedAcs } from '../lib/docs.js';
 import { extensionStates } from '../lib/extensions.js';
 import { currentBranch, dirtyPaths, git, hasOwnWork, refExists, userName } from '../lib/git.js';
 import { recordWrites } from '../lib/guard.js';
-import { phaseArg, phaseStates, readAt } from '../lib/phase.js';
+import { closeBuild, phaseArg, phaseStates, readAt } from '../lib/phase.js';
 import { CALIBRATION, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import { exitCodeFor, featureState, runGates } from '../lib/state.js';
 import { requireRoots, snapshotRoots } from '../lib/testroots.js';
@@ -61,9 +61,17 @@ export const approve = {
       if (positionals.length || values['allow-green'] !== undefined) throw new UsageError(`--phase takes no id and no --allow-green. Usage: ${this.usage}`);
       return approvePhase(cwd, phaseArg(values.phase));
     }
-    return approveFeature(loadProject(cwd), requireFeatureId(positionals, this.usage), values['allow-green']);
+    const id = requireFeatureId(positionals, this.usage);
+    const code = approveFeature(loadProject(cwd), id, values['allow-green']);
+    if (code === EXIT.OK) print(...afterApproval(id));
+    return code;
   },
 };
+
+/** What comes after an approval: nothing is pushed or built until the human asks. */
+function afterApproval(what) {
+  return [`Nothing is pushed: the approval goes out with the feature's pull request. To have it built: /acproof:build ${what}`];
+}
 
 /**
  * acproof approve --phase <n>: each draft of the phase approved where it is (the base, or its own branch); the others listed with their state.
@@ -103,6 +111,7 @@ function approvePhase(cwd, n) {
     if (start && currentBranch(project.root) !== start) git(['switch', '-q', start], project.root);
   }
   print(`Phase ${n}:`, ...results.map((r) => `  ${r.id}: ${r.outcome}`));
+  if (results.some((r) => r.outcome === 'approved')) print(...afterApproval(`--phase ${n}`));
   return results.some((r) => r.failed) ? EXIT.NOT_DONE : EXIT.OK;
 }
 
@@ -211,6 +220,7 @@ function approveFeature(project, id, allowGreenArg) {
     extensions: project.extensionNames,
     redExitCodes: red,
   });
+  closeBuild(project, id);
   const f = project.feature(id);
   const commit = commitHuman(project, [f.spec, f.lock, f.tasks, f.progress, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
   print(

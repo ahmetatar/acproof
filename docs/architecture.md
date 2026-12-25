@@ -22,7 +22,7 @@ between: the `acproof` CLI, the plugin's hooks, skills and agents, and the exten
 | Hook | `SubagentStart` → `acproof hook` | records an evaluator started the allowed way; only it may run `acproof judge` |
 | Hook | `SessionStart` → `acproof hook` | records the session's starting HEAD and time (`.git/acproof-session`) |
 | Hook | `UserPromptSubmit` → `acproof hook` | records whether the prompt is a human slash command (`.git/acproof-prompt`); the Stop hook lets that turn end; and that the loop is working (`.git/acproof-loop`) |
-| Hook | `Stop` → `acproof hook` | the loop: asks nothing while a subagent or a background `acproof verify` still runs; else sends the agent back while `acproof status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back; for the push; then what the extensions' `stop` hooks ask; records whether the loop is working, waiting or stopped, and why (`.git/acproof-loop`, for display only: acproof never reads it) |
+| Hook | `Stop` → `acproof hook` | the loop: asks nothing while a subagent or a background `acproof verify` still runs; else, in the session that builds the feature (`.git/acproof-builds`), sends the agent back while `acproof status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back; for the push; then what the extensions' `stop` hooks ask; records whether the loop is working, waiting or stopped, and why (`.git/acproof-loop`, for display only: acproof never reads it) |
 | Skill | `setup`, `plan` | once per project, before any feature |
 | Extension | `ui`, `design`, `pr`: repositories `acproof-<name>`, each a plugin and an npm package `@acproof/<name>` (`/plugin install acproof-<name>@acproof`, then `acproof ext add <name>` with its version) | acproof commands, gates, locked files, checks and document kinds a project adds to the core; notes for the skills and agents (`acproof notes`); their skills and human slash commands (`acproof-ui`: ui skill; `acproof-design`: design skill, `/acproof-design:design-approve`; `acproof-pr`: pr-repair skill) |
 | Skill | `spec` | spec and AC tests, before code |
@@ -60,7 +60,7 @@ flowchart TD
     end
 
     subgraph P2["2 · Build and verify"]
-        ST["acproof start &lt;id&gt;<br/>branch feature/&lt;id&gt;<br/>implement skill"]
+        ST["acproof start &lt;id&gt; --build<br/>branch feature/&lt;id&gt;<br/>implement skill"]
         G["acproof gates &lt;id&gt;"]
         CODE["code + commit per slice"]
         V["acproof verify &lt;id&gt;<br/>gates + AC tests<br/>with approved test roots"]
@@ -126,7 +126,7 @@ sequenceDiagram
     F->>F: write lock.json, commit spec + lock + roots (signed)
 
     loop until acproof status exits 0 or 2
-        A->>F: acproof start ID, acproof gates ID
+        A->>F: acproof start ID --build, acproof gates ID
         A->>A: implement a slice, commit
         A->>Hk: edit a locked file (attempt)
         Hk-->>A: BLOCKED
@@ -203,7 +203,7 @@ stateDiagram-v2
 | Signed approvals | `acproof check`, with `allowed_signers` | an approval or sign-off the human did not sign |
 | Done for the PR's code | `acproof check` in CI | a feature merged unverified, failing, unevaluated, or with a report for other code or a rewritten history |
 | `--rerun` | `acproof check` in CI | a report claiming tests that fail on the code; failing gates |
-| Stop hook | end of every turn on `feature/<id>` | stopping while the feature can be moved on (a stuck agent may stop; the PR still is not done) |
+| Stop hook | end of every turn on `feature/<id>` in the session that builds it (`acproof start --build` or `--phase`) | stopping while the feature can be moved on (a stuck agent may stop; the PR still is not done) |
 | Separate evaluator | `agents/evaluator.md` | the builder grading its own work |
 | `acproof check` | CI | changed locked files and other things that got past the hooks; lists each approval and evaluator run for the PR reviewer |
 

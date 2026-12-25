@@ -10,7 +10,7 @@ import {
 } from '../lib/guard.js';
 import { harnessEditProblem } from '../lib/harness.js';
 import { CALIBRATION, CONFIG_FILE, documentProblems, findProject } from '../lib/project.js';
-import { closePhaseRun, phaseRun, phaseStates, returnToBase, savePhaseRun } from '../lib/phase.js';
+import { closePhaseRun, isBuilding, phaseRun, phaseStates, returnToBase, savePhaseRun } from '../lib/phase.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 import { runningAcproof, swapPending } from '../lib/testroots.js';
 
@@ -99,7 +99,8 @@ export const hook = {
     'progress.md, an extension\'s), shows the agent what acproof lint finds wrong in it, with line and column.',
     'As the Stop hook (the loop): lets the agent stop while a subagent (the evaluator) or acproof verify or',
     'gates it started still runs in the background, since that wakes it when it ends. Else, on a feature branch (feature/<id>), blocks the agent from ending',
-    'its turn while acproof status <id> exits 1, and tells it what is left. It lets the agent stop when',
+    'its turn while acproof status <id> exits 1, and tells it what is left, in the session that builds it',
+    '(acproof start <id> --build, or --phase); a branch opened without it is left alone. It lets the agent stop when',
     'nothing changed since the last block, or after maxIterations blocks for one feature in one session.',
     'In a phase run (acproof start --phase), it then sends the agent on to the next feature of the phase it',
     'can move on, until none is left, nothing changed since the last move, or after maxIterations moves.',
@@ -433,7 +434,7 @@ function phaseReason(project, input, id) {
   const next = left[0];
   return [
     `PHASE ${run.phase} NOT FINISHED: ${left.map((r) => `${r.id} (${r.state})`).join(', ')} can still be moved on.`,
-    `Next: commit what is left here, then acproof start ${next.id} and build it (implement skill).`,
+    `Next: commit what is left here, then acproof start ${next.id} --build and build it (implement skill).`,
     'If only a human can move them on, write it under "Blocked on" in their progress.md, commit, and stop again.',
     `(move ${moves + 1} of ${project.config.maxIterations})`,
   ].join('\n');
@@ -464,6 +465,7 @@ function extensionStopReason(project, input, id) {
 function loopReason(project, input, id, outcome) {
   const { state, reasons } = featureState(project, id, { strict: true });
   if (exitCodeFor(state) !== EXIT.NOT_DONE) return null;
+  if (!isBuilding(project, input.session_id ?? '', id)) return null; // an open branch is not a request to build
 
   const uncommitted = git(['diff', '--name-only', 'HEAD', '--'], project.root);
   const lines = [
@@ -477,7 +479,7 @@ function loopReason(project, input, id, outcome) {
   else if (uncommitted) lines.push('Uncommitted changes; commit them:', ...uncommitted.split('\n').map((p) => `  - ${p}`));
   lines.push(
     `If only a human can decide what comes next, write it under "Blocked on" in ${project.feature(id).progress},`,
-    'commit, and stop again.',
+    'commit, and stop again. If the human told you to stop, or did not ask for this build, stop now.',
   );
   const message = lines.join('\n');
 

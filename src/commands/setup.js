@@ -4,7 +4,7 @@ import { EXIT, AcproofError, UsageError, bullets, print, renderTemplate } from '
 import { BRANCH_ACTION, currentBranch, git, hasOwnWork, refExists, repoRoot, switchToBase, switchToFeature, updateBase } from '../lib/git.js';
 import { withHook } from '../lib/extensions.js';
 import { CONFIG_FILE, DEFAULT_CONFIG, findProject, loadPlan, loadProject, requireFeatureId } from '../lib/project.js';
-import { openPhaseRun, phaseArg, phaseStates, readAt } from '../lib/phase.js';
+import { openBuild, openPhaseRun, phaseArg, phaseStates, readAt } from '../lib/phase.js';
 import { NEXT_ACTION, exitCodeFor, featureState } from '../lib/state.js';
 
 /**
@@ -239,6 +239,7 @@ function startPhase(project, n) {
   if (base.blocked) return EXIT.NEEDS_HUMAN;
   const { branch, action } = switchToFeature(project, next.id);
   openPhaseRun(project, n);
+  openBuild(project, next.id);
   print(
     `Phase ${n} run started: ${rows.map((r) => `${r.id} (${r.state})`).join(', ')}.`,
     `${BRANCH_ACTION[action]} ${branch}.`,
@@ -256,10 +257,12 @@ function startPhase(project, n) {
 export const start = {
   name: 'start',
   summary: "Switch to a feature's branch (creating it from the base) and say what it needs; --phase: build a phase",
-  usage: 'acproof start <id> [--ignore-deps] | acproof start --phase <n>',
+  usage: 'acproof start <id> [--build] [--ignore-deps] | acproof start --phase <n>',
   description: [
     'One feature is built on one branch, feature/<id> (featureBranch in config.json), which its PR',
-    'merges, and the Stop hook keeps the agent working only there.',
+    'merges, and the Stop hook keeps the agent working only there, once its build is open:',
+    'with --build (when the human asked for the build), until the feature is done. Without it this only',
+    'opens the branch, and nothing asks the agent to build.',
     'Switches to it, or creates it from the base branch once the spec is approved there (else exits 2).',
     'Refuses while specs or tests are uncommitted: they would end up on this feature\'s branch. Other',
     'uncommitted changes come along, as with git switch; git refuses when they would be overwritten.',
@@ -274,6 +277,7 @@ export const start = {
   ],
   options: {
     phase: { type: 'string', description: 'start a phase run on the first feature of the phase the agent can move on' },
+    build: { type: 'boolean', description: 'the human asked to build it: the Stop hook keeps the agent on it until it is done (--phase always does)' },
     'ignore-deps': IGNORE_DEPS,
   },
   run({ positionals, values, cwd }) {
@@ -295,7 +299,13 @@ export const start = {
     print(`${BRANCH_ACTION[action]} ${branch}.`, ...base.notes);
     const { state, reasons } = featureState(project, id, { strict: true });
     print(`${id}: ${state.toUpperCase()}`, ...bullets(reasons));
-    if (state !== 'done') print(`Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`);
+    const unbuilt = state === 'no-spec' || state === 'draft';
+    if (values.build && !unbuilt) openBuild(project, id);
+    if (state !== 'done') {
+      print(values.build || exitCodeFor(state) !== EXIT.NOT_DONE
+        ? `Next: ${NEXT_ACTION[state].replaceAll('<id>', id)}`
+        : `Only the branch is open. When the human asks to build it: acproof start ${id} --build (implement skill)`);
+    }
     if (state !== 'done') print(...dependencyNote(project, loadPlan(project), id));
     return EXIT.OK;
   },

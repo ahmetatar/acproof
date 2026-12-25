@@ -129,9 +129,12 @@ acproof next to it (`ACPROOF_ROOT`).
 ## The loop
 
 One run is one feature on its branch, `feature/<id>` (`featureBranch` in `config.json`). Other branches are not
-affected. After `/acproof:approve feature-03`, "build feature-03" is all it takes; use auto mode for
+affected. After `/acproof:approve feature-03`, `/acproof:build feature-03` is all it takes; use auto mode for
 unattended runs.
 
+- **Starts when you ask for the build.** `/acproof:build <id>` runs `acproof start --build <id>` itself, which opens the
+  build for the session before the agent does anything. After "build feature-03" in words, the agent has to run it. A branch opened with plain `acproof start <id>`, or a session that did not open the build, is left alone:
+  in a new session, "continue feature-03" opens it again. A new approval closes it.
 - **Keeps going.** While `acproof status <id>` exits 1, the Stop hook sends the agent back with what is left (and any
   uncommitted tracked changes) instead of letting it end its turn.
 - **Waits with it.** While a subagent it started (the evaluator) or `acproof verify` or `gates` runs in the background,
@@ -165,7 +168,7 @@ each on its own branch and pull request, with the human there once before and on
 2. `/acproof:approve --phase 0`: the human reads them and approves every draft of the phase, each committed on
    the local base; one not approved does not stop the others. A draft on another branch (a feature reopened on its own)
    is approved there, which needs a clean working tree.
-3. "build phase 0": the agent runs `acproof start --phase 0`, which opens a phase run and switches to the first feature
+3. `/acproof:build --phase 0` (or "build phase 0") runs `acproof start --phase 0`, which opens a phase run and switches to the first feature
    of the phase it can move on, on a branch created from the base with every approved spec. The Stop hook keeps it on that feature as for one feature (done, pushed, its PR), then
    sends it on to the next one it can move on (`acproof status --phase 0` reads each feature on its own branch). While
    an extension waits on something that wakes the agent, such as `acproof pr wait` on the PR's CI, the run does not move
@@ -270,11 +273,13 @@ Exit 1: the agent can move it on. Exit 2: only a human can.
 ## Human commands
 
 The human's commands are the plugin's slash commands, typed in the Claude Code session; each runs its `acproof` command
-and the agent reports the result, then ends its turn (the loop does not start building).
+and the agent reports the result, then ends its turn (the loop does not start building). After `/acproof:build` it builds
+instead; that command is not human only, since the agent may run `acproof start --build` when you ask for a build in words.
 
 | Slash command | Runs |
 |---|---|
 | `/acproof:approve <id>` | `acproof approve <id>` (`--phase <n>`: `acproof approve --phase <n>`) |
+| `/acproof:build <id>` | `acproof start --build <id>` (`--phase <n>`: the phase), then the agent builds |
 | `/acproof:reopen <id>` | `acproof reopen <id>` |
 | `/acproof:signoff <id> <AC> --note "..."` | `acproof signoff <id> <AC> --note "..."` |
 | `/acproof:overrule <id> <AC> --verdict <pass\|fail> --note "..."` | `acproof overrule <id> <AC> ...` (`--retire --note "..."` takes the AC's overrules back) |
@@ -301,7 +306,7 @@ The same `acproof` commands work in a terminal.
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |
 | `overrule <id> <AC>` | human: record an evaluator verdict found wrong, for later evaluators; `--retire` takes it back |
-| `start <id> \| --phase <n>` | switch to `feature/<id>` (created from the base, not while a dependency is not done there: exit 2, `--ignore-deps` the human's) and print its state; `--phase`: open a phase run on its first feature the agent can move on |
+| `start <id> \| --phase <n>` | switch to `feature/<id>` (created from the base, not while a dependency is not done there: exit 2, `--ignore-deps` the human's) and print its state; `--build`: open its build, so the Stop hook keeps the agent on it; `--phase`: open a phase run on its first feature the agent can move on |
 | `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report (and the done dependencies', with `regression` set) |
 | `verify <id>` | gates and AC tests (and the done dependencies', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |

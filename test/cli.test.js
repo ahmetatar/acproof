@@ -279,7 +279,7 @@ describe('phases', () => {
     assert.equal(repo.acproof(['approve', '--phase', '0', '--allow-green', 'all']).code, 64);
     let r = repo.acproof(['approve', '--phase', '0']);
     assert.equal(r.code, 0, r.out + r.err);
-    assert.match(r.out, /Phase 0:\n {2}a: approved\n {2}b: approved\n$/);
+    assert.match(r.out, /Phase 0:\n {2}a: approved\n {2}b: approved\nNothing is pushed: .* \/acproof:build --phase 0\n$/);
     assert.equal(branch(), 'main');
     assert.equal(repo.git('log', '-2', '--format=%s', 'main'), 'Approve b\nApprove a');
     assert.equal(repo.git('status', '--porcelain'), '', 'the notes are committed too: nothing is left to go along to a branch');
@@ -353,7 +353,7 @@ describe('phases', () => {
     const r = repo.acproof(['approve', '--phase', '0']);
     assert.equal(r.code, 1);
     assert.match(r.err, /Not approved: AC-01 already passes/);
-    assert.match(r.out, /Phase 0:\n {2}a: NOT approved\n {2}b: approved\n$/);
+    assert.match(r.out, /Phase 0:\n {2}a: NOT approved\n {2}b: approved\nNothing is pushed: .*\n$/);
     assert.equal(branch(), 'main');
     const started = repo.acproof(['start', 'b']);
     assert.equal(started.code, 1, 'the draft that is left does not go along to feature/b');
@@ -422,7 +422,7 @@ describe('phases', () => {
       build('a');
       const r = stop();
       assert.equal(r.code, 2, 'a is done, b is left');
-      assert.match(r.err, /PHASE 0 NOT FINISHED: b \(approved\) can still be moved on\.\nNext: commit what is left here, then acproof start b/);
+      assert.match(r.err, /PHASE 0 NOT FINISHED: b \(approved\) can still be moved on\.\nNext: commit what is left here, then acproof start b --build/);
       repo.acproof(['start', 'b']);
       assert.equal(stop().code, 2, 'b is not done: the feature loop');
       build('b');
@@ -571,7 +571,7 @@ describe('phases', () => {
         repo.commit('cap');
       }
       for (const [i, id, want] of [[1, 'a', 2], [2, 'b', 2], [3, 'a', 2], [4, 'b', 2], [5, 'a', 0], [6, 'b', 0]]) {
-        repo.git('switch', '-q', `feature/${id}`);
+        assert.equal(repo.acproof(['start', id, '--build']).code, 0);
         repo.write('src/x.js', `${i}\n`);
         repo.commit(`work ${i}`);
         assert.equal(stop().code, want, `stop ${i} on ${id}`);
@@ -1011,9 +1011,9 @@ describe('the human\'s slash commands', () => {
   };
 
   it('exit 0 with the output and acproof\'s exit code, so a refusal reaches the agent instead of aborting the command', () => {
-    assert.deepEqual(commands.map((c) => c.f).sort(), ['approve.md', 'overrule.md', 'reopen.md', 'signoff.md']);
+    assert.deepEqual(commands.map((c) => c.f).sort(), ['approve.md', 'build.md', 'overrule.md', 'reopen.md', 'signoff.md']);
     for (const { f, allowed, line } of commands) {
-      const m = line?.match(/^(acproof [a-z]+) \$ARGUMENTS 2>&1; echo "exit \$\?"$/);
+      const m = line?.match(/^(acproof [a-z]+)(?: --build)? \$ARGUMENTS 2>&1; echo "exit \$\?"$/);
       assert.ok(m, `${f}: ${line}`);
       assert.equal(allowed, `Bash(${m[1]}:*), Bash(echo:*)`, f);
       const r = runLine(line, 'nope');
@@ -1021,6 +1021,22 @@ describe('the human\'s slash commands', () => {
       assert.equal(r.err, '', f);
       assert.match(r.out, /^acproof [a-z]+: [\s\S]+\nexit [1-9]\d*\n$/, f);
     }
+  });
+
+  it('/acproof:build opens the build of a feature or a phase, and its turn does not end like a human command\'s', () => {
+    repo.write('docs/features/PLAN.md', '# Plan\n\n## Intent\n\nAn app.\n\n## Features\n\n### `search` Search\n\nSearch.\n');
+    repo.commit('plan');
+    approvedFeature(repo);
+    const { line } = commands.find((c) => c.f === 'build.md');
+    const prompt = { cwd: repo.dir, hook_event_name: 'UserPromptSubmit' };
+    for (const [args, session] of [['search', 's1'], ['--phase 0', 's2']]) {
+      repo.acproof(['hook'], { input: JSON.stringify({ ...prompt, session_id: session, prompt: `/acproof:build ${args}` }) });
+      const r = runLine(line, args);
+      assert.match(r.out, /\nexit 0\n$/, r.out);
+      assert.equal(repo.git('branch', '--show-current'), 'feature/search');
+      assert.match(repo.acproof(['hook'], { input: stopInput(repo, session) }).err, /NOT FINISHED: search is approved/, args);
+    }
+    assert.match(runLine(line, '').out, /\nexit 64\n$/);
   });
 
   it('/acproof:approve shows the "already passes" refusal and its exit code', () => {
@@ -2049,7 +2065,7 @@ describe('lock', () => {
     assert.doesNotMatch(g.err, /is running/);
     assert.equal(existsSync(runLock()), false);
 
-    repo.git('switch', '-q', '-c', 'feature/search');
+    assert.equal(repo.acproof(['start', 'search', '--build']).code, 0);
     writeFileSync(runLock(), `${JSON.stringify({ pid: process.pid, what: 'acproof verify search' })}\n`);
     const s = repo.acproof(['hook'], { input: stopInput(repo) });
     assert.equal(s.code, 2);
@@ -2845,15 +2861,45 @@ describe('hook', () => {
 
 describe('stop hook (the loop)', () => {
   const stop = (env, session) => repo.acproof(['hook'], { input: stopInput(repo, session), env });
-  const onBranch = (id = 'search') => repo.git('switch', '-q', '-c', `feature/${id}`);
+  const build = (id = 'search') => {
+    const r = repo.acproof(['start', id, '--build']);
+    assert.equal(r.code, 0, r.err);
+  };
+  const onBranch = build;
 
   it('lets the agent stop off a feature branch, and when the feature waits on a human', () => {
     approvedFeature(repo);
     assert.equal(stop().code, 0, 'main is not a feature run');
     addFeature(repo, 'draft');
     repo.commit('draft');
-    onBranch('draft');
+    repo.git('switch', '-q', '-c', 'feature/draft');
     assert.equal(stop().code, 0, 'a draft waits on the human');
+  });
+
+  it('asks nothing on a branch opened without --build, whatever is done there', () => {
+    approvedFeature(repo);
+    const r = repo.acproof(['start', 'search']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /Only the branch is open\. When the human asks to build it: acproof start search --build/);
+    assert.doesNotMatch(r.out, /Next: implement/);
+    assert.equal(stop().code, 0);
+    repo.write('src/app.js', 'x\n');
+    repo.commit('work');
+    assert.equal(stop().code, 0);
+    assert.match(repo.acproof(['start', 'search', '--build']).out, /Next: implement/);
+    assert.equal(stop().code, 2);
+  });
+
+  it('a new approval closes the build: the human asks for it again', () => {
+    approvedFeature(repo);
+    build();
+    assert.equal(stop().code, 2);
+    assert.equal(repo.acproof(['reopen', 'search']).code, 0);
+    assert.equal(repo.acproof(['start', 'search', '--build']).code, 0, 'a draft: no build is opened');
+    assert.equal(repo.acproof(['approve', 'search']).code, 0);
+    assert.equal(stop().code, 0);
+    build();
+    assert.equal(stop().code, 2);
   });
 
   it('keeps the agent going while the branch feature is not done, and says what is next', () => {
@@ -2898,12 +2944,15 @@ describe('stop hook (the loop)', () => {
     assert.equal(r.code, 0);
     assert.equal(r.out, '', 'nothing is added to the prompt');
     assert.equal(stop().code, 0);
+    build();
     assert.equal(stop(undefined, 's2').code, 2, 'only in the session that typed it');
+    build();
     prompt('/acproof:signoff search AC-01 --note "seen"');
     assert.equal(stop().code, 0);
     prompt('build it, then /acproof:approve search');
     assert.equal(stop().code, 2);
     prompt('/acproof:approver', 's3');
+    build();
     assert.equal(stop(undefined, 's3').code, 2);
   });
 
@@ -2921,7 +2970,9 @@ describe('stop hook (the loop)', () => {
     onBranch();
     assert.equal(stop().code, 2);
     assert.equal(stop().code, 0);
-    assert.equal(stop(undefined, 's2').code, 2, 'a new session is told again');
+    assert.equal(stop(undefined, 's2').code, 0, 'the build is another session\'s');
+    build();
+    assert.equal(stop(undefined, 's2').code, 2, 'a new session that builds it is told again');
     repo.write('src/app.js', 'x\n');
     repo.commit('work');
     assert.equal(stop(undefined, 's2').code, 2);
@@ -3102,6 +3153,7 @@ describe('stop hook (the loop)', () => {
       assert.equal(stop().code, 2);
       assert.match(stop().err, PROGRESS);
       work('two');
+      build();
       assert.match(stop(undefined, 'unseen').err, /NOT FINISHED/);
       assert.equal(stop(undefined, 'unseen').code, 0);
     });

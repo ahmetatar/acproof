@@ -196,7 +196,7 @@ describe('a project and its extensions', () => {
     repo.acproof(['ext', 'add', 'alpha']);
     repo.commit('alpha');
     approvedFeature(repo);
-    repo.git('switch', '-q', '-c', 'feature/search');
+    assert.equal(repo.acproof(['start', 'search', '--build']).code, 0);
     const stop = () => repo.acproof(['hook'], { input: stopInput(repo) });
     writeFileSync(join(repo.dir, '.git/alpha-hold'), '');
     assert.match(stop().err, /NOT FINISHED: search is approved/, 'the core first');

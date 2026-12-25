@@ -18,6 +18,7 @@ import { runningAcproof, swapPending } from './testroots.js';
  */
 
 const RUN = 'acproof-phase-run';
+const BUILDS = 'acproof-builds';
 
 /** @typedef {import('./project.js').Project} Project */
 
@@ -140,6 +141,49 @@ export function savePhaseRun(project, run) {
  */
 export function closePhaseRun(project) {
   rmSync(gitPath(RUN, project.root), { force: true });
+}
+
+/**
+ * Opens a feature's build (acproof start <id> --build): the Stop hook keeps the next session that stops on it at work
+ * until it is done. The record is { <id>: <session>, or null until one takes it }.
+ * @param {Project} project
+ * @param {string} id
+ */
+export function openBuild(project, id) {
+  writeBuilds(project, { ...readJson(gitPath(BUILDS, project.root)), [id]: null });
+}
+
+/**
+ * Ends a feature's build, whichever session it belongs to: a new approval is not built until the human asks again.
+ * @param {Project} project
+ * @param {string} id
+ */
+export function closeBuild(project, id) {
+  const { [id]: closed, ...others } = readJson(gitPath(BUILDS, project.root)) ?? {};
+  if (closed !== undefined) writeBuilds(project, others);
+}
+
+/**
+ * Whether this session builds the feature: its build is open and no other session's (one nobody took yet is taken by
+ * this one), or the feature belongs to the phase this session runs.
+ * @param {Project} project
+ * @param {string} session
+ * @param {string} id
+ * @returns {boolean}
+ */
+export function isBuilding(project, session, id) {
+  const builds = readJson(gitPath(BUILDS, project.root)) ?? {};
+  if (builds[id] === null) {
+    writeBuilds(project, { ...builds, [id]: session });
+    return true;
+  }
+  if (builds[id] === session) return true;
+  const run = phaseRun(project, session);
+  return Boolean(run) && phaseFeatures(project, run.phase).includes(id);
+}
+
+function writeBuilds(project, builds) {
+  writeFileSync(gitPath(BUILDS, project.root), `${JSON.stringify(builds)}\n`);
 }
 
 /**
