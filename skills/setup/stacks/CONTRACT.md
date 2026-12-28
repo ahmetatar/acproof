@@ -29,9 +29,8 @@ this into the project's `CLAUDE.md`.
 
 ## Gates and AC tests
 
-The heart of the contract. It gives the gates, the Run of one AC, `runTarget`, `testRoots`, `watchPaths` and
-`regression`, and
-each must hold:
+The heart of the contract. It gives the gates, the Run of one AC, `runTarget`, `testRoots`, `watchPaths`,
+`regression` and `retest`, and each must hold:
 
 1. **No gate builds, type-checks or runs an AC test.** The gates are build, lint (and type check) and the
    builder's own tests. An approved feature's AC tests fail, and may not even compile, until it is built, and the
@@ -60,7 +59,10 @@ each must hold:
    (an AC that needs one is `manual`).
 7. **`regression`** names the AC types that are fast in this stack (`acproof verify` runs those of the done features a
    feature depends on).
-8. **A property AC test repeats itself.** The contract names a property test library that shrinks a failing input, and
+8. **`retest`** names the AC types this stack's CI cannot run, `[]` when it runs them all: `acproof verify` runs those
+   after every fix, where it otherwise leaves the tests that passed to CI. Where it hangs on the project's CI (a macOS
+   runner), the contract says what to ask and both values.
+9. **A property AC test repeats itself.** The contract names a property test library that shrinks a failing input, and
    gives a helper in a test root that every property AC test takes its settings from: seed 1 and 100 runs, or
    `ACPROOF_FUZZ_SEED` and `ACPROOF_FUZZ_RUNS` when set. Only `acproof check --fuzz` sets them (acproof removes them from
    every other run). The library saves no failing inputs between runs. It is installed at setup: a missing library

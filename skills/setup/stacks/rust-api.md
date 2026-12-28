@@ -56,7 +56,7 @@ cargo-nextest nextest run --workspace --exclude acceptance --locked
 ```
 
 `testRoots`: `["acceptance", "tests"]`. `runTarget`: `"--test {stem}"`. `watchPaths`: `[".cargo", ".config"]`.
-`regression`: `["integration", "unit"]`.
+`regression`: `["integration", "unit"]`. `retest`: `[]` (CI runs every AC type).
 
 An AC's Run is `cargo-nextest nextest run -p acceptance --test <feature>_<name> --locked --run-ignored all`: cargo
 picks a test by its

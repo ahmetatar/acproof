@@ -6,6 +6,12 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Added
+
+- `acproof check --rerun <types>` lists the AC types of the branch's features that are neither in `--rerun` nor in `retest`:
+  after a fix nothing runs their tests again. It does not fail the check.
+- Setup fills `retest`: each stack contract gives it, the CI workflow decides, and `acproof init` writes it.
+
 ## [2.3.0] - 2026-12-28
 
 ### Changed

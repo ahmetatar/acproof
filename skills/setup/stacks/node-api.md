@@ -65,7 +65,7 @@ npm test
 ```
 
 `testRoots`: `["test"]`. `runTarget`: `"{path}"`. `watchPaths`: `[]` (what steers a run sits at the root).
-`regression`: `["integration", "unit"]`.
+`regression`: `["integration", "unit"]`. `retest`: `[]` (CI runs every AC type).
 
 An AC's Run is `node test/run-ac.ts test/acceptance/<feature>/<file>.test.ts`. `node --test` exits 0 for a file
 with no test in it, or one that ends its process before a test finishes; `test/run-ac.ts` runs the files with

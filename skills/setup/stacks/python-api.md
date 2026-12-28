@@ -89,7 +89,7 @@ uv run --locked pytest tests/unit
 ```
 
 `testRoots`: `["tests"]`. `runTarget`: `"{path}"`. `watchPaths`: `[]` (what steers a run sits at the root).
-`regression`: `["integration", "unit"]`.
+`regression`: `["integration", "unit"]`. `retest`: `[]` (CI runs every AC type).
 
 An AC's Run is `uv run --locked pytest tests/acceptance/<feature>/test_<name>.py`. mypy checks only `src` and pytest
 runs only `tests/unit`, so no gate imports an AC test; ruff only reads them. Its exit code: 0 when the tests passed;

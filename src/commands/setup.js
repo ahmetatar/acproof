@@ -46,6 +46,7 @@ export const init = {
         testRoots: [],
         runTarget: DEFAULT_CONFIG.runTarget,
         watchPaths: DEFAULT_CONFIG.watchPaths,
+        retest: DEFAULT_CONFIG.retest,
         featureBranch: DEFAULT_CONFIG.featureBranch,
         loop: DEFAULT_CONFIG.loop,
         maxIterations: DEFAULT_CONFIG.maxIterations,
@@ -79,7 +80,7 @@ export const init = {
       `  1. Put your build, lint and unit test commands in "gates" in ${CONFIG_FILE}, and the folders holding the tests in "testRoots".`,
       `  2. Fill ${featuresDir}/REFERENCES.md (how to build and exercise the product). Screens, a design system: acproof ext list.`,
       `  3. Fill the TODO in ${ci} (what the gates and AC tests need), set --rerun and --regression to the AC types`,
-      '     CI can run, and make it a required check. With CI of your own, move its steps there instead:',
+      `     CI can run (the others go in "retest" in ${CONFIG_FILE}), and make it a required check. With CI of your own, move its steps there instead:`,
       '     acproof check --rerun <types> --regression <types>, with the full git history (fetch-depth: 0);',
       '     install: npm install -g acproof, then what acproof ext packages names.',
     );

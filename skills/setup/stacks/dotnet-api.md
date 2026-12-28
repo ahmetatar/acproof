@@ -77,7 +77,7 @@ dotnet test --solution <Name>.slnx
 ```
 
 `testRoots`: `["tests"]`. `runTarget`: `"{path}"`. `watchPaths`: `[]` (what steers a run sits at the root).
-`regression`: `["integration", "unit"]`.
+`regression`: `["integration", "unit"]`. `retest`: `[]` (CI runs every AC type).
 
 An AC's Run is `dotnet run --file tests/acceptance/<feature>/<Name>.cs`. The solution does not hold the AC tests, so
 no gate builds or runs them. Its exit code: 0 when the tests passed; 2 for a failing assertion; 1 for a file that

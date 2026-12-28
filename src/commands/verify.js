@@ -210,6 +210,17 @@ function keptResults(project, id, spec) {
     .map((ac) => [ac.id, { testedAt: ac.testedAt ?? last.commit, output: ac.output }]));
 }
 
+/**
+ * The automated AC types of the features `ids` that `covered` leaves out, each as "<type>: <feature> <ACs>".
+ * @returns {string[]}
+ */
+function unrunTypes(project, ids, covered) {
+  return ids.filter((id) => project.exists(project.feature(id).spec)).flatMap((id) => {
+    const acs = loadSpec(project, id).spec.acs.filter((ac) => ac.type !== 'manual' && !covered.includes(ac.type));
+    return [...new Set(acs.map((ac) => ac.type))].map((type) => `${type}: ${id} ${acs.filter((ac) => ac.type === type).map((ac) => ac.id).join(', ')}`);
+  });
+}
+
 /** The fields of a spec AC the report keeps. */
 function pick(ac) {
   return { id: ac.id, title: ac.title, type: ac.type, tests: ac.tests };
@@ -311,7 +322,8 @@ export const check = {
     'not mark failed, with the test roots as approved, and the earlier features\' AC tests of those types',
     'the report says passed, each with its own approved roots. Fails when one fails here: the report claimed',
     'what this checkout does not do. The AC tests need the tools REFERENCES.md names; list only the',
-    'types CI can run. It cannot re-check the evaluator\'s verdicts; the PR reviewer reads those.',
+    'types CI can run, and the others in "retest" in config.json: a type of these features in neither is listed.',
+    'It cannot re-check the evaluator\'s verdicts; the PR reviewer reads those.',
     '',
     'With --regression: runs the AC tests of the listed types of every done feature (those --rerun',
     'already ran left out), each with its test roots as approved. Fails when one fails here: the branch',
@@ -357,6 +369,7 @@ export const check = {
     }
 
     const types = values.rerun === undefined ? null : rerunTypes(values.rerun, '--rerun');
+    const retest = typesSetting(project, 'retest');
     const regression = values.regression === undefined ? null : rerunTypes(values.regression, '--regression');
     const shard = parseShard(values.shard, regression);
     const fuzz = parseFuzz(values, regression);
@@ -416,6 +429,10 @@ export const check = {
     let rerunIds = [];
     if (types) {
       rerunIds = reported.filter((id) => !problems.some((p) => p.startsWith(`${id}: `)) && readReport(project, id));
+      const missed = unrunTypes(project, reported, [...types, ...retest]);
+      if (missed.length) {
+        print(`AC types neither --rerun nor "retest" in ${CONFIG_FILE} names: after a fix acproof verify kept the results of those tests, and this run does not repeat them. Add each to --rerun or, when CI cannot run it, to "retest" (nothing to do when another CI job runs it):`, ...bullets(missed));
+      }
       problems.push(...rerun(project, rerunIds, locks, types));
     }
     if (regression) {

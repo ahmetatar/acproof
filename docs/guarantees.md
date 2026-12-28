@@ -40,7 +40,7 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   `acproof verify` runs the gates and the tests of the failed ACs only. The others keep their result, and the report
   names the commit it is of (`testedAt`). A fix that breaks one of them is caught by the evaluator, which judges every AC
   again, or by CI (`acproof check --rerun`), so this rests on CI: list the AC types CI cannot run in `"retest"` in
-  `config.json` (default `[]`), and they always run. Everything runs again after a new approval, or when no AC failed.
+  `config.json` (default `[]`), and they always run. `acproof check --rerun` lists a type that is in neither. Everything runs again after a new approval, or when no AC failed.
 - **Interrupted runs.** A run stopped mid-test (Ctrl-C, a timeout) leaves a marker in `.git`: the next `acproof verify`
   or `acproof gates` puts the roots back, unless they changed since, in which case it stops (exit 2) and prints how to
   recover the pre-run roots. Until then the Stop hook tells the agent to run `acproof gates`.

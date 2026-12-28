@@ -2407,6 +2407,20 @@ describe('lock', () => {
     assert.equal(repo.acproof(['check', '--rerun', 'manual']).code, 64);
   });
 
+  it('check --rerun lists the AC types that neither it nor retest names', () => {
+    approvedFeature(repo, 'search', { acs: MANUAL_AC });
+    repo.git('switch', '-q', '-c', 'feature/search');
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    repo.acproof(['verify', 'search']);
+    repo.commit('report');
+    const out = (types) => repo.acproof(['check', '--rerun', types]).out;
+    assert.match(out('e2e,unit'), /AC types neither --rerun nor "retest"[^\n]*\n\s*- integration: search AC-01\n/);
+    assert.doesNotMatch(out('all'), /AC types neither/);
+    repo.write('.acproof/config.json', JSON.stringify({ ...JSON.parse(repo.read('.acproof/config.json')), retest: ['integration'] }));
+    assert.doesNotMatch(out('e2e,unit'), /AC types neither/);
+  });
+
   it('check --rerun runs nothing for reports that did not change in the branch', () => {
     approvedFeature(repo);
     repo.write('feature.txt', 'on\n');
