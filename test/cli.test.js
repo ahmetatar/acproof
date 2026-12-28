@@ -2123,6 +2123,22 @@ describe('lock', () => {
     assert.equal(existsSync(runLock()), false, 'the lock is released');
   });
 
+  it('records in the run lock which AC test runs and how the ones before it ended', () => {
+    const ac = (n) => `### \`AC-0${n}\` Case ${n}\n\n- **Type:** \`integration\`\n- **Tests:** \`tests/case${n}.sh\`\n- **Run:** \`sh tests/case${n}.sh\`\n\n**Given** a\n\n**When** b\n\n**Then** c\n`;
+    repo.write('docs/features/search/spec.md', specText('search', { acs: `\n${ac(2)}\n${ac(3)}` }));
+    repo.write('tests/search.sh', 'grep -q on feature.txt\n');
+    repo.write('tests/case2.sh', 'exit 1\n');
+    repo.write('tests/case3.sh', 'cp .git/acproof-run .git/seen; exit 1\n');
+    const a = repo.acproof(['approve', 'search']);
+    assert.equal(a.code, 0, a.out + a.err);
+    repo.write('feature.txt', 'on\n');
+    repo.commit('build');
+    repo.acproof(['verify', 'search']);
+    const seen = JSON.parse(repo.read('.git/seen'));
+    assert.deepEqual([seen.what, seen.tests], ['acproof verify search', { 'AC-01': 'pass', 'AC-02': 'fail', 'AC-03': 'running' }]);
+    assert.equal(existsSync(runLock()), false, 'the lock is released');
+  });
+
   it('takes over the run lock of a run that is gone, and the Stop hook says to wait for one that is not', () => {
     approvedFeature(repo);
     const gone = spawnSync('true').pid;

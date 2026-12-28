@@ -14,7 +14,7 @@ import { CALIBRATION, CONFIG_FILE, DEFAULT_CONFIG, featureIdArg, loadProject, lo
 import {
   exitCodeFor, featureState, noteFiles, regressionProblem, regressionScope, regressionTypes, runGates, runRegressions, tampered,
 } from '../lib/state.js';
-import { approvedTests, inRoots, missingObjects, restoreTests, withApprovedTests } from '../lib/testroots.js';
+import { approvedTests, inRoots, missingObjects, recordTests, restoreTests, withApprovedTests } from '../lib/testroots.js';
 
 /** The largest seed every property test library takes: a signed 32-bit integer. */
 const MAX_SEED = 2 ** 31 - 1;
@@ -140,9 +140,13 @@ export const verify = {
 
     const results = withApprovedTests(project, id, lock, (swapped) => {
       if (swapped.length) print(`  AC tests run with the approved ${swapped.join(', ')} (changed since approval)`);
+      const tests = {};
+      const record = (ac, state) => recordTests(project, Object.assign(tests, { [ac.id]: state }));
       return spec.acs.map((ac) => {
         if (ac.type === 'manual') return { ...pick(ac), run: null, code: null, output: '' };
+        record(ac, 'running');
         const r = project.run(ac.run);
+        record(ac, r.code === 0 ? 'pass' : 'fail');
         print(`  test  ${r.code === 0 ? 'ok  ' : 'FAIL'}  ${ac.id}  ${ac.run}`);
         return { ...pick(ac), run: ac.run, code: r.code, ...(r.timedOut ? { timedOut: true } : {}), output: tail(r.output) };
       });
