@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-28
+
 ### Added
 
 - `acproof verify` records in `.git/acproof-run` which AC test runs and how the ones before it ended, for a dashboard to
