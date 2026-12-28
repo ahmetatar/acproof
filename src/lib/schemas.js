@@ -5,7 +5,6 @@ import { STATES } from './state.js';
  * The format of the workflow's Markdown files, as typed-markdown schemas (vendor/typed-markdown):
  *   plan      <featuresDir>/PLAN.md          the intent and the features, with their dependencies
  *   spec      <featuresDir>/<id>/spec.md     a feature's goal, scope, contracts and acceptance criteria
- *   tasks     <featuresDir>/<id>/tasks.md    the agent's checklist, each task covering ACs of the spec next to it
  *   progress  <featuresDir>/<id>/progress.md the agent's notes between sessions, one entry per session
  * An extension brings the schemas of its own documents (`documents` in its extension.js).
  *
@@ -21,7 +20,7 @@ export const AC_TYPES = ['e2e', 'integration', 'unit', 'manual'];
 export const ID_PATTERN = /^[a-z0-9][a-z0-9-]*$/;
 
 /** The kinds of document, in the order `acproof card` lists them. */
-export const KINDS = ['plan', 'spec', 'tasks', 'progress'];
+export const KINDS = ['plan', 'spec', 'progress'];
 
 /** A feature id in a heading or a reference. */
 const FEATURE_ID = { pattern: ID_PATTERN, example: 'orders' };
@@ -57,7 +56,7 @@ let built = null;
  */
 export function schemas() {
   if (built) return built;
-  const { doc, sections, section, heading, repeat, fields, inline, token, refs, oneOf, command, paths, text, prose, steps, checklist } = tmd;
+  const { doc, sections, section, heading, repeat, fields, inline, token, refs, oneOf, command, paths, text, prose, steps } = tmd;
   built = {
     plan: doc({
       title: text({ example: 'Plan' }),
@@ -116,14 +115,6 @@ export function schemas() {
         ),
       }),
     }),
-    tasks: doc({
-      title: text({ example: 'Tasks' }),
-      intro: text({ example: 'The agent\'s plan for building the feature, in order. Done is decided by the ACs in spec.md.' }),
-      body: checklist(
-        { id: token({ pattern: /^T-\d+$/, example: 'T-01' }), title: text({ example: 'Return a known order' }) },
-        { fields: fields({ Covers: refs('spec', { field: 'Acceptance criteria', scope: 'directory', example: ['AC-01'] }) }).optional() },
-      ).optional(),
-    }),
     progress: doc({
       title: text({ example: 'Progress' }),
       intro: text({ example: 'The agent\'s notes between sessions, newest last. Never change an earlier entry.' }),
@@ -154,7 +145,7 @@ export function schemas() {
 
 /**
  * The typed-markdown project config for a project: which files are which kind. Cross-document checks (a plan
- * dependency names a feature, a task covers an AC of its spec) need it.
+ * dependency names a feature) need it.
  * @param {import('./project.js').Project} project
  * @returns {{ kinds: Record<string, { match: string, schema: any }> }}
  */
@@ -164,7 +155,6 @@ export function tmdConfig(project) {
   const kinds = {
     plan: { match: project.planPath, schema: s.plan },
     spec: { match: `${dir}/*/spec.md`, schema: s.spec },
-    tasks: { match: `${dir}/*/tasks.md`, schema: s.tasks },
     progress: { match: `${dir}/*/progress.md`, schema: s.progress },
   };
   return { kinds };

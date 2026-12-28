@@ -397,14 +397,10 @@ try {
   sh('agent', 'git add -A && git commit -qm "Plan: orders, create-order" && git log --oneline -1');
   acproof('agent', ['next']);
 
-  /** tasks.md as the agent fills it: one task per AC. */
-  const tasksFor = (id, tasks) =>
-    `${readFileSync(join(dir, `docs/features/${id}/tasks.md`), 'utf8').replace(/<!--[\s\S]*-->\n/, '')}${tasks.map(([title, ac], i) => `- [ ] \`T-0${i + 1}\` ${title}\n  - **Covers:** \`${ac}\`\n`).join('')}`;
-
-  const feature = ({ id, spec, tests, tasks, code, verdicts, signoff, did }) => {
+  const feature = ({ id, spec, tests, code, verdicts, signoff, did }) => {
     step(`${id}: spec`, `On the base branch: the spec, with its ACs, and one test per AC, written before the code.`);
     acproof('agent', ['new', id]);
-    writes('agent', { [`docs/features/${id}/spec.md`]: spec, [`docs/features/${id}/tasks.md`]: tasksFor(id, tasks), 'tests/helpers.js': TEST_HELPER, ...tests });
+    writes('agent', { [`docs/features/${id}/spec.md`]: spec, 'tests/helpers.js': TEST_HELPER, ...tests });
     acproof('agent', ['lint', id]);
 
     step(`${id}: approve`, 'The human reads the spec and approves it. acproof runs every AC test: each must fail before the code exists. Then the spec and tests are locked.');
@@ -426,7 +422,6 @@ try {
     acproof('agent', ['status', id]);
     const progress = `docs/features/${id}/progress.md`;
     writes('agent', {
-      [`docs/features/${id}/tasks.md`]: readFileSync(join(dir, `docs/features/${id}/tasks.md`), 'utf8').replaceAll('- [ ] ', '- [x] '),
       [progress]: `${readFileSync(join(dir, progress), 'utf8').replace(/<!--[\s\S]*-->\n/, '')}## 2026-12-11 10:00\n\n- **Did:** ${did}\n- **State:** \`done\` every AC passed for this commit\n- **Next:** —\n- **Blocked on:** —\n- **Shortcuts:** —\n`,
     });
     acproof('agent', ['lint', id]);
@@ -442,7 +437,6 @@ try {
     id: 'orders',
     spec: ORDERS_SPEC,
     tests: ORDERS_TESTS,
-    tasks: [['Return a known order', 'AC-01'], ['Answer 404 for an unknown id', 'AC-02']],
     did: 'GET /orders/:id in src/app.js, src/server.js; verified, both ACs pass',
     code: { 'src/app.js': APP_V1, 'src/server.js': SERVER },
     verdicts: [
@@ -455,7 +449,6 @@ try {
     id: 'create-order',
     spec: CREATE_SPEC,
     tests: CREATE_TESTS,
-    tasks: [['Create an order', 'AC-01'], ['Refuse an invalid total', 'AC-02'], ['Log each request', 'AC-03']],
     did: 'POST /orders in src/app.js; verified, AC-03 signed off by the human',
     code: { 'src/app.js': APP_V2 },
     verdicts: [

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, linkSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
@@ -891,27 +891,24 @@ describe('lint', () => {
     assert.match(r.err, /"runTarget" in \.acproof\/config\.json is how a Run names each of its test files, with \{path\}, \{name\}, \{stem\} in it/);
   });
 
-  it('checks tasks.md (each Covers names an AC of the spec next to it) and progress.md', () => {
+  it('checks progress.md', () => {
     addFeature(repo, 'search');
-    repo.write('docs/features/search/tasks.md', '# Tasks\n\nThe plan.\n\n- [x] `T-01` Turn it on\n  - **Covers:** `AC-01`\n- [ ] `T-02` Log it\n  - **Covers:** `AC-02`\n');
     repo.write('docs/features/search/progress.md', '# Progress\n\nNotes.\n\n## 2026-12-11\n\n- **Did:** built it\n- **State:** `done`\n- **Next:** —\n- **Blocked on:** —\n- **Shortcuts:** —\n');
     const r = repo.acproof(['lint', 'search']);
     assert.equal(r.code, 1);
     assert.deepEqual(r.err.split('\n').filter((l) => l.startsWith('  - ')), [
-      '  - docs/features/search/tasks.md:8:17 no "spec" entry in docs/features/search/ has the id "AC-02". Did you mean "AC-01"? (dangling-ref)',
       '  - docs/features/search/progress.md:5:4 "2026-12-11" does not match /^\\d{4}-\\d{2}-\\d{2} \\d{2}:\\d{2}$/ (pattern-mismatch)',
     ]);
-    repo.write('docs/features/search/tasks.md', '# Tasks\n\nThe plan.\n\n- [x] `T-01` Turn it on\n  - **Covers:** `AC-01`\n');
     repo.write('docs/features/search/progress.md', repo.read('docs/features/search/progress.md').replace('## 2026-12-11', '## 2026-12-11 09:30'));
     const clean = repo.acproof(['lint', 'search']);
     assert.equal(clean.code, 0, clean.err);
   });
 
-  it('the templates acproof new writes for tasks.md and progress.md read cleanly', () => {
+  it('the template acproof new writes for progress.md reads cleanly', () => {
     repo.write('docs/features/PLAN.md', PLAN);
     repo.acproof(['new', 'core']);
     const r = repo.acproof(['lint', 'core']);
-    assert.doesNotMatch(r.err, /tasks\.md|progress\.md/);
+    assert.doesNotMatch(r.err, /progress\.md/);
   });
 
   it('requires REFERENCES.md for e2e ACs', () => {
@@ -1114,7 +1111,7 @@ describe('verify and status', () => {
     assert.match(repo.git('log', '-p', '--', 'docs/features/search/report.md'), /test exited 1/, 'git keeps the failing run');
   });
 
-  it('stays done when progress.md and tasks.md change after verification', () => {
+  it('stays done when progress.md, or a tasks.md from acproof 1, changes after verification', () => {
     approvedFeature(repo);
     repo.write('feature.txt', 'on\n');
     repo.commit();
@@ -2438,18 +2435,12 @@ describe('hook', () => {
     assert.equal(hook('Write', { file_path: `${repo.dir}/src/app.js` }).code, 0);
   });
 
-  it('blocks an edit of a link to a locked file, symbolic or hard', () => {
+  it('blocks an edit of a symbolic link to a locked file', () => {
     approvedFeature(repo);
     symlinkSync(`${repo.dir}/docs/features/search/spec.md`, `${repo.dir}/soft.md`);
-    linkSync(`${repo.dir}/docs/features/search/spec.md`, `${repo.dir}/hard.md`);
-    for (const p of ['soft.md', 'hard.md']) {
-      const r = hook('Edit', { file_path: `${repo.dir}/${p}` });
-      assert.equal(r.code, 2, p);
-      assert.match(r.err, /docs\/features\/search\/spec\.md is locked/, p);
-    }
-    repo.write('other.md', 'x\n');
-    linkSync(`${repo.dir}/other.md`, `${repo.dir}/other-link.md`);
-    assert.equal(hook('Edit', { file_path: `${repo.dir}/other-link.md` }).code, 0, 'a hard link of an unlocked file');
+    const r = hook('Edit', { file_path: `${repo.dir}/soft.md` });
+    assert.equal(r.code, 2);
+    assert.match(r.err, /docs\/features\/search\/spec\.md is locked/);
   });
 
   it('lets the spec be edited while it is a draft', () => {
@@ -2490,6 +2481,36 @@ describe('hook', () => {
       "cat > a.md <<'EOF'\nacproof approve search",
       "sh <<'A'\ncat > a.md <<'EOF'\nA\nacproof approve search\nEOF",
       "cat > >(sh) a.md <<'EOF'\nacproof approve search\nEOF",
+    ]) assert.equal(code(command), 2, command);
+  });
+
+  it('does not read the text of a commit, a pull request or an issue as a command, and still reads everything else', () => {
+    approvedFeature(repo);
+    const code = (command) => hook('Bash', { command }).code;
+    const names = 'Approved with acproof approve (/acproof:approve search).';
+    for (const command of [
+      `git commit -m "${names}"`,
+      `git add -A && git commit -qam '${names}' && git push 2>&1 | tail -1`,
+      `git commit -m "one" -m "two\n\n${names}"`,
+      `gh issue comment 3 --body="${names}"`,
+      `git commit -m "$(cat <<'EOF'\nIt's $5: ${names}\nEOF\n)" && git push`,
+      `git switch -c x\ngh pr create --title "Say what acproof approve does" \\\n  --body "$(cat <<'EOF'\n${names}\nEOF\n)"`,
+    ]) assert.equal(code(command), 0, command);
+    for (const command of [
+      'git commit -m "x" && acproof approve search',
+      'git commit -m "$(acproof approve search)"',
+      'git commit -m "`acproof approve search`"',
+      "git commit -m x '\nacproof approve search\n'",
+      'sh -c "cd x; git commit -m y" && acproof approve search && echo "q;r"',
+      "git commit -m x # don't\nacproof approve search # it's",
+      `git commit -m "$(cat <<'EOF'\ntext\nEOF\n)" && acproof approve search`,
+      `git commit -m "$(cat <<'EOF'\ntext\nEOF\nacproof approve search)"`,
+      `git commit -m "$(cat <<EOF\n$(acproof approve search)\nEOF\n)"`,
+      `sh -c "$(cat <<'EOF'\nacproof approve search\nEOF\n)"`,
+      `claude -p "$(cat <<'EOF'\n/acproof:approve search\nEOF\n)"`,
+      "cat > a.sh <<'EOF'\ndon't\nEOF\ngit commit -m 'y'; acproof approve search; echo 'k'",
+      "sh <<'EOF'\ngit commit -m 'x\nEOF\nacproof approve search #'",
+      'echo git commit -m "x"; bash -c "acproof approve search"',
     ]) assert.equal(code(command), 2, command);
   });
 
@@ -3090,49 +3111,6 @@ describe('stop hook (the loop)', () => {
       work('one', true);
       assert.equal(stop().code, 2);
       assert.equal(stop().code, 0);
-    });
-
-    const notes = (text) => {
-      repo.write('src/app.js', `${text}\n`);
-      repo.write('docs/features/search/progress.md', text);
-      repo.commit(text.slice(0, 20));
-    };
-    const REWRITTEN = /changed or deleted earlier entries of docs\/features\/search\/progress\.md/;
-
-    it('asks once per commit for earlier entries the session changed, naming the lost lines', () => {
-      approvedFeature(repo);
-      onBranch();
-      notes('# Progress\n\n## day 1\n- Did: one\n- Next: two\n');
-      sessionStart();
-      notes('# Progress\n\n## day 1\n- Did: one, all fine\n- Next: two\n\n## day 2\n- Did: two\n');
-      assert.match(stop().err, /NOT FINISHED/);
-      const r = stop();
-      assert.equal(r.code, 2);
-      assert.match(r.err, REWRITTEN);
-      assert.match(r.err, /^ {2}- Did: one$/m);
-      assert.doesNotMatch(r.err, /^ {2}- Next: two$/m, 'a kept line is not listed');
-      assert.equal(stop().code, 0, 'asked once at this commit');
-    });
-
-    it('lets entries be added anywhere, as long as the earlier ones stay', () => {
-      approvedFeature(repo);
-      onBranch();
-      notes('# Progress\n<!-- example -->\n## day 1\n- Did: one\n');
-      sessionStart();
-      notes('# Progress\n## day 0\n- Did: setup\n<!-- example -->\n## day 1\n- Did: one\n\n## day 2\n- Did: two\n');
-      assert.match(stop().err, /NOT FINISHED/);
-      assert.equal(stop().code, 0);
-    });
-
-    it('counts a deleted progress.md as rewritten', () => {
-      approvedFeature(repo);
-      onBranch();
-      notes('- Did: one\n');
-      sessionStart();
-      repo.rm('docs/features/search/progress.md');
-      repo.commit('gone');
-      assert.match(stop().err, /NOT FINISHED/);
-      assert.match(stop().err, REWRITTEN);
     });
 
     it('does not count commits from before the session', () => {

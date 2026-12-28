@@ -6,6 +6,20 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Removed
+
+- BREAKING: `tasks.md`. No check or verdict used it, and the agent filled it in after the work. `acproof new` no longer
+  creates it, `acproof card tasks` is gone, and `acproof lint` does not read one. An existing file can stay or be deleted:
+  a change to it still leaves the report valid.
+- The Stop hook no longer asks for earlier `progress.md` entries a session changed to be put back: git keeps them.
+- The hook no longer looks for hard links to locked files: `acproof status` and CI still find a changed spec or test
+  (docs/guarantees.md, Known limits).
+
+### Fixed
+
+- A `git commit`, `gh pr` or `gh issue` command whose message, title or body names a human's command, such as
+  `acproof approve`, was blocked as a call of it.
+
 ## [1.10.0] - 2026-12-25
 
 ### Added

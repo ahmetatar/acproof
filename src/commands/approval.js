@@ -222,7 +222,7 @@ function approveFeature(project, id, allowGreenArg) {
   });
   closeBuild(project, id);
   const f = project.feature(id);
-  const commit = commitHuman(project, [f.spec, f.lock, f.tasks, f.progress, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
+  const commit = commitHuman(project, [f.spec, f.lock, f.progress, ...roots], `${previous ? 'Re-approve' : 'Approve'} ${id}`);
   print(
     `${previous ? 'Re-approved' : 'Approved'} ${id}: ${files.length} files locked in ${project.feature(id).lock}; test roots recorded: ${Object.keys(tests).join(', ')}.`,
     `Committed the spec, lock.json and the test roots as approved${commit ? ` in ${commit.slice(0, 12)}` : ''}.`,

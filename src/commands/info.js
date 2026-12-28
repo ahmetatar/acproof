@@ -235,7 +235,7 @@ export const card = {
   usage: `acproof card <${KINDS.join('|')}|an extension's kind>`,
   description: [
     'The card comes from the same schema acproof reads the document with, so it cannot drift from the checks.',
-    'Kinds: plan (PLAN.md), spec, tasks and progress (in each feature folder), and in a project the kinds',
+    'Kinds: plan (PLAN.md), spec and progress (in each feature folder), and in a project the kinds',
     'of the extensions it uses (acproof ext list).',
   ],
   options: {},
@@ -255,14 +255,14 @@ export const card = {
 
 // ── acproof lint ─────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** acproof lint [<id>...]: structure problems of PLAN.md and the features' spec.md, tasks.md and progress.md. */
+/** acproof lint [<id>...]: structure problems of PLAN.md and the features' spec.md and progress.md. */
 export const lint = {
   name: 'lint',
-  summary: 'Check the structure of PLAN.md and each feature\'s spec.md, tasks.md and progress.md',
+  summary: 'Check the structure of PLAN.md and each feature\'s spec.md and progress.md',
   usage: 'acproof lint [<id>...]',
   description: [
-    'Without ids: PLAN.md and every feature that has a spec.md. A task\'s Covers must name an AC of its spec.',
-    'Only the spec is needed for acproof approve and acproof verify; tasks.md and progress.md are the agent\'s notes.',
+    'Without ids: PLAN.md and every feature that has a spec.md.',
+    'Only the spec is needed for acproof approve and acproof verify; progress.md is the agent\'s notes.',
     'Checks structure only, against the format acproof card prints (sections, fields, Given/When/Then, test paths),',
     'each problem with its line and column. Whether the criteria are good is a review job.',
   ],
@@ -284,7 +284,6 @@ export const lint = {
         continue;
       }
       add(f.spec, id);
-      add(f.tasks);
       add(f.progress);
     }
 

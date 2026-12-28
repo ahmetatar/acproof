@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { readFileSync, statSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { WORKFLOWS_DIR, protectedPaths } from '../lib/approval.js';
 import { EXIT, AcproofError, readJson, warn } from '../lib/core.js';
@@ -40,6 +40,12 @@ const RUNS_VERIFY = /\b(?:acproof|acproof|acproof\.js)\s+verify\b/;
 /** A heredoc's start, `<<'EOF'`; and one whose text only goes into a Markdown file (quoted, so nothing in it runs). */
 const HEREDOC = /<<-?\s*(['"]?)([A-Za-z_]\w*)\1/;
 const TO_MARKDOWN = /(?:^|[;&]|\s)cat\s*>>?\s*(['"]?)[^\s'"|;&<>()$`]+\.md\1\s*<<-?\s*(['"])\w+\2\s*(?:&&[^|]*)?$/;
+/** A simple command up to the quote that opens the text of a commit, a pull request or an issue. */
+const TAKES_TEXT = /^\s*(?:git\s+commit|gh\s+(?:pr|issue)\s+(?:create|edit|comment))\s(?:.*\s)?(?:-[a-z]*m|--message|-b|--body|-t|--title)[ =]$/s;
+/** Shell text whose quotes can be told apart by reading it: nothing expands in it, and it has no comment. */
+const PLAIN = /^(?:[^"'`$\\#]|"[^"`$\\]*"|'[^']*')*$/;
+/** A line that opens a text argument with a quoted heredoc: `gh pr create --body "$(cat <<'EOF'`. */
+const TEXT_HEREDOC = /^(.*)"\$\(\s*cat\s*<<-?\s*(['"])\w+\2\s*$/;
 const RUNS_JUDGE = /\b(?:acproof|acproof|acproof\.js)\s+judge\b/;
 const AGENT_TOOLS = new Set(['Agent', 'Task']);
 /** The hook events that are not a PreToolUse: every other input is a tool call to allow or block. */
@@ -89,13 +95,14 @@ export const hook = {
     '(and PostToolUseFailure) puts back any the command changed to content acproof did not write, and',
     'reports a commit it made with such content. The same goes for Claude Code\'s settings (all but',
     '"permissions", which Claude Code writes when the human allows a command) and the plugin\'s files.',
-    'Text a heredoc only writes into a Markdown file (cat > spec.md <<\'EOF\') is not read as a command.',
+    'Text a heredoc only writes into a Markdown file (cat > spec.md <<\'EOF\'), and the message, title or body of a',
+    'git commit, gh pr or gh issue command, is not read as a command.',
     'Only an evaluator started with exactly "Evaluate <id>" runs acproof judge: PreToolUse (Agent) checks',
     'the call and SubagentStart records the agent; nobody may SendMessage to it.',
     'Does nothing outside a project that uses the workflow.',
     'A brake, not a wall: acproof check in CI catches what gets past it.',
     '',
-    'After an Edit, Write or MultiEdit of one of the workflow\'s documents (PLAN.md, spec.md, tasks.md,',
+    'After an Edit, Write or MultiEdit of one of the workflow\'s documents (PLAN.md, spec.md,',
     'progress.md, an extension\'s), shows the agent what acproof lint finds wrong in it, with line and column.',
     'As the Stop hook (the loop): lets the agent stop while a subagent (the evaluator) or acproof verify or',
     'gates it started still runs in the background, since that wakes it when it ends. Else, on a feature branch (feature/<id>), blocks the agent from ending',
@@ -235,8 +242,6 @@ export function blockReason(project, input, cwd) {
     if (!target) return null;
     const rel = project.toRel(target, cwd);
     if (rel && locked.has(rel)) return lockedMessage(project, rel);
-    const linked = hardLinkTo(project, resolve(cwd, target), locked);
-    if (linked) return lockedMessage(project, linked);
     return harnessEditProblem(project, resolve(cwd, target), tool, args);
   }
 
@@ -247,7 +252,7 @@ export function blockReason(project, input, cwd) {
   }
 
   if (tool === 'Bash') {
-    const command = withoutMarkdownText(String(args.command || ''));
+    const command = withoutWrittenText(String(args.command || ''));
     const { commands, only, slash } = humanPatterns();
     const byWords = only.exec(command);
     const bySlash = !byWords && slash.exec(command);
@@ -269,52 +274,68 @@ export function blockReason(project, input, cwd) {
 }
 
 /**
- * A Bash command without the text its heredocs only write into Markdown files: a spec or a progress entry that names a
- * human's command is not a call of it. Every other heredoc is kept (its text may run), and so is one that never ends.
+ * A Bash command without the text it only writes: what a heredoc puts into a Markdown file, and the message, title or
+ * body of a commit, a pull request or an issue. A spec or a commit that names a human's command is not a call of it.
+ * All other text is kept (it may run), and so is any text where reading alone cannot tell the quotes apart.
  * @param {string} command
  * @returns {string}
  */
-export function withoutMarkdownText(command) {
+export function withoutWrittenText(command) {
   const lines = command.split('\n');
   const out = [];
+  let kept = false; // a heredoc whose text stays: its quotes are not the command's
   for (let i = 0; i < lines.length; i += 1) {
     out.push(lines[i]);
     const start = HEREDOC.exec(lines[i]);
     if (!start) continue;
     const end = lines.findIndex((l, j) => j > i && l.replace(/^\t+/, '') === start[2]);
-    if (end === -1) continue;
-    if (!TO_MARKDOWN.test(lines[i])) out.push(...lines.slice(i + 1, end));
+    const text = TEXT_HEREDOC.exec(lines[i]);
+    const close = text && end !== -1 && /^\s*\)"(.*)$/.exec(lines[end + 1] ?? '');
+    if (close && !kept && opensText([...out.slice(0, -1), text[1]].join('\n'))) {
+      out[out.length - 1] = `${text[1]}""${close[1]}`;
+      i = end + 1;
+      continue;
+    }
+    if (end === -1) {
+      kept = true;
+      continue;
+    }
+    if (!TO_MARKDOWN.test(lines[i])) {
+      kept = true;
+      out.push(...lines.slice(i + 1, end));
+    }
     out.push(lines[end]);
     i = end;
   }
-  return out.join('\n');
+  const rest = out.join('\n');
+  return kept ? rest : withoutTextArguments(rest);
 }
 
-/**
- * The locked file `abs` is a hard link of, if any: a link made in a Bash call (`ln`) changes no locked file, and an
- * edit of the link would write into one under another name. realpath resolves symbolic links, not hard ones.
- * @param {Project} project
- * @param {string} abs
- * @param {Set<string>} locked repo-relative
- * @returns {string | null}
- */
-function hardLinkTo(project, abs, locked) {
-  let stat;
-  try {
-    stat = statSync(abs);
-  } catch {
-    return null; // a new file links nothing
+/** Whether a quote right after this shell text opens the text of a commit, a pull request or an issue. */
+function opensText(before) {
+  const joined = before.replaceAll('\\\n', ' ');
+  return PLAIN.test(joined) && TAKES_TEXT.test(simpleCommands(joined).at(-1).join(''));
+}
+
+/** The command with each quoted text of a commit, a pull request or an issue emptied; unchanged when it is not PLAIN. */
+function withoutTextArguments(command) {
+  const joined = command.replaceAll('\\\n', ' ');
+  if (!PLAIN.test(joined)) return command;
+  return simpleCommands(joined).map((parts) => {
+    let before = '';
+    for (const part of parts) before += /^["']/.test(part) && TAKES_TEXT.test(before) ? '""' : part;
+    return before;
+  }).join('');
+}
+
+/** PLAIN text as simple commands, each a list of quoted and unquoted parts; the separators start the next one. */
+function simpleCommands(text) {
+  const commands = [[]];
+  for (const [part] of text.matchAll(/"[^"]*"|'[^']*'|[;&|()<>\n]+|[^"';&|()<>\n]+/g)) {
+    if (/^[;&|()<>\n]/.test(part)) commands.push([part], []);
+    else commands.at(-1).push(part);
   }
-  if (stat.nlink < 2) return null;
-  for (const rel of locked) {
-    try {
-      const other = statSync(project.abs(rel));
-      if (other.ino === stat.ino && other.dev === stat.dev) return rel;
-    } catch {
-      // not there
-    }
-  }
-  return null;
+  return commands;
 }
 
 /** Why a locked file may not be edited, and who can change it. */
@@ -558,8 +579,7 @@ export function recordSession(project, input) {
 }
 
 /**
- * Asks for a progress.md entry when this session committed work but no commit touched progress.md, and for the
- * earlier entries back when the session changed or deleted them (progress.md only grows; git keeps the record).
+ * Asks for a progress.md entry when this session committed work but no commit touched progress.md.
  * Once per HEAD, so an agent that cannot do it is not trapped. Null without a recorded session start.
  */
 function progressReason(project, input, id) {
@@ -569,20 +589,10 @@ function progressReason(project, input, id) {
   const range = ['--format=%H', `--since=@${start.startedAt}`, start.head ? `${start.head}..HEAD` : 'HEAD'];
   if (!git(['log', ...range], project.root)) return null;
   const progress = project.feature(id).progress;
-  const touched = Boolean(git(['log', ...range, '--', progress], project.root));
-  const lost = touched && start.head ? lostLines(fileAt(project, start.head, progress), fileAt(project, 'HEAD', progress)) : [];
-  if (touched && !lost.length) return null;
+  if (git(['log', ...range, '--', progress], project.root)) return null;
   const headSha = git(['rev-parse', 'HEAD'], project.root);
   if (start.askedAt === headSha) return null;
   writeFileSync(file, `${JSON.stringify({ ...start, askedAt: headSha })}\n`);
-  if (touched) {
-    return [
-      `Before you stop: this session changed or deleted earlier entries of ${progress}. Add new entries; never rewrite old ones.`,
-      `Put these lines back as they were (git show ${start.head.slice(0, 12)}:${progress}) and commit:`,
-      ...lost.slice(0, 10).map((l) => `  ${l}`),
-      ...(lost.length > 10 ? [`  … and ${lost.length - 10} more`] : []),
-    ].join('\n');
-  }
   return [
     `Before you stop: this session committed work on ${id}, but no commit touched ${progress}.`,
     'Add an entry (Did, State, Next, Blocked on, Shortcuts; the format: acproof card progress) and commit it.',
@@ -615,33 +625,4 @@ function pushReason(project, input, id) {
     'Push it (git push -u origin HEAD) and open its PR if there is none (implement skill, step 7).',
     `If you cannot push, write why under "Blocked on" in ${project.feature(id).progress}, commit, and stop again.`,
   ].join('\n');
-}
-
-/** A file's text at a commit, or null when the commit does not have it. */
-function fileAt(project, rev, path) {
-  try {
-    return git(['show', `${rev}:${path}`], project.root);
-  } catch {
-    return null;
-  }
-}
-
-/**
- * The non-blank lines of `before` that `now` no longer has in the same order: what an edit removed or rewrote.
- * Lines added anywhere do not count.
- * @param {string | null} before
- * @param {string | null} now
- * @returns {string[]}
- */
-export function lostLines(before, now) {
-  const old = (before ?? '').split('\n').map((l) => l.trimEnd()).filter(Boolean);
-  const kept = (now ?? '').split('\n').map((l) => l.trimEnd());
-  let i = 0;
-  const lost = [];
-  for (const line of old) {
-    const at = kept.indexOf(line, i);
-    if (at === -1) lost.push(line);
-    else i = at + 1;
-  }
-  return lost;
 }

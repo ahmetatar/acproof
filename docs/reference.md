@@ -16,7 +16,6 @@ docs/features/
   PLAN.md                       intent and features (### `<id>` <title>, - **Depends:**, the scope)
   REFERENCES.md                 how to build and exercise the product; the evaluator reads it
   <id>/spec.md                  goal, scope, contracts, edge cases, assumptions, ### `AC-NN` criteria   (locked)
-  <id>/tasks.md                 the agent's build plan (`T-NN` checkboxes, each Covers its ACs); not locked
   <id>/progress.md              the agent's notes between sessions, one ## <date> <time> entry each: Did, State,
                                 Next, Blocked on, Shortcuts; not locked; entries are only added
   <id>/lock.json                sha256 of spec.md and every AC test; one git object per test root;
@@ -26,7 +25,7 @@ docs/features/
 ```
 
 Every one of these documents is typed Markdown ([typed-markdown](https://github.com/ahmetatar/typed-markdown),
-vendored in `vendor/`): `acproof card <plan|spec|tasks|progress>` prints its format (an extension adds its own kinds), and `acproof lint` reports each
+vendored in `vendor/`): `acproof card <plan|spec|progress>` prints its format (an extension adds its own kinds), and `acproof lint` reports each
 problem with its line and column. The hook does the same right after the agent writes one. An AC:
 
 ```markdown
@@ -145,8 +144,8 @@ unattended runs.
 - **Sessions.** Each session starts from `progress.md` and `git log`, and ends with an entry there and a commit;
   lessons for the whole project go into its `CLAUDE.md`. When the loop would let the agent stop but the session
   committed work and no commit touched `progress.md`, the Stop hook asks for the entry, once per commit (the
-  SessionStart hook records where the session began). It also asks, once per commit, for earlier entries the session
-  changed or deleted to be put back: `progress.md` is a summary that only grows, and git is the record.
+  SessionStart hook records where the session began). `progress.md` is a summary;
+  git is the record.
 - **End of the run.** Once the feature is done, it asks once per commit for HEAD to be pushed (git only; a
   repository without a remote is left alone). There the run ends: the agent opens the PR, and what happens to it is
   the team's process, unless an extension the project uses asks for more before the agent stops (its `stop` hook:
@@ -300,8 +299,8 @@ The same `acproof` commands work in a terminal.
 | `plan` | check PLAN.md (ids, dependencies, cycles); print the build order, each feature's phase, and its state on its own branch (on the base until it is built, and once merged) |
 | `next` | features whose dependencies are done on the base, and what each needs; the done ones not merged yet |
 | `new <id>` | switch to `feature/<id>` (created from the base, as `start`), feature folder from the templates |
-| `card <kind>` | the format of PLAN.md, spec.md, tasks.md, progress.md or an extension's document, with an example |
-| `lint [<id>...]` | structure of PLAN.md, specs, tasks.md and progress.md, by line and column, and the extensions' spec rules |
+| `card <kind>` | the format of PLAN.md, spec.md, progress.md or an extension's document, with an example |
+| `lint [<id>...]` | structure of PLAN.md, specs and progress.md, by line and column, and the extensions' spec rules |
 | `approve <id>` | human: red check, then lock; `--phase <n>`: every draft of the phase, on the base |
 | `reopen <id>` | human: unlock a spec to change it |
 | `signoff <id> <AC>` | human: sign off a `needs-human` AC |

@@ -17,12 +17,12 @@ between: the `acproof` CLI, the plugin's hooks, skills and agents, and the exten
 |---|---|---|
 | CLI | `acproof` (`bin/acproof`, `src/commands/*.js`) | everything code can check: order, hashes, test runs, exit codes |
 | Hook | `PreToolUse` → `acproof hook` | blocks edits to locked files, `config.json` and `.github/workflows/` after an approval, Claude Code settings (beyond permissions) and the plugin, human-only commands, an evaluator started with anything but `Evaluate <id>`, `SendMessage` to it, `acproof judge` outside it; before a Bash command, records the guarded files |
-| Hook | `PostToolUse` (Write, Edit, MultiEdit) → `acproof hook` | after the agent writes PLAN.md, a spec, tasks.md, progress.md or an extension's document (DESIGN.md), shows it what `acproof lint` finds, by line and column |
+| Hook | `PostToolUse` (Write, Edit, MultiEdit) → `acproof hook` | after the agent writes PLAN.md, a spec, progress.md or an extension's document (DESIGN.md), shows it what `acproof lint` finds, by line and column |
 | Hook | `PostToolUse`, `PostToolUseFailure` → `acproof hook` | after a Bash command, puts back any guarded file it changed to content acproof did not write (settings: all but permissions) |
 | Hook | `SubagentStart` → `acproof hook` | records an evaluator started the allowed way; only it may run `acproof judge` |
 | Hook | `SessionStart` → `acproof hook` | records the session's starting HEAD and time (`.git/acproof-session`) |
 | Hook | `UserPromptSubmit` → `acproof hook` | records whether the prompt is a human slash command (`.git/acproof-prompt`); the Stop hook lets that turn end; and that the loop is working (`.git/acproof-loop`) |
-| Hook | `Stop` → `acproof hook` | the loop: asks nothing while a subagent or a background `acproof verify` still runs; else, in the session that builds the feature (`.git/acproof-builds`), sends the agent back while `acproof status <id>` exits 1; asks for a `progress.md` entry, and for earlier entries the session rewrote back; for the push; then what the extensions' `stop` hooks ask; records whether the loop is working, waiting or stopped, and why (`.git/acproof-loop`, for display only: acproof never reads it) |
+| Hook | `Stop` → `acproof hook` | the loop: asks nothing while a subagent or a background `acproof verify` still runs; else, in the session that builds the feature (`.git/acproof-builds`), sends the agent back while `acproof status <id>` exits 1; asks for a `progress.md` entry; for the push; then what the extensions' `stop` hooks ask; records whether the loop is working, waiting or stopped, and why (`.git/acproof-loop`, for display only: acproof never reads it) |
 | Skill | `setup`, `plan` | once per project, before any feature |
 | Extension | `ui`, `design`, `pr`: repositories `acproof-<name>`, each a plugin and an npm package `@acproof/<name>` (`/plugin install acproof-<name>@acproof`, then `acproof ext add <name>` with its version) | acproof commands, gates, locked files, checks and document kinds a project adds to the core; notes for the skills and agents (`acproof notes`); their skills and human slash commands (`acproof-ui`: ui skill; `acproof-design`: design skill, `/acproof-design:design-approve`; `acproof-pr`: pr-repair skill) |
 | Skill | `spec` | spec and AC tests, before code |
@@ -46,7 +46,7 @@ flowchart TD
     end
 
     subgraph P1["1 · Spec and lock"]
-        N["acproof new &lt;id&gt;<br/>on the base branch<br/>spec.md · tasks.md · progress.md"]
+        N["acproof new &lt;id&gt;<br/>on the base branch<br/>spec.md · progress.md"]
         SP["spec skill<br/>ACs + their tests, before code"]
         L["acproof lint &lt;id&gt;"]
         R["spec-reviewer agent<br/>(read-only)"]

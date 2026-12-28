@@ -67,14 +67,13 @@ function readConfig(root) {
  * The files of one feature, relative to the repository root.
  * @param {string} featuresDir
  * @param {string} id
- * @returns {{ dir: string, spec: string, tasks: string, progress: string, lock: string, report: string, reportMd: string }}
+ * @returns {{ dir: string, spec: string, progress: string, lock: string, report: string, reportMd: string }}
  */
 export function featurePaths(featuresDir, id) {
   const dir = `${featuresDir}/${id}`;
   return {
     dir,
     spec: `${dir}/spec.md`,
-    tasks: `${dir}/tasks.md`,
     progress: `${dir}/progress.md`,
     lock: `${dir}/lock.json`,
     report: `${dir}/report.json`,
@@ -302,8 +301,8 @@ export function requireCleanSpec(project, id, spec) {
 }
 
 /**
- * What acproof finds wrong in one of the workflow's documents, as acproof lint reports it: the plan, a spec, a task
- * list, a progress log, or a document of an extension the project uses (`documents` in its extension.js).
+ * What acproof finds wrong in one of the workflow's documents, as acproof lint reports it: the plan, a spec, a
+ * progress log, or a document of an extension the project uses (`documents` in its extension.js).
  * @param {Project} project
  * @param {string} rel repo-relative path
  * @returns {{ kind: string, problems: string[] } | null} null for a file that is none of them, or does not exist;
@@ -321,16 +320,16 @@ export function documentProblems(project, rel) {
       if (doc.match(project, rel)) return { kind, problems: doc.problems(project, text) };
     }
   }
-  const m = new RegExp(`^${escapeRe(project.featuresDir)}/([^/]+)/(spec|tasks|progress)\\.md$`).exec(rel);
+  const m = new RegExp(`^${escapeRe(project.featuresDir)}/([^/]+)/(spec|progress)\\.md$`).exec(rel);
   if (!m) return null;
   const [, id, kind] = m;
   if (kind === 'spec') return { kind, problems: specErrors(project, id, parseSpec(text)) };
-  // tasks.md refers to the spec next to it: the project check reads both. It reads only this feature's folder (and
-  // the plan): no document refers to another feature's, and reading every one made each check grow with the plan.
+  // The project check reads only this feature's folder (and the plan): no document refers to another feature's, and
+  // reading every one made each check grow with the plan.
   let errors;
   try {
     const config = tmdConfig(project);
-    for (const kind of ['spec', 'tasks', 'progress']) config.kinds[kind].match = `${project.featuresDir}/${id}/${kind}.md`;
+    for (const kind of ['spec', 'progress']) config.kinds[kind].match = `${project.featuresDir}/${id}/${kind}.md`;
     errors = tmd.checkProject(config, project.root, { files: [rel] });
   } catch (e) {
     return { kind, problems: [`typed-markdown cannot check it: ${e.message}`] };

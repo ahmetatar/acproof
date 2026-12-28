@@ -55,7 +55,7 @@ export const NEEDS_HUMAN_STATES = new Set(['draft', 'needs-human']);
  * @param {Project} project
  * @param {string} id
  * @param {{ strict?: boolean }} [options] strict: the report must be for exactly the code in the working tree (used by
- *   `acproof status <id>`); the feature's notes (report, progress.md, tasks.md) may change after it. Otherwise a
+ *   `acproof status <id>`); the feature's notes (report, progress.md) may change after it. Otherwise a
  *   passing report for the current approval is enough (earlier features in the plan).
  * @returns {{ state: string, reasons: string[] }} state: one of STATES
  */
@@ -166,13 +166,14 @@ export function tampered(project, id, lock) {
 /**
  * The feature's files that are not code: a change to them after acproof verify leaves the report valid.
  * calibration.json too: an overrule changes what later evaluators read, not the code or this report.
+ * tasks.md: acproof wrote one per feature before 2.0; projects still have them.
  * @param {Project} project
  * @param {string} id
  * @returns {string[]} repo-relative
  */
 export function noteFiles(project, id) {
   const f = project.feature(id);
-  return [f.report, f.reportMd, f.progress, f.tasks, CALIBRATION];
+  return [f.report, f.reportMd, f.progress, `${f.dir}/tasks.md`, CALIBRATION];
 }
 
 /**

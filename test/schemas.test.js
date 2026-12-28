@@ -122,8 +122,8 @@ describe('vendored typed-markdown', () => {
 });
 
 describe('schemas', () => {
-  it('has exactly the four kinds of the core', () => {
-    assert.deepEqual(KINDS, ['plan', 'spec', 'tasks', 'progress']);
+  it('has exactly the three kinds of the core', () => {
+    assert.deepEqual(KINDS, ['plan', 'spec', 'progress']);
     assert.deepEqual(Object.keys(schemas()), KINDS);
   });
 
@@ -248,32 +248,25 @@ describe('tmdConfig', () => {
     assert.deepEqual(Object.fromEntries(Object.entries(tmdConfig(p).kinds).map(([k, v]) => [k, v.match])), {
       plan: 'docs/features/PLAN.md',
       spec: 'docs/features/*/spec.md',
-      tasks: 'docs/features/*/tasks.md',
       progress: 'docs/features/*/progress.md',
     });
     const other = new Project(root, { ...DEFAULT_CONFIG, featuresDir: 'specs/' });
     assert.deepEqual(Object.fromEntries(Object.entries(tmdConfig(other).kinds).map(([k, v]) => [k, v.match])), {
       plan: 'specs/PLAN.md',
       spec: 'specs/*/spec.md',
-      tasks: 'specs/*/tasks.md',
       progress: 'specs/*/progress.md',
     });
     rmSync(root, { recursive: true });
   });
 
-  it('checks across documents: a dependency on a feature not in the plan, a task covering an AC its spec does not have', () => {
-    const tasks = '# Tasks\n\nThe plan.\n\n- [ ] `T-01` Find\n  - **Covers:** `AC-01`\n- [ ] `T-02` Log\n  - **Covers:** `AC-07`\n';
+  it('checks across documents: a dependency on a feature not in the plan', () => {
     const { root, project: p } = project({
       'docs/features/PLAN.md': edit(PLAN, '- **Depends:** `orders`', '- **Depends:** `ordrs`'),
       'docs/features/orders/spec.md': SPEC,
-      'docs/features/orders/tasks.md': tasks,
-      'docs/features/other/tasks.md': '# Tasks\n\nThe plan.\n\n- [ ] `T-01` Find\n  - **Covers:** `AC-01`\n',
     });
     const errors = tmd.checkProject(tmdConfig(p), root);
     assert.deepEqual(errors.map((e) => `${e.file} ${brief(e)}`), [
       'docs/features/PLAN.md dangling-ref Features[create-order].Depends 15:16-15:23',
-      'docs/features/orders/tasks.md dangling-ref body[T-02].Covers 8:17-8:24',
-      'docs/features/other/tasks.md dangling-ref body[T-01].Covers 6:17-6:24',
     ]);
     assert.equal(errors[0].fix.replacement, '`orders`');
     rmSync(root, { recursive: true });
@@ -298,9 +291,9 @@ describe('acproof card', () => {
   it('needs exactly one known kind', () => {
     const repo = makeRepo({ setup: false });
     try {
-      assert.deepEqual(repo.acproof(['card']), { code: 64, out: '', err: 'acproof card: a kind is needed. Usage: acproof card <plan|spec|tasks|progress>\n' });
-      assert.deepEqual(repo.acproof(['card', 'spec', 'plan']), { code: 64, out: '', err: 'acproof card: one kind at a time. Usage: acproof card <plan|spec|tasks|progress>\n' });
-      assert.deepEqual(repo.acproof(['card', 'specs']), { code: 64, out: '', err: 'acproof card: unknown kind "specs". Usage: acproof card <plan|spec|tasks|progress>\n' });
+      assert.deepEqual(repo.acproof(['card']), { code: 64, out: '', err: 'acproof card: a kind is needed. Usage: acproof card <plan|spec|progress>\n' });
+      assert.deepEqual(repo.acproof(['card', 'spec', 'plan']), { code: 64, out: '', err: 'acproof card: one kind at a time. Usage: acproof card <plan|spec|progress>\n' });
+      assert.deepEqual(repo.acproof(['card', 'specs']), { code: 64, out: '', err: 'acproof card: unknown kind "specs". Usage: acproof card <plan|spec|progress>\n' });
     } finally {
       repo.cleanup();
     }

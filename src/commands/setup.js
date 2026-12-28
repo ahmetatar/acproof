@@ -115,10 +115,10 @@ const IGNORE_DEPS = { type: 'boolean', description: 'create the branch even thou
 
 // ── acproof new ──────────────────────────────────────────────────────────────────────────────────────────────────────
 
-/** acproof new <id>: on the base branch, creates spec.md, tasks.md and progress.md from the templates. */
+/** acproof new <id>: on the base branch, creates spec.md and progress.md from the templates. */
 export const newFeature = {
   name: 'new',
-  summary: 'On the base branch, create spec.md, tasks.md and progress.md',
+  summary: 'On the base branch, create spec.md and progress.md',
   usage: 'acproof new <id> [--title <title>] [--ignore-deps]',
   description: [
     'With a PLAN.md, the id must be a feature in it; the title comes from the plan.',
@@ -152,11 +152,9 @@ export const newFeature = {
     const vars = { id, title: values.title || planned?.title || id, scope: (planned?.scope || '').replaceAll('-->', '-- >') };
     mkdirSync(project.abs(f.dir), { recursive: true });
     writeFileSync(project.abs(f.spec), renderTemplate('feature/spec.md', vars));
-    for (const [rel, name] of [[f.tasks, 'tasks.md'], [f.progress, 'progress.md']]) {
-      if (!project.exists(rel)) writeFileSync(project.abs(rel), renderTemplate(`feature/${name}`, vars));
-    }
+    if (!project.exists(f.progress)) writeFileSync(project.abs(f.progress), renderTemplate('feature/progress.md', vars));
 
-    print(`Created ${f.spec}, ${f.tasks} and ${f.progress}.`, `Fill the spec (its format: acproof card spec) and write the AC tests, then: acproof lint ${id}`);
+    print(`Created ${f.spec} and ${f.progress}.`, `Fill the spec (its format: acproof card spec) and write the AC tests, then: acproof lint ${id}`);
     print(...dependencyNote(project, plan, id), ...base.notes);
     return EXIT.OK;
   },

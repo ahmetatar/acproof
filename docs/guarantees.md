@@ -128,7 +128,7 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   `acproof overrule` writes the file: the hook blocks an edit and puts back a shell write, and `acproof check` fails a
   branch that changes or drops a record the base has, and (with `allowed_signers`) an unsigned commit that changes the
   file. It lists each overrule the branch adds for the reviewer. An overrule changes no verdict.
-- **Notes are not code.** `progress.md`, `tasks.md` and `calibration.json` may change after `acproof verify` without making the report stale.
+- **Notes are not code.** `progress.md` and `calibration.json` (and a `tasks.md` from acproof 1) may change after `acproof verify` without making the report stale.
 - **The loop** (Stop hook) sends the agent back while `acproof status` exits 1, in the session that opened the build
   (`acproof start --build` or `--phase`, for the agent to run only when the human asks for it), unless a subagent or `acproof verify` it
   started still runs and will wake it; it lets an agent that is stuck (nothing
@@ -142,9 +142,11 @@ The hooks are a brake, not a wall.
 - **They run as the agent's user.** Their records in `.git` (`acproof-written.json`, `acproof-evaluators.json`), the
   snapshot each Bash call is compared with (under `$TMPDIR/acproof-bash`) and the remote branches (whose commits a
   `git pull` brings in as the remote's) can be written by a determined command.
-- **They read `acproof` commands as text** (but not what a quoted heredoc writes into a Markdown file). A human-only command run another way gets past them (also a project skill
+- **They read `acproof` commands as text** (but not what a quoted heredoc writes into a Markdown file, or the message, title or body of a `git commit`, `gh pr` or `gh issue`). A human-only command run another way gets past them (also a project skill
   the agent writes with a `` !`…` `` line, which Claude Code runs without a Bash tool call). A background command is
   checked when it starts.
+- **An edit through a hard link is not blocked.** The hook resolves symbolic links only. A spec or AC test changed that way
+  makes the feature `lock-broken`; a report changed that way is a forged one (below).
 
 What holds regardless runs in CI: `acproof check` fails a changed locked file, a removed gate, a missing approved test
 root, an unsigned approval or sign-off (with `allowed_signers`), a feature built in the branch that is not done for
