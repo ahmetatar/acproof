@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [2.1.1] - 2026-12-28
+
 ### Fixed
 
 - `acproof check` failed a branch that changed or deleted the `tasks.md` of a feature approved but not built yet, as if it
