@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [2.4.0] - 2026-12-28
+
 ### Added
 
 - `acproof check --rerun <types>` lists the AC types of the branch's features that are neither in `--rerun` nor in `retest`:
