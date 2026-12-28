@@ -375,13 +375,13 @@ export function renderReport(r) {
   }
   out.push('## Acceptance criteria', '', '| AC | Type | Test exit | Verdict |', '|---|---|---|---|');
   for (const ac of r.acs) {
-    out.push(`| ${ac.id} | ${ac.type} | ${ac.code ?? '—'} | ${effectiveVerdict(r, ac)} |`);
+    out.push(`| ${ac.id} | ${ac.type} | ${ac.code ?? '—'}${ac.testedAt ? ` (at ${ac.testedAt.slice(0, 12)})` : ''} | ${effectiveVerdict(r, ac)} |`);
   }
   for (const ac of r.acs) {
     out.push('', `### ${ac.id}: ${ac.title}`, '', `**Verdict:** ${ac.verdict} — ${ac.reason}`);
     const s = r.signoffs?.[ac.id];
     if (s) out.push('', `**Signed off** by ${s.by} on ${s.at}: ${s.note}`);
-    if (ac.run) out.push('', `\`${ac.run}\` → exit ${ac.code}`);
+    if (ac.run) out.push('', `\`${ac.run}\` → exit ${ac.code}${ac.testedAt ? `, at \`${ac.testedAt}\` (not run again after the fix)` : ''}`);
     if (ac.output) out.push('', '```', ac.output, '```');
   }
   return `${out.join('\n')}\n`;

@@ -378,7 +378,7 @@ function markerPath(project) {
  * Records in this process's run lock how far the AC tests are, for a display outside acproof (the dashboard); acproof
  * never reads it. Never throws: a run does not fail for it.
  * @param {Project} project
- * @param {Record<string, 'running' | 'pass' | 'fail'>} tests by AC id; one that is not there has not run yet
+ * @param {Record<string, 'running' | 'pass' | 'fail'>} tests by AC id; one that is not there has not run yet; one kept from the last report is `pass`
  */
 export function recordTests(project, tests) {
   const file = runLockPath(project);

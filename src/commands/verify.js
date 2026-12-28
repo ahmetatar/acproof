@@ -8,11 +8,12 @@ import { calibrationChanges } from '../lib/calibration.js';
 import { EXIT, AcproofError, UsageError, FUZZ_ENV, bullets, print, tail, warn } from '../lib/core.js';
 import { extensionGates, extensionLockProblems, extensionLocks, withHook } from '../lib/extensions.js';
 import { AC_TYPES } from '../lib/schemas.js';
-import { changedSince, commitsSince, currentBranch, dirtyPaths, git, head, refExists, sharesHistory } from '../lib/git.js';
+import { changedSince, commitsSince, currentBranch, dirtyPaths, git, head, isAncestor, refExists, sharesHistory } from '../lib/git.js';
 import { PROJECT_SETTINGS } from '../lib/harness.js';
 import { CALIBRATION, CONFIG_FILE, DEFAULT_CONFIG, featureIdArg, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import {
   exitCodeFor, featureState, noteFiles, regressionProblem, regressionScope, regressionTypes, runGates, runRegressions, tampered,
+  typesSetting,
 } from '../lib/state.js';
 import { approvedTests, inRoots, missingObjects, recordTests, restoreTests, withApprovedTests } from '../lib/testroots.js';
 
@@ -98,6 +99,10 @@ export const verify = {
     '  1. runs the gates from config.json (and the extensions\' gates) and every',
     '     automated AC test, on this commit; the AC tests run with the test roots as approved',
     '     (lock.json): a helper or fixture changed since approval does not change the result;',
+    '     After a run in which an AC failed (its test, or the evaluator\'s verdict), only the tests of the',
+    '     ACs that failed run again: the others keep their result, with the commit it is of (testedAt).',
+    '     CI runs them all (acproof check --rerun); "retest" in config.json names the types it cannot',
+    '     run, which always run here. The evaluator judges every AC again either way;',
     '     It also runs the AC tests of each done feature it depends on in PLAN.md (directly or',
     '     not), of the types "regression" in config.json names, each with its own test',
     '     roots as approved: one that fails here fails this feature, as does a dependency whose',
@@ -113,6 +118,7 @@ export const verify = {
     const project = loadProject(cwd);
     const id = requireFeatureId(positionals, this.usage);
     regressionTypes(project);
+    typesSetting(project, 'retest');
 
     const f = project.feature(id);
     const { spec } = loadSpec(project, id);
@@ -138,12 +144,18 @@ export const verify = {
 
     const gates = runGates(project);
 
+    const kept = keptResults(project, id, spec);
     const results = withApprovedTests(project, id, lock, (swapped) => {
       if (swapped.length) print(`  AC tests run with the approved ${swapped.join(', ')} (changed since approval)`);
-      const tests = {};
+      const tests = Object.fromEntries([...kept.keys()].map((ac) => [ac, 'pass']));
       const record = (ac, state) => recordTests(project, Object.assign(tests, { [ac.id]: state }));
       return spec.acs.map((ac) => {
         if (ac.type === 'manual') return { ...pick(ac), run: null, code: null, output: '' };
+        if (kept.has(ac.id)) {
+          const last = kept.get(ac.id);
+          print(`  test  kept  ${ac.id}  passed at ${last.testedAt.slice(0, 12)}, before the fix`);
+          return { ...pick(ac), run: ac.run, code: 0, testedAt: last.testedAt, output: last.output };
+        }
         record(ac, 'running');
         const r = project.run(ac.run);
         record(ac, r.code === 0 ? 'pass' : 'fail');
@@ -180,6 +192,23 @@ export const verify = {
     return exitCodeFor(state);
   },
 };
+
+/**
+ * The AC tests that need no new run after a fix: they passed in the last report, of this approval and in this history,
+ * and another AC failed in it by itself. Empty when none did (new work on a feature, a failed gate): then all run.
+ * @returns {Map<string, { testedAt: string, output: string }>} by AC id; testedAt: the commit it last ran on
+ */
+function keptResults(project, id, spec) {
+  const last = readReport(project, id);
+  if (!last || last.lockHash !== lockHash(project, id) || !isAncestor(last.commit, project.root)) return new Map();
+  const failed = (ac) => ac.run && (ac.code !== 0 || (last.evaluator?.ran && ac.verdict === 'fail'));
+  if (!last.acs.some(failed)) return new Map();
+  const always = typesSetting(project, 'retest');
+  const runs = new Map(spec.acs.map((ac) => [ac.id, ac.run]));
+  return new Map(last.acs
+    .filter((ac) => ac.run && !failed(ac) && !always.includes(ac.type) && runs.get(ac.id) === ac.run)
+    .map((ac) => [ac.id, { testedAt: ac.testedAt ?? last.commit, output: ac.output }]));
+}
 
 /** The fields of a spec AC the report keeps. */
 function pick(ac) {

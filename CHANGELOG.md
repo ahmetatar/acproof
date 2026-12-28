@@ -6,6 +6,13 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+### Changed
+
+- After a run in which an AC failed, `acproof verify` runs only the failed ACs' tests again. The others keep their result,
+  with the commit it is of in the report (`testedAt`); the gates run and the evaluator judges every AC as before, and CI
+  runs every test (`acproof check --rerun`). A project whose CI does not run every AC type lists the others in the new
+  `retest` in `config.json`, such as `"retest": ["e2e"]`: they run every time.
+
 ## [2.2.0] - 2026-12-28
 
 ### Added

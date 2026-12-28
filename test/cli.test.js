@@ -1138,6 +1138,81 @@ describe('verify and status', () => {
     assert.match(repo.read('docs/features/search/report.md'), /\| AC-01 \| integration \| 0 \| pass \|/);
   });
 
+  describe('after a fix', () => {
+    const FILES = { 'AC-01': 'feature.txt', 'AC-02': 'two.txt', 'AC-03': 'three.txt' };
+    const verdicts = (bad) => Object.keys(FILES).map((ac) => ({ ac, verdict: ac === bad ? 'fail' : 'pass', reason: 'checked' }));
+    const report = () => JSON.parse(repo.read('docs/features/search/report.json'));
+    /** The ACs whose tests a verify ran: each test writes its AC's id to .git/ran. */
+    const verified = () => {
+      repo.write('.git/ran', '');
+      const r = repo.acproof(['verify', 'search']);
+      const ran = repo.read('.git/ran').trim().split('\n').filter(Boolean);
+      repo.commit('report');
+      return { ...r, ran };
+    };
+    const change = (file, text = 'on\n') => { repo.write(file, text); repo.commit(`change ${file}`); };
+    beforeEach(() => {
+      const ac = (n) => `### \`AC-0${n}\` Case ${n}\n\n- **Type:** \`${n === 3 ? 'unit' : 'integration'}\`\n- **Tests:** \`tests/case${n}.sh\`\n- **Run:** \`sh tests/case${n}.sh\`\n\n**Given** a\n\n**When** b\n\n**Then** c\n`;
+      repo.write('docs/features/search/spec.md', specText('search', { acs: `\n${ac(2)}\n${ac(3)}` }));
+      const names = { 'AC-01': 'search', 'AC-02': 'case2', 'AC-03': 'case3' };
+      for (const [id, file] of Object.entries(FILES)) repo.write(`tests/${names[id]}.sh`, `echo ${id} >> .git/ran; grep -q on ${file}\n`);
+      const a = repo.acproof(['approve', 'search']);
+      assert.equal(a.code, 0, a.out + a.err);
+      change('feature.txt');
+      change('three.txt');
+    });
+
+    it('runs only the failed tests again, and says at which commit the others passed', () => {
+      assert.deepEqual(verified().ran, ['AC-01', 'AC-02', 'AC-03']);
+      const first = report().commit;
+      change('two.txt', 'no\n');
+      assert.deepEqual(verified().ran, ['AC-02']);
+      change('two.txt');
+      const v = verified();
+      assert.deepEqual(v.ran, ['AC-02']);
+      assert.match(v.out, /search: unevaluated/);
+      assert.deepEqual(report().acs.map((ac) => [ac.code, ac.testedAt, ac.verdict]), [[0, first, 'pending'], [0, undefined, 'pending'], [0, first, 'pending']], 'the commit it ran on, two runs later');
+      assert.match(repo.read('docs/features/search/report.md'), new RegExp(`\\| AC-01 \\| integration \\| 0 \\(at ${first.slice(0, 12)}\\) \\| pending \\|`));
+      assert.equal(judge(repo, 'search', verdicts()).code, 0);
+      repo.commit('judged');
+
+      change('other.txt');
+      assert.deepEqual(verified().ran, ['AC-01', 'AC-02', 'AC-03'], 'no AC failed: new work, so all of them');
+    });
+
+    it('runs the test of an AC the evaluator failed, and has every AC judged again', () => {
+      change('two.txt');
+      verified();
+      assert.equal(judge(repo, 'search', verdicts('AC-01')).code, 1);
+      repo.commit('judged');
+      change('other.txt');
+      assert.deepEqual(verified().ran, ['AC-01']);
+      assert.deepEqual(report().acs.map((ac) => ac.verdict), ['pending', 'pending', 'pending']);
+    });
+
+    it('always runs the types in retest, and all of them after a new approval or a failed gate', () => {
+      const setConfig = (values) => { repo.write('.acproof/config.json', JSON.stringify({ ...JSON.parse(repo.read('.acproof/config.json')), ...values })); repo.commit('config'); };
+      verified();
+      setConfig({ retest: ['unit'] });
+      assert.deepEqual(verified().ran, ['AC-02', 'AC-03']);
+      setConfig({ retest: ['e2e', 'x'] });
+      assert.match(repo.acproof(['verify', 'search']).err, /"retest" in .* is a list of AC types/);
+      setConfig({ retest: [] });
+      assert.equal(repo.acproof(['reopen', 'search']).code, 0);
+      repo.write('docs/features/search/spec.md', repo.read('docs/features/search/spec.md').replace('Something useful.', 'Something more useful.'));
+      repo.commit('spec');
+      const a = repo.acproof(['approve', 'search', '--allow-green', 'all']);
+      assert.equal(a.code, 0, a.out + a.err);
+      assert.deepEqual(verified().ran, ['AC-01', 'AC-02', 'AC-03']);
+
+      change('two.txt');
+      setConfig({ gates: ['test -e gate.txt'] });
+      verified(); // AC-02's fix: only its test ran, and the gate failed
+      change('gate.txt');
+      assert.deepEqual(verified().ran, ['AC-01', 'AC-02', 'AC-03']);
+    });
+  });
+
   it('refuses to verify again until the last report is committed, so git keeps every run', () => {
     approvedFeature(repo);
     repo.write('code.txt', 'not yet\n');

@@ -8,7 +8,7 @@ Why each check exists and what it cannot stop: [guarantees.md](guarantees.md).
 
 ```
 .acproof/config.json   base branch, features dir, gates, testRoots, runTarget, watchPaths, regression,
-                                featureBranch, loop, maxIterations, commandTimeout, extensions
+                                retest, featureBranch, loop, maxIterations, commandTimeout, extensions
 .acproof/allowed_signers  optional: the keys that may sign approvals and sign-offs (git's SSH format)
 .acproof/calibration.json  the evaluator verdicts a human overruled; every later evaluator reads them
                                 (written by acproof overrule; records are only added)
@@ -309,7 +309,7 @@ The same `acproof` commands work in a terminal.
 | `overrule <id> <AC>` | human: record an evaluator verdict found wrong, for later evaluators; `--retire` takes it back |
 | `start <id> \| --phase <n>` | switch to `feature/<id>` (created from the base, not while a dependency is not done there: exit 2, `--ignore-deps` the human's) and print its state; `--build`: open its build, so the Stop hook keeps the agent on it; `--phase`: open a phase run on its first feature the agent can move on |
 | `gates [<id>]` | the gates; with an id, also the AC tests that passed in its last report (and the done dependencies', with `regression` set) |
-| `verify <id>` | gates and AC tests (and the done dependencies', with `regression` set) on this commit; writes the report for the evaluator |
+| `verify <id>` | gates and AC tests (after a run in which an AC failed, only the failed ACs' tests, and those of the types in `retest`) (and the done dependencies', with `regression` set) on this commit; writes the report for the evaluator |
 | `judge <id>` | evaluator agent only: record its verdicts (JSON on stdin) |
 | `status [<id> \| --phase <n>]` | done or not, as an exit code; `--phase`: every feature of the phase, each read on its branch |
 | `check [--base <ref> \| --without-base] [--head <branch>] [--rerun <types>] [--regression <types> [--shard <k>/<n>] [--fuzz <runs> [--seed <n>]]]` | CI: specs, AC tests and gates match their approval; approvals and overrules signed; calibration.json only appended to; each feature the branch builds is done for its code; with `--rerun`, the gates and the reported AC tests pass here; with `--regression`, every done feature's AC tests pass here (`--shard k/n`: part k of n, for parallel jobs; `--fuzz`: with that many new inputs per property AC); fails when the base is missing or shares no history with HEAD (shallow clone), unless `--without-base`; lists the branch's approvals, overrules, evaluator runs, changed settings and the files CI, the gates and the evaluator rely on |

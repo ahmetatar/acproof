@@ -219,10 +219,15 @@ export function runGates(project) {
  * @returns {string[]}
  */
 export function regressionTypes(project) {
-  const value = project.config.regression;
+  return typesSetting(project, 'regression');
+}
+
+/** The AC types a list in config.json names; throws when it is not such a list. */
+export function typesSetting(project, key) {
+  const value = project.config[key];
   const automated = AC_TYPES.filter((t) => t !== 'manual');
   if (!Array.isArray(value) || value.some((t) => !automated.includes(t))) {
-    throw new AcproofError(`"regression" in ${CONFIG_FILE} is a list of AC types (${automated.join(', ')}), or [] for none; it is ${JSON.stringify(value)}.`);
+    throw new AcproofError(`"${key}" in ${CONFIG_FILE} is a list of AC types (${automated.join(', ')}), or [] for none; it is ${JSON.stringify(value)}.`);
   }
   return value;
 }

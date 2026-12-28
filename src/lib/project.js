@@ -31,6 +31,8 @@ export const DEFAULT_CONFIG = Object.freeze({
   testRoots: [],
   /** The AC types of every done feature that acproof verify and acproof gates <id> run again, so a feature cannot break an earlier one. [] (default): CI does it, with acproof check --regression. */
   regression: [],
+  /** The AC types acproof verify runs again after a fix even when they passed: those CI cannot run. [] (default): after a failed run only what failed runs again, and CI runs them all, with acproof check --rerun. */
+  retest: [],
   /** How an AC's Run names each of its test files: `{path}`, `{name}` (the file name), `{stem}` (the file name without its last extension), in the stack's own words (cargo: `--test {stem}`). acproof lint holds every Run to it. */
   runTarget: '{path}',
   /** Folders (or files) below the repository root that steer a gate or a Run, such as a runner's config folder (`.cargo`). acproof check lists each change to them, as it does the root's files. */

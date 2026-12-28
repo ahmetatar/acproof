@@ -418,3 +418,17 @@ function isFile(abs) {
 function absPath(project, p) {
   return p.startsWith('/') ? p : project.abs(p);
 }
+
+/**
+ * True when `commit` is HEAD or in its history.
+ * @param {string} commit
+ * @param {string} cwd
+ */
+export function isAncestor(commit, cwd) {
+  try {
+    git(['merge-base', '--is-ancestor', commit, 'HEAD'], cwd);
+    return true;
+  } catch {
+    return false;
+  }
+}
