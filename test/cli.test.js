@@ -1797,6 +1797,30 @@ describe('acproof check: approved specs waiting on the base', () => {
     assert.match(r.err, /b: built in this branch, but approved/);
   });
 
+  it('does not count a tasks.md from acproof 1 as built, changed or deleted', () => {
+    repo.write('docs/features/b/tasks.md', '# Tasks\n\n- [ ] `T-01` One\n');
+    repo.commit('tasks of b');
+    finish();
+    let r = repo.acproof(['check']);
+    assert.equal(r.code, 0, r.err);
+    assert.match(r.out, /not built yet[^\n]*\n {2}- b$/m, 'after its approval in the same branch');
+
+    // the approval is on the base, and another branch only deletes the file
+    repo.git('switch', '-q', '-c', 'chore/drop-tasks');
+    repo.git('update-ref', 'refs/remotes/origin/main', 'HEAD');
+    repo.git('rm', '-q', 'docs/features/b/tasks.md');
+    repo.commit('drop tasks.md');
+    r = repo.acproof(['check']);
+    assert.equal(r.code, 0, r.err);
+    assert.doesNotMatch(r.out, /not built yet/, 'nothing was approved here');
+
+    repo.write('docs/features/b/progress.md', 'work on b\n');
+    repo.commit('work on b');
+    r = repo.acproof(['check']);
+    assert.equal(r.code, 1);
+    assert.match(r.err, /b: built in this branch, but approved/, 'any other file of it still counts');
+  });
+
   it('fails a feature/<id> branch whose feature is not done, also when its approval is on the base already', () => {
     repo.git('update-ref', 'refs/remotes/origin/main', 'main');
     let r = repo.acproof(['check']);

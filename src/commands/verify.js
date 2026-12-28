@@ -365,11 +365,12 @@ export const check = {
       // the features this branch builds: each must be done, for code in this branch
       const named = commits.length ? namedFeature(project, values.head) : null;
       const changed = (id) => [...touched].some((f) => f.startsWith(`${project.feature(id).dir}/`));
-      const waiting = [...locks.keys()].filter((id) => id !== named && changed(id) && onlyApproved(project, commits, id));
+      const waiting = [...locks.keys()].filter((id) => id !== named && changed(id) && notBuilt(project, commits, id));
       const built = [...locks.keys()].filter((id) => !waiting.includes(id)
         && (changed(id) || (id === named && !project.exists(project.feature(id).report))));
       if (named && ids.includes(named) && !locks.has(named)) problems.push(`${named}: this is its branch, but its spec is not approved`);
-      if (waiting.length) print('Approved in this branch, not built yet (each is built on its own branch):', ...bullets(waiting));
+      const brought = waiting.filter((id) => touched.has(project.feature(id).lock));
+      if (brought.length) print('Approved in this branch, not built yet (each is built on its own branch):', ...bullets(brought));
       for (const id of built) {
         if (problems.some((p) => p.startsWith(`${id}: `))) continue; // its lock is broken: already a problem
         problems.push(...notDone(project, id, touched).map((p) => `${id}: ${p}`));
@@ -543,14 +544,14 @@ function namedFeature(project, head) {
 }
 
 /**
- * Whether the branch only brings the feature's approval: no report in it or in any of its commits, and nothing in its
- * folder changed after the last approval.
+ * Whether the branch does not build the feature, only brings its approval or none: no report in it or in any of its
+ * commits, and nothing in its folder changed after the last approval, but for a tasks.md from acproof 1.
  */
-function onlyApproved(project, commits, id) {
+function notBuilt(project, commits, id) {
   const f = project.feature(id);
   if (project.exists(f.report) || commits.some((c) => c.files.includes(f.report))) return false;
   const approved = commits.findLastIndex((c) => c.files.includes(f.lock));
-  return approved !== -1 && !commits.slice(approved + 1).some((c) => c.files.some((p) => p.startsWith(`${f.dir}/`)));
+  return !commits.slice(approved + 1).some((c) => c.files.some((p) => p.startsWith(`${f.dir}/`) && p !== `${f.dir}/tasks.md`));
 }
 
 /**
