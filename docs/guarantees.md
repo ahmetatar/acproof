@@ -130,7 +130,7 @@ What each check guards against, then what it cannot stop. Commands and files: [r
   file. It lists each overrule the branch adds for the reviewer. An overrule changes no verdict.
 - **Notes are not code.** `progress.md` and `calibration.json` (and a `tasks.md` from acproof 1) may change after `acproof verify` without making the report stale.
 - **The loop** (Stop hook) sends the agent back while `acproof status` exits 1, in the session that opened the build
-  (`acproof start --build` or `--phase`, for the agent to run only when the human asks for it), unless a subagent or `acproof verify` it
+  (`acproof start --build` or `--phase`, or the human's `acproof approve --build`; for the agent to run only when the human asks for it), unless a subagent or `acproof verify` it
   started still runs and will wake it; it lets an agent that is stuck (nothing
   changed since the last block) or at `maxIterations` stop, so stopping early is possible, being done early is not:
   `acproof check` fails the PR of a feature that is not done.

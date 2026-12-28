@@ -10,6 +10,7 @@ import { closeBuild, phaseArg, phaseStates, readAt } from '../lib/phase.js';
 import { CALIBRATION, loadProject, loadSpec, requireCleanSpec, requireFeatureId } from '../lib/project.js';
 import { exitCodeFor, featureState, runGates } from '../lib/state.js';
 import { requireRoots, snapshotRoots } from '../lib/testroots.js';
+import { start } from './setup.js';
 
 /**
  * The human's commands; the hook blocks the agent from running them. Each commits what it changes, signed when the
@@ -27,7 +28,7 @@ export const approve = {
   name: 'approve',
   runLock: () => true,
   summary: 'Human only: approve a spec and lock its done criteria',
-  usage: 'acproof approve <id> [--allow-green <AC-01,AC-02|all>] | acproof approve --phase <n>',
+  usage: 'acproof approve <id> [--allow-green <AC-01,AC-02|all>] [--build] | acproof approve --phase <n> [--build]',
   description: [
     'Lints the spec, then runs every automated AC test. Each must FAIL: a test that passes',
     'before the feature exists does not prove the feature. Read the failure output: it should',
@@ -50,20 +51,25 @@ export const approve = {
     'the base. For a draft on another branch (one reopened on its own, or the base when it is not checked out)',
     'it switches there and back, which needs a clean working tree. One that is not approved does not stop the',
     'others; it exits 1 when any is not.',
+    'With --build: once approved, opens the build too, as acproof start <id> --build (or --phase <n>) does. No build',
+    'opens when the spec, or any draft of the phase, is not approved.',
     'The agent cannot run this command (the hook blocks it).',
   ],
   options: {
     'allow-green': { type: 'string', description: 'ACs whose test may already pass (an existing behaviour that is re-specified)' },
     phase: { type: 'string', description: 'approve every draft of this phase' },
+    build: { type: 'boolean', description: 'then open the build: the Stop hook keeps the agent on it until it is done' },
   },
   run({ positionals, values, cwd }) {
     if (values.phase !== undefined) {
       if (positionals.length || values['allow-green'] !== undefined) throw new UsageError(`--phase takes no id and no --allow-green. Usage: ${this.usage}`);
-      return approvePhase(cwd, phaseArg(values.phase));
+      return approvePhase(cwd, phaseArg(values.phase), Boolean(values.build));
     }
     const id = requireFeatureId(positionals, this.usage);
     const code = approveFeature(loadProject(cwd), id, values['allow-green']);
-    if (code === EXIT.OK) print(...afterApproval(id));
+    if (code !== EXIT.OK) return code;
+    if (values.build) return startBuild(cwd, id, { positionals: [id], values: { build: true } });
+    print(...afterApproval(id));
     return code;
   },
 };
@@ -74,12 +80,32 @@ function afterApproval(what) {
 }
 
 /**
+ * acproof approve --build: opens the build of what was just approved. When it cannot, says that the approval stands.
+ * @param {string} cwd
+ * @param {string} what what /acproof:build takes: the id, or --phase <n>
+ * @param {{ positionals: string[], values: object }} args acproof start's
+ * @returns {number} acproof start's exit code
+ */
+function startBuild(cwd, what, args) {
+  const notStarted = `The approval stands, but the build did not start. Once that is settled: /acproof:build ${what}`;
+  try {
+    const code = start.run({ ...args, cwd });
+    if (code !== EXIT.OK) print(notStarted);
+    return code;
+  } catch (e) {
+    if (!(e instanceof AcproofError)) throw e;
+    throw new AcproofError(`${e.message}\n${notStarted}`, e.code);
+  }
+}
+
+/**
  * acproof approve --phase <n>: each draft of the phase approved where it is (the base, or its own branch); the others listed with their state.
  * @param {string} cwd
  * @param {number} n
- * @returns {number} 0 when every draft was approved
+ * @param {boolean} build --build: then start the phase run, unless a draft was not approved
+ * @returns {number} 0 when every draft was approved (and, with build, the run started)
  */
-function approvePhase(cwd, n) {
+function approvePhase(cwd, n, build) {
   const project = loadProject(cwd);
   const rows = phaseStates(project, n);
   const dirty = git(['status', '--porcelain'], project.root);
@@ -111,8 +137,11 @@ function approvePhase(cwd, n) {
     if (start && currentBranch(project.root) !== start) git(['switch', '-q', start], project.root);
   }
   print(`Phase ${n}:`, ...results.map((r) => `  ${r.id}: ${r.outcome}`));
+  const failed = results.some((r) => r.failed);
+  if (build && !failed) return startBuild(cwd, `--phase ${n}`, { positionals: [], values: { phase: String(n) } });
+  if (build) print('The build did not start: not every draft of the phase is approved.');
   if (results.some((r) => r.outcome === 'approved')) print(...afterApproval(`--phase ${n}`));
-  return results.some((r) => r.failed) ? EXIT.NOT_DONE : EXIT.OK;
+  return failed ? EXIT.NOT_DONE : EXIT.OK;
 }
 
 /**

@@ -1036,6 +1036,51 @@ describe('the human\'s slash commands', () => {
     assert.match(runLine(line, '').out, /\nexit 64\n$/);
   });
 
+  it('/acproof:approve --build approves and opens the build, and its turn goes on', () => {
+    repo.write('docs/features/PLAN.md', '# Plan\n\n## Intent\n\nAn app.\n\n## Features\n\n### `search` Search\n\nSearch.\n\n### `other` Other\n\nOther.\n');
+    repo.commit('plan');
+    const { line } = commands.find((c) => c.f === 'approve.md');
+    const type = (args, session) => {
+      repo.acproof(['hook'], { input: JSON.stringify({ cwd: repo.dir, hook_event_name: 'UserPromptSubmit', session_id: session, prompt: `/acproof:approve ${args}` }) });
+      return runLine(line, args).out;
+    };
+    const stop = (session) => repo.acproof(['hook'], { input: stopInput(repo, session) });
+
+    addFeature(repo, 'search');
+    const one = type('search --build', 's1');
+    assert.match(one, /Approved search[\s\S]*search: APPROVED[\s\S]*\nexit 0\n$/);
+    assert.doesNotMatch(one, /To have it built/);
+    assert.equal(repo.git('branch', '--show-current'), 'feature/search');
+    assert.match(stop('s1').err, /NOT FINISHED: search is approved/);
+
+    repo.git('switch', '-q', 'main');
+    addFeature(repo, 'other');
+    const phase = type('--phase 0 --build', 's2');
+    assert.match(phase, /other: approved\nPhase 0 run started: [\s\S]*\nexit 0\n$/);
+    assert.match(stop('s2').err, /NOT FINISHED: search is approved/);
+  });
+
+  it('/acproof:approve --build opens no build when a spec is not approved, and keeps the approval when the build cannot start', () => {
+    repo.write('docs/features/PLAN.md', '# Plan\n\n## Intent\n\nAn app.\n\n## Features\n\n### `a` A\n\nA.\n\n### `b` B\n\nB.\n\n### `c` C\n\n- **Depends:** `a`\n\nC.\n');
+    repo.commit('plan');
+    addFeature(repo, 'a');
+    repo.write('tests/a.sh', 'true\n'); // a test that already passes
+    let r = repo.acproof(['approve', 'a', '--build']);
+    assert.equal(r.code, 1);
+    addFeature(repo, 'b');
+    r = repo.acproof(['approve', '--phase', '0', '--build']);
+    assert.equal(r.code, 1);
+    assert.match(r.out, /b: approved\nThe build did not start: not every draft of the phase is approved\.\nNothing is pushed: /);
+    assert.equal(repo.git('branch', '--show-current'), 'main');
+    assert.equal(existsSync(join(repo.dir, '.git/acproof-builds')), false);
+
+    addFeature(repo, 'c');
+    r = repo.acproof(['approve', 'c', '--build']);
+    assert.equal(r.code, 2, r.err);
+    assert.match(r.out, /Approved c[\s\S]*c depends on a[\s\S]*The approval stands, but the build did not start\. Once that is settled: \/acproof:build c\n$/);
+    assert.equal(repo.git('branch', '--show-current'), 'main');
+  });
+
   it('/acproof:approve shows the "already passes" refusal and its exit code', () => {
     addFeature(repo, 'search');
     repo.write('feature.txt', 'on\n');

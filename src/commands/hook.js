@@ -35,6 +35,8 @@ const EDIT_TOOLS = new Set(['Edit', 'Write', 'MultiEdit', 'NotebookEdit']);
 const DOC_TOOLS = new Set(['Edit', 'Write', 'MultiEdit']);
 /** The core's commands only a human runs; the extensions add theirs (humanCommands in extension.js). */
 const CORE_HUMAN = ['approve', 'reopen', 'signoff', 'overrule'];
+/** /acproof:approve with --build: the human asked for the build too, so its turn goes on. */
+const APPROVE_AND_BUILD = /^\s*\/(?:acproof:)?approve\s(?:.*\s)?--build(?:\s|$)/;
 const RUNS_CHECKS = /\bacproof(?:\.js)?\s+(?:verify|gates)\b/;
 const RUNS_VERIFY = /\b(?:acproof|acproof|acproof\.js)\s+verify\b/;
 /** A heredoc's start, `<<'EOF'`; and one whose text only goes into a Markdown file (quoted, so nothing in it runs). */
@@ -119,7 +121,7 @@ export const hook = {
     'When a phase run ends with every feature of the phase done and nothing uncommitted, it checks the base out.',
     'As the SessionStart hook: records where the session started (HEAD and time) for that check.',
     'As the UserPromptSubmit hook: records whether the prompt is one of the human\'s slash commands',
-    '(/acproof:approve ...); the Stop hook lets that turn end. Both also record whether the loop runs',
+    '(/acproof:approve ... without --build); the Stop hook lets that turn end. Both also record whether the loop runs',
     '(.git/acproof-loop), for a dashboard to show; acproof itself never reads that.',
     'Off with "loop": false in config.json, or ACPROOF_LOOP=0 for one session.',
   ],
@@ -526,13 +528,15 @@ function loopReason(project, input, id, outcome) {
 }
 
 /**
- * Records whether this session's current prompt is a human command, so the Stop hook lets that turn end.
+ * Records whether this session's current prompt is a human command, so the Stop hook lets that turn end (not that of
+ * an approval with --build, which goes on to build).
  * @param {Project} project
  * @param {{ session_id?: string, prompt?: string }} input the UserPromptSubmit hook's JSON
  */
 export function recordPrompt(project, input) {
   try {
-    const human = humanPatterns().prompt.test(String(input.prompt ?? ''));
+    const prompt = String(input.prompt ?? '');
+    const human = humanPatterns().prompt.test(prompt) && !APPROVE_AND_BUILD.test(prompt);
     writeFileSync(gitPath('acproof-prompt', project.root), `${JSON.stringify({ session: input.session_id ?? '', human })}\n`);
   } catch {
     // never block a prompt

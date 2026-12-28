@@ -87,6 +87,8 @@ all, each on its own branch and pull request:
 /acproof:build --phase 0        → the loop builds them one after the other, each to its pull request
 ```
 
+`/acproof:approve --phase 0 --build` does the last two in one command (`/acproof:approve <id> --build` for one feature).
+
 The phase run ends when every feature of the phase is done or waits on a human, when nothing changed since the last
 move, or after `maxIterations` moves. A feature the loop leaves unfinished goes to you and the run moves on; "build
 phase 0" again picks up from there. With `acproof-pr`, the run does not move on while the agent waits on a pull
