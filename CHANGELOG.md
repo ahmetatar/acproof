@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [2.3.0] - 2026-12-28
+
 ### Changed
 
 - After a run in which an AC failed, `acproof verify` runs only the failed ACs' tests again. The others keep their result,
