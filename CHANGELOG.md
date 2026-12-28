@@ -6,6 +6,8 @@ released as the feature-workflow plugin (up to 6.4.0), are in the git history.
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-28
+
 ### Added
 
 - `/acproof:approve <id> --build` (or `--phase <n> --build`) approves and then starts the build, in one command. No build
